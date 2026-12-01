@@ -133,18 +133,18 @@ jobs:
         with:
           global-json-file: efcore/global.json
       - name: Setup PDM
-        if: matrix.adapter == 'sqlalchemy' || matrix.adapter == 'duckdb'
+        if: contains(fromJSON('["sqlalchemy","duckdb","polars"]'), matrix.adapter)
         uses: pdm-project/setup-pdm@544d7237314ee09c256785bd360f6b30add38b37 # v4.6
         with:
-          # cerbos-duckdb needs Python 3.11.
-          python-version: ${{ matrix.adapter == 'duckdb' && '3.11' || '3.10' }}
+          # cerbos-duckdb and cerbos-polars need Python 3.11.
+          python-version: ${{ matrix.adapter == 'sqlalchemy' && '3.10' || '3.11' }}
       - name: Install the SQLAlchemy harness
         if: matrix.adapter == 'sqlalchemy'
         working-directory: sqlalchemy
         run: pdm install -G testcontainers -G test
-      - name: Install the DuckDB harness
-        if: matrix.adapter == 'duckdb'
-        working-directory: duckdb
+      - name: Install the DuckDB or Polars harness
+        if: matrix.adapter == 'duckdb' || matrix.adapter == 'polars'
+        working-directory: ${{ matrix.adapter }}
         run: pdm install -G test
 
       # A failing case fails the harness, and the report says which; what fails this step is a

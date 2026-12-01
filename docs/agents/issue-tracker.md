@@ -29,6 +29,7 @@ plus one or more scope labels.
 | `langchain-chromadb` | LangChain/ChromaDB (TypeScript) |
 | `sqlalchemy` | SQLAlchemy (Python) |
 | `duckdb` | DuckDB (Python) |
+| `polars` | Polars (Python) |
 | `activerecord` | ActiveRecord (Ruby) |
 | `sequel` | Sequel (Ruby) |
 | `mongodb-ruby` | MongoDB driver (Ruby) |

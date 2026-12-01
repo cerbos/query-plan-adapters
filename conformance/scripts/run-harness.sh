@@ -16,6 +16,7 @@
 #   convex              convex
 #   sqlalchemy          all                      (one pytest run covers every store)
 #   duckdb              duckdb                   (in-process; no Docker)
+#   polars              memory                   (an in-memory frame; no store to start)
 #   activerecord        sqlite postgres mysql    (ACTIVERECORD_VERSION / RUBY_VERSION pass through)
 #   sequel              sqlite postgres mysql    (SEQUEL_VERSION / RUBY_VERSION pass through)
 #   mongodb-ruby        mongo mongo-next         (Ruby and Bundler from the host)
@@ -64,6 +65,7 @@ stores_for() {
     convex) echo "convex" ;;
     sqlalchemy | ent | pgx) echo "all" ;;
     duckdb) echo "duckdb" ;;
+    polars) echo "memory" ;;
     activerecord | sequel) echo "sqlite postgres mysql" ;;
     mongodb-ruby) echo "mongo mongo-next" ;;
     elasticsearch-java) echo "elasticsearch elasticsearch-next" ;;
@@ -192,6 +194,15 @@ run_leg() { # <adapter> <store>
         .venv/bin/pytest tests/test_conformance.py -p no:cacheprovider
       else
         die "duckdb needs pdm, or a .venv from 'pdm install -G :all'"
+      fi
+      ;;
+    polars:memory)
+      if command -v pdm >/dev/null 2>&1; then
+        pdm run pytest tests/test_conformance.py
+      elif [[ -x .venv/bin/pytest ]]; then
+        .venv/bin/pytest tests/test_conformance.py
+      else
+        die "polars needs pdm, or a .venv from 'pdm install -G :all'"
       fi
       ;;
 
