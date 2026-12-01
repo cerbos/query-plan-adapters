@@ -67,6 +67,10 @@ outdated = "pdm update --outdated"
 profile = 'black'
 # This directory is named `polars`, so isort would treat it as first-party.
 known_third_party = ["polars"]
+extend_skip = ["src/cerbos_polars/_planner_operators.py"]
+
+[tool.ruff]
+extend-exclude = ["src/cerbos_polars/_planner_operators.py"]
 
 [tool.ruff.lint]
 ignore = [
