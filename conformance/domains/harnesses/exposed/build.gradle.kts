@@ -31,7 +31,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly("org.slf4j:slf4j-simple:2.0.20")
-    testRuntimeOnly("org.postgresql:postgresql:42.7.14")
+    testRuntimeOnly("org.postgresql:postgresql:42.7.15")
     testRuntimeOnly("com.mysql:mysql-connector-j:9.7.0")
 }
 

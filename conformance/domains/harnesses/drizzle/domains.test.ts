@@ -114,7 +114,7 @@ async function open(domain: string, m: DomainMapping): Promise<Store> {
     };
   }
 
-  const admin = await mysql.createConnection(MYSQL_URL);
+  const admin = await mysql.createConnection({ uri: MYSQL_URL, allowPublicKeyRetrieval: true });
 
   const create = async (collation: string) => {
     await admin.query(`DROP DATABASE IF EXISTS ${database}`);
@@ -134,7 +134,7 @@ async function open(domain: string, m: DomainMapping): Promise<Store> {
   }
 
   await admin.end();
-  const pool = mysql.createPool({ uri: `${MYSQL_URL}/${database}`, connectionLimit: 2 });
+  const pool = mysql.createPool({ uri: `${MYSQL_URL}/${database}`, connectionLimit: 2, allowPublicKeyRetrieval: true });
   const db = drizzleMysql(pool, { schema: m.schema as any, mode: "default" });
 
   return {

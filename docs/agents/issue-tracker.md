@@ -28,6 +28,7 @@ plus one or more scope labels.
 | `convex` | Convex (TypeScript) |
 | `langchain-chromadb` | LangChain/ChromaDB (TypeScript) |
 | `sqlalchemy` | SQLAlchemy (Python) |
+| `duckdb` | DuckDB (Python) |
 | `polars` | Polars (Python) |
 | `activerecord` | ActiveRecord (Ruby) |
 | `sequel` | Sequel (Ruby) |

@@ -890,6 +890,8 @@ function mysqlStore(): AdversarialStore {
         .start();
       pool = mysql.createPool({
         uri: container.getConnectionUri(),
+        // mysql2 3.26 no longer fetches the server's RSA key for caching_sha2_password unasked.
+        allowPublicKeyRetrieval: true,
         // The corpus's instants are UTC and `datetime` stores what it is handed, so nothing here
         // should be converting between zones. Saying so is what keeps a runner's local time zone
         // out of the comparison.

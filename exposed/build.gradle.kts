@@ -125,7 +125,7 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-mysql:2.0.5")
     testImplementation("com.h2database:h2:2.5.252")
     testImplementation("org.xerial:sqlite-jdbc:3.54.1.0")
-    testRuntimeOnly("org.postgresql:postgresql:42.7.14")
+    testRuntimeOnly("org.postgresql:postgresql:42.7.15")
     testRuntimeOnly("com.mysql:mysql-connector-j:9.7.0")
 
     // Reads the shared ../conformance/ corpus (golden plans are protobuf JSON).

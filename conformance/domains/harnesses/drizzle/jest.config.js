@@ -9,7 +9,7 @@ module.exports = {
   transform: {
     "^.+\\.[tj]sx?$": [
       require.resolve("ts-jest", { paths: [ADAPTER] }),
-      { isolatedModules: true, tsconfig: { module: "commonjs", esModuleInterop: true, allowJs: true } },
+      { isolatedModules: true, tsconfig: { module: "commonjs", target: "es2022", esModuleInterop: true, allowJs: true } },
     ],
   },
   transformIgnorePatterns: ["node_modules/(?!(uuid|@cerbos)/)"],

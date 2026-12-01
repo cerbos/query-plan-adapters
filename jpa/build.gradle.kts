@@ -70,7 +70,7 @@ dependencies {
     // PostgreSQL and MySQL legs of AdversarialConformanceTest (ADAPTER_TEST_DB).
     testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
     testImplementation("org.testcontainers:testcontainers-mysql:2.0.5")
-    testRuntimeOnly("org.postgresql:postgresql:42.7.14")
+    testRuntimeOnly("org.postgresql:postgresql:42.7.15")
     testRuntimeOnly("com.mysql:mysql-connector-j:9.7.0")
     testImplementation("org.hibernate.orm:hibernate-core:${orm["hibernate"]}")
     testImplementation("com.h2database:h2:2.5.252")

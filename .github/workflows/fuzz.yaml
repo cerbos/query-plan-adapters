@@ -44,7 +44,7 @@ jobs:
 
       # Must match the key warm-caches.yaml writes on main.
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: conformance/generator/go.mod
           cache-dependency-path: conformance/generator/go.sum
@@ -117,7 +117,7 @@ jobs:
           node-version: "22"
       - name: Setup Go
         if: matrix.adapter == 'ent' || matrix.adapter == 'pgx'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ matrix.adapter }}/go.mod
           cache-dependency-path: ${{ matrix.adapter }}/go.sum
@@ -133,17 +133,18 @@ jobs:
         with:
           global-json-file: efcore/global.json
       - name: Setup PDM
-        if: contains(fromJSON('["sqlalchemy","polars"]'), matrix.adapter)
+        if: contains(fromJSON('["sqlalchemy","duckdb","polars"]'), matrix.adapter)
         uses: pdm-project/setup-pdm@544d7237314ee09c256785bd360f6b30add38b37 # v4.6
         with:
-          python-version: "3.11"
+          # cerbos-duckdb and cerbos-polars need Python 3.11.
+          python-version: ${{ matrix.adapter == 'sqlalchemy' && '3.10' || '3.11' }}
       - name: Install the SQLAlchemy harness
         if: matrix.adapter == 'sqlalchemy'
         working-directory: sqlalchemy
         run: pdm install -G testcontainers -G test
-      - name: Install the Polars harness
-        if: matrix.adapter == 'polars'
-        working-directory: polars
+      - name: Install the DuckDB or Polars harness
+        if: matrix.adapter == 'duckdb' || matrix.adapter == 'polars'
+        working-directory: ${{ matrix.adapter }}
         run: pdm install -G test
 
       # A failing case fails the harness, and the report says which; what fails this step is a
@@ -178,7 +179,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: conformance/generator/go.mod
           cache-dependency-path: conformance/generator/go.sum
