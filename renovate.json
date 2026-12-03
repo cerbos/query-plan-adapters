@@ -16,7 +16,9 @@
   "major": {
     "automerge": false
   },
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "postUpdateOptions": [
     "gomodTidy"
   ],
