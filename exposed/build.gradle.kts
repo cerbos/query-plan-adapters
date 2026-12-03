@@ -5,7 +5,7 @@ plugins {
     // The compiler Exposed itself is built with. The LANGUAGE and API levels are pinned lower,
     // below: what a consumer has to be able to read is the metadata this build emits, and that
     // follows `languageVersion`, not the plugin.
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     // For `publishToMavenLocal`. example/ resolves the adapter as a real Maven coordinate rather
     // than through a Gradle composite build, so it executes the POM and the module metadata a
     // consumer resolves (docs/adr/0002-examples-install-the-packed-artifact.md).

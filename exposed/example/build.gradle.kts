@@ -5,7 +5,7 @@ plugins {
     // language or API level: this is the consuming application, so it is free to be written in
     // whatever Kotlin it likes, and the floor the ADAPTER promises is a property of the metadata
     // the adapter emits rather than of this build.
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     // The program is launched by a generated start script, with no Gradle in the process. See the
     // `application` block below for why that matters to the output contract.
     application
