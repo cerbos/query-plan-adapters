@@ -98,7 +98,15 @@
       "@hono/node-server": "^2.1.11"
     },
     "mysql2": "^3.26.0",
-    "mariadb": "$mariadb"
+    "mariadb": "$mariadb",
+    "cross-spawn": "^7.1.2",
+    "glob": "^14.0.7",
+    "test-exclude": {
+      ".": "^8.0.0",
+      "minimatch": "^11.0.10"
+    },
+    "effect": "^3.22.5",
+    "deepmerge-ts": "^8.0.2"
   },
   "keywords": [
     "cerbos",
