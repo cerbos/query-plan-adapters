@@ -68,5 +68,13 @@
   "dependencies": {
     "chromadb": "^3.2.2",
     "re2js": "^2.9.1"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "glob": "^14.0.7",
+    "test-exclude": {
+      ".": "^8.0.0",
+      "minimatch": "^11.0.10"
+    }
   }
 }

@@ -71,5 +71,14 @@
   "peerDependencies": {
     "@cerbos/core": "^0.32.0 || ^0.33.0",
     "convex": "^1.21.0"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "glob": "^14.0.7",
+    "test-exclude": {
+      ".": "^8.0.0",
+      "minimatch": "^11.0.10"
+    },
+    "ws": "^8.23.1"
   }
 }

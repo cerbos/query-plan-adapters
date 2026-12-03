@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Raised the minimum `golang.org/x/crypto` (v0.59.0) and `github.com/klauspost/compress` (v1.20.5) in the module graph to clear GO-2026-5932 and GO-2026-6865.
+
 ## v0.3.1
 
 - Reduced allocations when translating conditional plans by removing a copy of the expression tree.
