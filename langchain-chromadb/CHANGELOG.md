@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `chromadb` is now a peer dependency (`^3.2.2`) instead of a dependency. The adapter imports
+  only its `Where` type, so it no longer installs a second copy of the client beside yours. Under
+  pnpm or Yarn, declare `chromadb` in your own `package.json` if you have not already.
+
 ## v0.3.0
 
 - Translates `hasAll`, `hasAny`, `hasOnly` and `hasExactly` (CEL list functions from Cerbos
