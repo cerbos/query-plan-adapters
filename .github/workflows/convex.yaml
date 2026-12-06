@@ -56,7 +56,7 @@ jobs:
       # convex/_generated/api.js, which is produced by `npx convex codegen` against a live
       # backend and is gitignored. It runs in the integration-test job instead, right after
       # codegen.
-      - run: npm install
+      - run: npm ci
       - run: npm run test
 
   # The backend-dependent leg: corpus validation, Convex codegen, the type-check that needs the
@@ -89,7 +89,7 @@ jobs:
             convex/package-lock.json
             convex/example/package-lock.json
 
-      - run: npm install
+      - run: npm ci
 
       - name: Start Convex backend
         run: docker compose up -d
@@ -178,7 +178,7 @@ jobs:
             convex/package-lock.json
             convex/example/package-lock.json
 
-      - run: npm install
+      - run: npm ci
 
       # The PDP is a container started by the runner from demo/docker-compose.yml, pinned to
       # `current` in conformance/pdp-versions.json (tag and digest) — no cerbos-setup-action
