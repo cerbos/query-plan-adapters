@@ -1,0 +1,57 @@
+{
+  "allowed": [
+    "b1"
+  ],
+  "degenerateReason": null,
+  "id": "string/concatenate/two-to-one-hops",
+  "intent": "Concatenation of two string attributes each read through a to-one hop (parent.aString + peer.aString == \"Oneone\").",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.parent.aString"
+                },
+                {
+                  "variable": "request.resource.attr.peer.aString"
+                }
+              ],
+              "operator": "add"
+            }
+          },
+          {
+            "value": "Oneone"
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "string/concatenate/two-to-one-hops",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.parent.aString + R.attr.peer.aString == \"Oneone\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A column declared ValueString loses its type when read through a to-one hop, so + is lowered as numeric addition: PostgreSQL fails with text + text, SQLite returns nothing, and MySQL adds 0 + 0 and compares 0 with \"Oneone\" coerced to 0, granting a3, b1, c1, d1 and e1. Only b1 (\"One\" + \"one\") matches. Found by Ephyra (ent / mysql)."
+}

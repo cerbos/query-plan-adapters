@@ -1,0 +1,52 @@
+{
+  "allowed": [],
+  "degenerateReason": "CEL prints n1's 2147483647 as \"2.147483647e+09\", so no seed prints the plain digits. A cast that prints digits grants n1.",
+  "id": "cast/string/integer-column-past-a-million",
+  "intent": "string() over an integer-mapped number compared with its plain digits (string(R.attr.aNumber) == \"2147483647\").",
+  "oracle": "empty",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aNumber"
+                }
+              ],
+              "operator": "string"
+            }
+          },
+          {
+            "value": "2147483647"
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "cast/string/integer-column-past-a-million",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "string(R.attr.aNumber) == \"2147483647\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "CEL reads the attribute as a double and prints 2147483647 as \"2.147483647e+09\", so the PDP denies n1; CAST(a_number AS VARCHAR) prints the plain digits and grants it. Over-grant on every store."
+}

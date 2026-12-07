@@ -1,0 +1,52 @@
+{
+  "allowed": [],
+  "degenerateReason": "Only o2 (aDouble 2^53) sits near the literal, and int(2^53) is not 2^53 + 1, so CEL denies every seed. A translation that compares with the rounded literal grants o2.",
+  "id": "cast/int/literal-past-double-precision",
+  "intent": "int(R.attr.aDouble) == 9007199254740993: an int literal the plan can only carry rounded to 2^53.",
+  "oracle": "empty",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aDouble"
+                }
+              ],
+              "operator": "int"
+            }
+          },
+          {
+            "value": 9007199254740992
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "cast/int/literal-past-double-precision",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "int(R.attr.aDouble) == 9007199254740993"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The plan holds 9007199254740992, so a translation equals the 2^53 row and grants it; CEL compares the int 2^53 with the int 2^53+1 and denies. Adapters refuse a whole literal at or past 2^53 beside an int."
+}

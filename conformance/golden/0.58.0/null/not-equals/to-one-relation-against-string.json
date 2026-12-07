@@ -1,0 +1,52 @@
+{
+  "allowed": [
+    "a1",
+    "a9",
+    "b1",
+    "b6",
+    "d1",
+    "f1"
+  ],
+  "degenerateReason": null,
+  "id": "null/not-equals/to-one-relation-against-string",
+  "intent": "A to-one relation unequal to a string (stepParent != \"x\"): true where the relation is present, an error where it is absent.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.stepParent"
+          },
+          {
+            "value": "x"
+          }
+        ],
+        "operator": "ne"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "null/not-equals/to-one-relation-against-string",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.stepParent != \"x\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "{stepParent: {$ne: \"x\"}} also matches rows with no step parent."
+}

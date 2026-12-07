@@ -9,7 +9,9 @@
     "h6",
     "k2",
     "l1",
-    "l2"
+    "l2",
+    "o3",
+    "o6"
   ],
   "degenerateReason": null,
   "id": "regex/matches/top-level-alternation-prefix-or-suffix",

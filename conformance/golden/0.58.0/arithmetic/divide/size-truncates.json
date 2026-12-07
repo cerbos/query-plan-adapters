@@ -1,0 +1,105 @@
+{
+  "allowed": [
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6",
+    "a7",
+    "a9",
+    "b1",
+    "b2",
+    "b3",
+    "b4",
+    "b5",
+    "b6",
+    "c2",
+    "d1",
+    "d2",
+    "e1",
+    "h1",
+    "h6",
+    "h7",
+    "i1",
+    "i4",
+    "i6",
+    "i9",
+    "j2",
+    "j3",
+    "j4",
+    "k1",
+    "k2",
+    "k4",
+    "k5",
+    "l1",
+    "l2",
+    "m1",
+    "m2",
+    "n1",
+    "o1",
+    "o2",
+    "o3",
+    "o4",
+    "o5",
+    "o6"
+  ],
+  "degenerateReason": null,
+  "id": "arithmetic/divide/size-truncates",
+  "intent": "Integer division of a size() by a constant compared with a threshold (size(aString) / 2 > 1).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.aString"
+                      }
+                    ],
+                    "operator": "size"
+                  }
+                },
+                {
+                  "value": 2
+                }
+              ],
+              "operator": "div"
+            }
+          },
+          {
+            "value": 1
+          }
+        ],
+        "operator": "gt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "arithmetic/divide/size-truncates",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "size(R.attr.aString) / 2 > 1"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "size() is a CEL int, so the division truncates: a length of 3 gives 1, which is not > 1. Division over doubles gives 1.5 and granted a1, c1, g1, h2, h5, i2, i3 and l3 on every store. Found by Ephyra (ent)."
+}

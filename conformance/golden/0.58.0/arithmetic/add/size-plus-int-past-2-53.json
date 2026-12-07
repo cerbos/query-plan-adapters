@@ -1,0 +1,64 @@
+{
+  "allowed": [
+    "h4"
+  ],
+  "degenerateReason": null,
+  "id": "arithmetic/add/size-plus-int-past-2-53",
+  "intent": "size() plus an int literal past 2^53 compared with another (size(R.attr.aString) + 9007199254740993 == 9007199254740994).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.aString"
+                      }
+                    ],
+                    "operator": "size"
+                  }
+                },
+                {
+                  "value": 9007199254740992
+                }
+              ],
+              "operator": "add"
+            }
+          },
+          {
+            "value": 9007199254740994
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "arithmetic/add/size-plus-int-past-2-53",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "size(R.attr.aString) + 9007199254740993 == 9007199254740994"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "extended",
+  "trap": "CEL holds rows whose string has 1 character. The plan carries every number as a double, so the literals arrive as 2^53 and 2^53 + 2 and exact arithmetic on them selects 2-character rows instead: an adapter must refuse int arithmetic with a constant at or past 2^53."
+}

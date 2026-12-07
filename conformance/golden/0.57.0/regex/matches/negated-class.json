@@ -32,7 +32,10 @@
     "k2",
     "k4",
     "k5",
-    "l2"
+    "l2",
+    "o1",
+    "o2",
+    "o4"
   ],
   "degenerateReason": null,
   "id": "regex/matches/negated-class",

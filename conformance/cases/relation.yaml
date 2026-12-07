@@ -521,3 +521,64 @@ cases:
   condition:
     match:
       expr: 'R.attr.parent.aString != R.attr.stepParent.aString'
+- id: 'relation/in/field-of-to-many-relation'
+  tier: adversarial
+  intent: 'Membership in a field selected from a to-many relation (categories.name), outside any macro.'
+  trap: 'categories is a list in CEL, so .name is an error and every row is denied; reading it as "any element" grants a1, a6, a8, c1, i9.'
+  condition:
+    match:
+      expr: '"business" in R.attr.categories.name'
+  degenerate:
+    oracle: empty
+    reason: 'categories is a list, so selecting .name is an error and CEL denies every seed. Reading it as any element grants every row with a category.'
+- id: 'relation/starts-with/field-of-to-many-relation'
+  tier: adversarial
+  intent: 'startsWith on a field selected from a to-many relation.'
+  trap: 'Same as the membership case: an error in CEL, "any element" grants every row with a category.'
+  condition:
+    match:
+      expr: 'R.attr.categories.name.startsWith("b")'
+  degenerate:
+    oracle: empty
+    reason: 'categories is a list, so selecting .name is an error and CEL denies every seed. Reading it as any element grants every row with a category.'
+- id: 'relation/equals/negated-to-one-chain-field'
+  tier: adversarial
+  intent: 'Negated equality on the mainCategory object''s own name.'
+  trap: 'Rows with no mainCategory are a missing-key error; a translation that reads mainCategory as a to-many collection turns !exists into TRUE for them.'
+  condition:
+    match:
+      expr: '!(R.attr.mainCategory.name == "business")'
+  degenerate:
+    oracle: empty
+    reason: 'Every mainCategory is named "business" and a row without one errors, so CEL denies every seed. Reading mainCategory as a to-many collection grants the rows without one.'
+- id: 'relation/greater-than/negated-ordering-through-to-one-chain'
+  tier: adversarial
+  intent: '!(mainCategory.name > ""): negated ordering through the chain; CEL denies every row.'
+  trap: 'Same missing hop under NOT; every category name is non-empty, so the only rows a translator can return are the category-less ones.'
+  condition:
+    match:
+      expr: '!(R.attr.mainCategory.name > "")'
+  degenerate:
+    oracle: empty
+    reason: 'Every mainCategory name is non-empty and a row without one errors, so CEL denies every seed. Negating an exists-style relation filter grants the rows without one.'
+- id: 'relation/less-than/to-one-string-below-undeclared-column'
+  tier: adversarial
+  intent: 'An ordering between a declared string read through a to-one hop and an undeclared column (parent.aString < createdBy).'
+  trap: 'Under a linguistic collation "Secret" sorts below a lower-case createdBy that it follows by code point, so b6 is admitted unless the hop side is collated by code point; an adapter that collates only bare columns misses the scalar subquery.'
+  condition:
+    match:
+      expr: 'R.attr.parent.aString < R.attr.createdBy'
+- id: 'relation/less-than/two-to-one-strings'
+  tier: adversarial
+  intent: 'An ordering between two declared strings each read through a different to-one hop (parent.aString < peer.aString).'
+  trap: 'Neither side is a bare column, so an adapter that decides collation from columns alone compares the two subqueries under the database collation and swaps b1 for e1.'
+  condition:
+    match:
+      expr: 'R.attr.parent.aString < R.attr.peer.aString'
+- id: 'relation/not-equals/to-many-field-by-to-one-path-in-expression'
+  tier: adversarial
+  intent: 'mainCategory.name (a to-one path stored through the to-many categories) compared with another attribute, and under hierarchy().'
+  trap: 'Inside $expr the path reads as the list of every category name: [] != "One" is true on rows with no mainCategory, where CEL errors. Over-granted most of the corpus.'
+  condition:
+    match:
+      expr: 'R.attr.mainCategory.name != R.attr.aString || hierarchy(R.attr.mainCategory.name).overlaps(hierarchy("1e3"))'

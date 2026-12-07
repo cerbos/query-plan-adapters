@@ -1786,6 +1786,143 @@
         "tags": []
       },
       "id": "n1"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aDouble": 48.3,
+        "aNumber": 48,
+        "aNumberList": [
+          -0.0
+        ],
+        "aOptionalString": "1_000",
+        "aString": "negzero",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "negzero"
+        },
+        "owner": "1_000",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "o1"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aDouble": 9007199254740992,
+        "aNumber": 49,
+        "aNumberList": [],
+        "aOptionalString": "inf",
+        "aString": "pow53",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "pow53"
+        },
+        "owner": "inf",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "o2"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aDouble": 50.3,
+        "aNumber": 50,
+        "aNumberList": [],
+        "aOptionalString": "NaN",
+        "aString": "maxtime",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "maxtime"
+        },
+        "owner": "NaN",
+        "tagNames": [],
+        "tags": [],
+        "updatedAt": "9999-12-31T23:59:59Z"
+      },
+      "id": "o3"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aDouble": 51.3,
+        "aNumber": 51,
+        "aNumberList": [
+          null
+        ],
+        "aOptionalString": "-Inf",
+        "aString": "nullonly",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "nullonly"
+        },
+        "owner": "-Inf",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "o4"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aDouble": 52.3,
+        "aNumber": 52,
+        "aNumberList": [],
+        "aOptionalString": "0x1p-2",
+        "aString": "hexfloat",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "hexfloat"
+        },
+        "owner": "0x1p-2",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "o5"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aDouble": 53.3,
+        "aNumber": 53,
+        "aNumberList": [],
+        "aOptionalString": "1__0",
+        "aString": "badunderscore",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "badunderscore"
+        },
+        "owner": "1__0",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "o6"
     }
   ]
 }

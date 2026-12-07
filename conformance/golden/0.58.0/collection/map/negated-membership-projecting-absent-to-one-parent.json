@@ -1,0 +1,126 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a7",
+    "a9",
+    "b1",
+    "b2",
+    "b3",
+    "b6",
+    "c1",
+    "c2",
+    "d1",
+    "d2",
+    "e1",
+    "f1",
+    "g1",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "h7",
+    "i1",
+    "i2",
+    "i3",
+    "i4",
+    "i5",
+    "i6",
+    "i7",
+    "i8",
+    "i9",
+    "j1",
+    "j2",
+    "j3",
+    "j4",
+    "k1",
+    "k2",
+    "k3",
+    "k4",
+    "k5",
+    "l1",
+    "l2",
+    "l3",
+    "l4",
+    "n1",
+    "o1",
+    "o2",
+    "o3",
+    "o4",
+    "o5",
+    "o6"
+  ],
+  "degenerateReason": null,
+  "id": "collection/map/negated-membership-projecting-absent-to-one-parent",
+  "intent": "Negated membership in a map() whose projection reads the to-one parent, not the element.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "value": "x"
+                },
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.tags"
+                      },
+                      {
+                        "expression": {
+                          "operands": [
+                            {
+                              "variable": "request.resource.attr.parent.aString"
+                            },
+                            {
+                              "variable": "t"
+                            }
+                          ],
+                          "operator": "lambda"
+                        }
+                      }
+                    ],
+                    "operator": "map"
+                  }
+                }
+              ],
+              "operator": "in"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/map/negated-membership-projecting-absent-to-one-parent",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(\"x\" in R.attr.tags.map(t, R.attr.parent.aString))"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A row with tags but no parent errors in map(), so CEL denies it under negation; a per-element NULL inside the EXISTS over tags collapses to FALSE and NOT turns it TRUE (a5, a6, a8, b4, b5, m1, m2 granted)."
+}

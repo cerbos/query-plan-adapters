@@ -1,6 +1,7 @@
 {
   "allowed": [
-    "a6"
+    "a6",
+    "o5"
   ],
   "degenerateReason": null,
   "id": "regex/matches/compared-to-true",

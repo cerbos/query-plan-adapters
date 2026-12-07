@@ -1,0 +1,133 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6",
+    "a7",
+    "a8",
+    "a9",
+    "b1",
+    "b2",
+    "b3",
+    "b5",
+    "b6",
+    "c1",
+    "c2",
+    "d1",
+    "d2",
+    "e1",
+    "f1",
+    "g1",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "h7",
+    "i1",
+    "i2",
+    "i3",
+    "i4",
+    "i5",
+    "i6",
+    "i7",
+    "i8",
+    "i9",
+    "j1",
+    "j3",
+    "k1",
+    "k2",
+    "k3",
+    "k4",
+    "k5",
+    "l1",
+    "l2",
+    "l3",
+    "l4",
+    "m1",
+    "m2",
+    "n1",
+    "o1",
+    "o2",
+    "o3",
+    "o4",
+    "o5",
+    "o6"
+  ],
+  "degenerateReason": null,
+  "id": "conditional/ternary/negated-in-relation-list-omitted-condition",
+  "intent": "The same negated membership with the ternary condition on an omitted root column (aNumber, NULL on j2).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "expression": {
+                          "operands": [
+                            {
+                              "variable": "request.resource.attr.aNumber"
+                            },
+                            {
+                              "value": 0
+                            }
+                          ],
+                          "operator": "gt"
+                        }
+                      },
+                      {
+                        "value": 1
+                      },
+                      {
+                        "value": 2
+                      }
+                    ],
+                    "operator": "if"
+                  }
+                },
+                {
+                  "variable": "request.resource.attr.aNumberList"
+                }
+              ],
+              "operator": "in"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "conditional/ternary/negated-in-relation-list-omitted-condition",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!((R.attr.aNumber > 0 ? 1.0 : 2.0) in R.attr.aNumberList)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "j2 sends no aNumber, so the condition errors and j2 is denied; an adapter that guards only a bare-variable needle admits it."
+}

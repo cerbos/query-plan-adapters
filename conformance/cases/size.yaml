@@ -328,3 +328,24 @@ cases:
   condition:
     match:
       expr: '!(size(R.attr.aOptionalString) != dyn(1.5)) || R.attr.aNumber > 10'
+- id: 'size/greater-than/concatenated-list-with-literal'
+  tier: adversarial
+  intent: 'size(R.attr.tagNames + ["a"]) > 1: size of a column list concatenated with a literal list.'
+  trap: 'The literal part has a constant size; a translator that expects every part to be read from the store crashes instead of adding 1.'
+  condition:
+    match:
+      expr: 'size(R.attr.tagNames + ["a"]) > 1'
+- id: 'size/greater-than/only-null-elements'
+  tier: adversarial
+  intent: 'size(aNumberList) > 0 where a row holds only null elements ([null]).'
+  trap: 'A store that does not index null elements reads [null] as an empty list and denies the row CEL allows (size 1). Needs a seed whose aNumberList is [null].'
+  condition:
+    match:
+      expr: 'size(R.attr.aNumberList) > 0'
+- id: 'size/greater-than/timestamp-attribute-length'
+  tier: adversarial
+  intent: 'size(createdAt) > 0: the length of a string attribute a store keeps as a date/timestamp column.'
+  trap: 'CEL receives the attribute as a string and measures it; treating size() over a date column as a CEL error denies every row CEL allows.'
+  condition:
+    match:
+      expr: 'size(R.attr.createdAt) > 0'

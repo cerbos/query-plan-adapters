@@ -1,0 +1,76 @@
+{
+  "allowed": [],
+  "degenerateReason": "Every createdAt minus a year is far below 9999-06-30, so CEL denies every seed. Moving the duration to the literal leaves a bound past year 9999 that SQLite compares as text below every row.",
+  "id": "timestamp/greater-than/shifted-past-year-9999",
+  "intent": "A timestamp attribute minus a year compared with a literal in year 9999 (timestamp(createdAt) - duration(\"8760h\") > timestamp(\"9999-06-30T00:00:00Z\")).",
+  "oracle": "empty",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.createdAt"
+                      }
+                    ],
+                    "operator": "timestamp"
+                  }
+                },
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "value": "31536000s"
+                      }
+                    ],
+                    "operator": "duration"
+                  }
+                }
+              ],
+              "operator": "sub"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "value": "9999-06-30T00:00:00Z"
+                }
+              ],
+              "operator": "timestamp"
+            }
+          }
+        ],
+        "operator": "gt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "timestamp/greater-than/shifted-past-year-9999",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "(timestamp(R.attr.createdAt) - duration(\"8760h\")) > timestamp(\"9999-06-30T00:00:00Z\")"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Moving the duration to the literal side gives year 10000, outside what a store holds: SQLite compares its text below every four-digit year and grants every row with a createdAt, and MySQL rejects the DATETIME. Found by Ephyra fuzzing (activerecord)."
+}

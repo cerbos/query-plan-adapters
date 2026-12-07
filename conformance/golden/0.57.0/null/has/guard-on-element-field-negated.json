@@ -40,7 +40,13 @@
     "l2",
     "l3",
     "l4",
-    "n1"
+    "n1",
+    "o1",
+    "o2",
+    "o3",
+    "o4",
+    "o5",
+    "o6"
   ],
   "degenerateReason": null,
   "id": "null/has/guard-on-element-field-negated",

@@ -1,0 +1,51 @@
+{
+  "allowed": [
+    "a8",
+    "c1",
+    "i9"
+  ],
+  "degenerateReason": null,
+  "id": "comparison/not-equals/whole-list-literal-through-to-one-chain",
+  "intent": "A list read through the mainCategory chain compared with a whole list literal by !=.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.mainCategory.subNames"
+          },
+          {
+            "value": [
+              "finance"
+            ]
+          }
+        ],
+        "operator": "ne"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "comparison/not-equals/whole-list-literal-through-to-one-chain",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.mainCategory.subNames != [\"finance\"]"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "a1 and a6 hold exactly [\"finance\"], so != is false for them; a translation that drops the literal and tests \"has any element\" allows them."
+}

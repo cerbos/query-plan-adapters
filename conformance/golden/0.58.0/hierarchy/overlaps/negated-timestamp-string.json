@@ -1,0 +1,130 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6",
+    "a7",
+    "a8",
+    "a9",
+    "b1",
+    "b2",
+    "b3",
+    "b4",
+    "b5",
+    "b6",
+    "c1",
+    "c2",
+    "d1",
+    "d2",
+    "e1",
+    "f1",
+    "g1",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "h7",
+    "i1",
+    "i2",
+    "i3",
+    "i4",
+    "i5",
+    "i6",
+    "i7",
+    "i8",
+    "i9",
+    "j1",
+    "j2",
+    "j3",
+    "j4",
+    "k1",
+    "k2",
+    "k3",
+    "k4",
+    "k5",
+    "l1",
+    "l2",
+    "l3",
+    "l4",
+    "m1",
+    "m2",
+    "n1",
+    "o1",
+    "o2",
+    "o3",
+    "o4",
+    "o5",
+    "o6"
+  ],
+  "degenerateReason": "No createdBy overlaps \"publ\", so the negation allows every seed. Reading createdBy as a date denies them.",
+  "id": "hierarchy/overlaps/negated-timestamp-string",
+  "intent": "!hierarchy(\"publ\", \".\").overlaps(hierarchy(createdBy)): a hierarchy over a string attribute that a store keeps as a date.",
+  "oracle": "total",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "value": "publ"
+                      },
+                      {
+                        "value": "."
+                      }
+                    ],
+                    "operator": "hierarchy"
+                  }
+                },
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.createdBy"
+                      }
+                    ],
+                    "operator": "hierarchy"
+                  }
+                }
+              ],
+              "operator": "overlaps"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "hierarchy/overlaps/negated-timestamp-string",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!hierarchy(\"publ\", \".\").overlaps(hierarchy(R.attr.createdBy))"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "CEL splits the string it received; reading the date column as a non-string type error denies rows CEL allows."
+}

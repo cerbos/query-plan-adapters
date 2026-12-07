@@ -19,7 +19,13 @@
     "f1",
     "g1",
     "h6",
-    "h7"
+    "h7",
+    "o1",
+    "o2",
+    "o3",
+    "o4",
+    "o5",
+    "o6"
   ],
   "degenerateReason": null,
   "id": "null/exists/negated-explicit-null-in-principal-list",

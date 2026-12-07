@@ -213,3 +213,44 @@ cases:
   condition:
     match:
       expr: 'timestamp(R.attr.createdAt) < timestamp("2020-03-15T10:30:00.123456001Z")'
+- id: 'timestamp/equals/bare-attribute-against-another-spelling'
+  tier: adversarial
+  intent: 'A timestamp attribute compared, without timestamp(), with another spelling of a4''s instant.'
+  trap: 'Without timestamp() CEL compares strings, so "...00Z" != "...00.000Z"; a native timestamp column compares instants and grants a4.'
+  condition:
+    match:
+      expr: 'R.attr.createdAt == "2024-06-01T00:00:00.000Z"'
+  degenerate:
+    oracle: empty
+    reason: 'Without timestamp() CEL compares the strings, and no createdAt is spelled with milliseconds, so CEL denies every seed. Comparing instants grants a4.'
+- id: 'timestamp/less-than/bare-attribute-string-order'
+  tier: adversarial
+  intent: 'An ordering of a timestamp attribute against a string literal, without timestamp().'
+  trap: 'String order puts "2024-06-01T00:00:00Z" after "2024-06-01T00:00:00.5Z" ("Z" > "."), so a4 is denied; instant order allows it.'
+  condition:
+    match:
+      expr: 'R.attr.createdAt < "2024-06-01T00:00:00.5Z"'
+- id: 'timestamp/less-than/negated-shift-past-year-9999'
+  tier: adversarial
+  intent: '!(timestamp(updatedAt) + duration("48h") < timestamp("2000-01-01T00:00:00Z")): a sum past the last representable instant.'
+  trap: 'cel-go raises an overflow error for a timestamp past 9999-12-31T23:59:59.999999999Z, so the row is denied; an evaluator that keeps the unchecked sum compares it as a far-future instant and the negation grants it.'
+  condition:
+    match:
+      expr: '!(timestamp(R.attr.updatedAt) + duration("48h") < timestamp("2000-01-01T00:00:00Z"))'
+- id: 'timestamp/greater-than/shifted-past-year-9999'
+  tier: adversarial
+  intent: 'A timestamp attribute minus a year compared with a literal in year 9999 (timestamp(createdAt) - duration("8760h") > timestamp("9999-06-30T00:00:00Z")).'
+  trap: 'Moving the duration to the literal side gives year 10000, outside what a store holds: SQLite compares its text below every four-digit year and grants every row with a createdAt, and MySQL rejects the DATETIME. Found by Ephyra fuzzing (activerecord).'
+  condition:
+    match:
+      expr: '(timestamp(R.attr.createdAt) - duration("8760h")) > timestamp("9999-06-30T00:00:00Z")'
+  degenerate:
+    oracle: empty
+    reason: 'Every createdAt minus a year is far below 9999-06-30, so CEL denies every seed. Moving the duration to the literal leaves a bound past year 9999 that SQLite compares as text below every row.'
+- id: 'timestamp/not-equals/shift-past-nanosecond-range'
+  tier: adversarial
+  intent: 'timestamp(createdAt) + duration("2562047h") != timestamp(L): the sum lands in year ~2300, valid in CEL (which runs to 9999) but past int64 nanoseconds.'
+  trap: 'An adapter holding instants as int64 nanoseconds overflows: Polars failed the whole query; a store that wraps or nulls the sum under-grants every row the PDP allows.'
+  condition:
+    match:
+      expr: 'timestamp(R.attr.createdAt) + duration("2562047h") != timestamp("2036-06-06T06:06:06Z")'

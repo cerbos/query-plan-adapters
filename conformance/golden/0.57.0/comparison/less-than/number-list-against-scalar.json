@@ -1,0 +1,72 @@
+{
+  "allowed": [],
+  "degenerateReason": "Ordering a list against a number has no overload, so CEL denies every seed under both polarities.",
+  "id": "comparison/less-than/number-list-against-scalar",
+  "intent": "An ordering between a list attribute and a number (aNumberList < 3.0), a CEL no-such-overload error.",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aNumberList"
+                },
+                {
+                  "value": 3
+                }
+              ],
+              "operator": "lt"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.aNumberList"
+                      },
+                      {
+                        "value": 10
+                      }
+                    ],
+                    "operator": "ge"
+                  }
+                }
+              ],
+              "operator": "not"
+            }
+          }
+        ],
+        "operator": "or"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "comparison/less-than/number-list-against-scalar",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aNumberList < 3.0 || !(R.attr.aNumberList >= 10.0)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "{aNumberList: {$lt: 3}} matches a list with any element below 3, and its complement under negation matches too."
+}

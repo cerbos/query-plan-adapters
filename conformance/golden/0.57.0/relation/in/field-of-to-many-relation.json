@@ -1,0 +1,45 @@
+{
+  "allowed": [],
+  "degenerateReason": "categories is a list, so selecting .name is an error and CEL denies every seed. Reading it as any element grants every row with a category.",
+  "id": "relation/in/field-of-to-many-relation",
+  "intent": "Membership in a field selected from a to-many relation (categories.name), outside any macro.",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "value": "business"
+          },
+          {
+            "variable": "request.resource.attr.categories.name"
+          }
+        ],
+        "operator": "in"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "relation/in/field-of-to-many-relation",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "\"business\" in R.attr.categories.name"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "categories is a list in CEL, so .name is an error and every row is denied; reading it as \"any element\" grants a1, a6, a8, c1, i9."
+}

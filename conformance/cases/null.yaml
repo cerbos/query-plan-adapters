@@ -406,3 +406,77 @@ cases:
   condition:
     match:
       expr: 'null != R.attr.owner'
+- id: 'null/has/nested-object-under-absent-parent-negated'
+  tier: adversarial
+  intent: '!has(R.attr.parent.inner): has() of an object nested in a to-one parent that some rows lack.'
+  trap: 'CEL has() errors when the object holding the field is absent (no parent), so rows without a parent are denied under both polarities. Treating a missing parent as "inner absent" grants every parentless row.'
+  condition:
+    match:
+      expr: '!has(R.attr.parent.inner)'
+- id: 'null/has/negated-nested-collection'
+  tier: adversarial
+  intent: '!has(tags): absence of a list attribute every row carries, some of them empty.'
+  trap: 'An exists query on a nested path never matches at the root, and an empty array is not indexed, so must_not exists grants every row; CEL denies them all.'
+  condition:
+    match:
+      expr: '!has(R.attr.tags)'
+  degenerate:
+    oracle: empty
+    reason: 'Every seed sends tags, so the negation denies every seed. A presence test that never matches a nested path grants them all.'
+- id: 'null/has/negated-flat-list-empty'
+  tier: adversarial
+  intent: '!has(tagNames): absence of a flat list attribute; rows with an empty list still have it.'
+  trap: 'A store that does not index an empty array reads the empty list as a missing field and grants those rows.'
+  condition:
+    match:
+      expr: '!has(R.attr.tagNames)'
+  degenerate:
+    oracle: empty
+    reason: 'Every seed sends tagNames, so the negation denies every seed. A store that does not index an empty list grants those rows.'
+- id: 'null/has/flat-list-empty'
+  tier: adversarial
+  intent: 'has(tagNames): a present empty list is present.'
+  trap: 'exists on an unindexed empty array denies the rows with an empty list, which CEL allows.'
+  condition:
+    match:
+      expr: 'has(R.attr.tagNames)'
+  degenerate:
+    oracle: total
+    reason: 'Every seed sends tagNames, empty or not, so CEL allows every seed. A store that does not index an empty list denies those rows.'
+- id: 'null/has/negated-through-missing-peer'
+  tier: adversarial
+  intent: '!has(peer.aBool): absence of a field one hop across a to-one relation that some rows lack (peer).'
+  trap: 'Reading through the missing peer is an error CEL denies; a must_not exists on the flattened field grants every row without a peer.'
+  condition:
+    match:
+      expr: '!has(R.attr.peer.aBool)'
+  degenerate:
+    oracle: empty
+    reason: 'Every peer carries aBool and a row without a peer errors, so CEL denies every seed. A must_not exists on a flattened field grants every row without a peer.'
+- id: 'null/has/unknown-key-beneath-map'
+  tier: adversarial
+  intent: 'has(obj.aString): a key the obj map never carries.'
+  trap: 'An adapter with no column for the key must not read the presence test as true on every row; CEL denies every row.'
+  condition:
+    match:
+      expr: 'has(R.attr.obj.aString)'
+  degenerate:
+    oracle: empty
+    reason: 'obj never carries aString, so has() is false and CEL denies every seed. Reading a key with no column as present grants every row.'
+- id: 'null/equals/to-one-relation-against-null'
+  tier: adversarial
+  intent: 'A to-one relation compared with null (parent == null, peer in [null]). A row with no parent sends no attribute, so CEL errors; one with a parent sends a map, never null.'
+  trap: 'An absent related document is stored as null, so {parent: {$eq: null}} matches every parentless row.'
+  condition:
+    match:
+      expr: 'R.attr.parent == null || R.attr.parent.inner == null || R.attr.peer in ["x", null]'
+  degenerate:
+    oracle: empty
+    reason: 'A row with a parent sends a map and one without sends nothing, so every disjunct is false or an error and CEL denies every seed. A store that keeps an absent relation as null grants every parentless row.'
+- id: 'null/not-equals/to-one-relation-against-string'
+  tier: adversarial
+  intent: 'A to-one relation unequal to a string (stepParent != "x"): true where the relation is present, an error where it is absent.'
+  trap: '{stepParent: {$ne: "x"}} also matches rows with no step parent.'
+  condition:
+    match:
+      expr: 'R.attr.stepParent != "x"'

@@ -1,0 +1,98 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6",
+    "a8",
+    "a9",
+    "b1",
+    "b2",
+    "b3",
+    "b4",
+    "b5",
+    "b6",
+    "c1",
+    "c2",
+    "d1",
+    "d2",
+    "g1"
+  ],
+  "degenerateReason": null,
+  "id": "conditional/ternary/missing-attribute-under-and-in-condition",
+  "intent": "A ternary whose condition is scope == \"a\" && aBool, selecting 1 or 2, compared with 2.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "expression": {
+                          "operands": [
+                            {
+                              "variable": "request.resource.attr.scope"
+                            },
+                            {
+                              "value": "a"
+                            }
+                          ],
+                          "operator": "eq"
+                        }
+                      },
+                      {
+                        "variable": "request.resource.attr.aBool"
+                      }
+                    ],
+                    "operator": "and"
+                  }
+                },
+                {
+                  "value": 1
+                },
+                {
+                  "value": 2
+                }
+              ],
+              "operator": "if"
+            }
+          },
+          {
+            "value": 2
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "conditional/ternary/missing-attribute-under-and-in-condition",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "((R.attr.scope == \"a\" && R.attr.aBool) ? 1 : 2) == 2"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "scope is missing on most rows, so the condition is an error unless aBool is false; reading the missing scope as a value makes it false and selects the else branch, granting rows CEL denies."
+}

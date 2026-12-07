@@ -217,3 +217,13 @@ cases:
   condition:
     match:
       expr: 'R.attr.aOptionalString in P.attr.manyTeams.map(t, t + R.attr.aString)'
+- id: 'principal/exists-one/string-method-beside-resource-attribute'
+  tier: adversarial
+  intent: 'exists_one() over a principal literal list whose body calls a string method on the element beside a resource attribute (P.attr.manyTeams.exists_one(v, v.contains("a:b") || R.attr.aBool)).'
+  trap: 'Substituting each element leaves contains() over two constants, which a translator that expects a column throws on as a malformed plan instead of folding.'
+  condition:
+    match:
+      expr: 'P.attr.manyTeams.exists_one(v, v.contains("a:b") || R.attr.aBool)'
+  degenerate:
+    oracle: empty
+    reason: 'No team contains "a:b", so the body is aBool on each of the eleven teams: it holds for all of them or none, never exactly one, and CEL denies every seed. The failure it catches is a refusal reported as a malformed plan.'

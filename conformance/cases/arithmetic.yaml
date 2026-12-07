@@ -464,3 +464,79 @@ cases:
   condition:
     match:
       expr: 'R.attr.parent.aNumber - 0.5 != 2.5'
+- id: 'arithmetic/modulo/by-size-of-empty-string'
+  tier: adversarial
+  intent: 'A modulus whose divisor is the length of a possibly empty string (size(aString) < 8 % size(coOwner)).'
+  trap: 'Rows with an empty coOwner divide by zero, a CEL error that denies the row. A store that raises on % 0 fails the whole query.'
+  condition:
+    match:
+      expr: 'size(R.attr.aString) < 8 % size(R.attr.coOwner)'
+- id: 'arithmetic/divide/size-truncates'
+  tier: adversarial
+  intent: 'Integer division of a size() by a constant compared with a threshold (size(aString) / 2 > 1).'
+  trap: 'size() is a CEL int, so the division truncates: a length of 3 gives 1, which is not > 1. Division over doubles gives 1.5 and granted a1, c1, g1, h2, h5, i2, i3 and l3 on every store. Found by Ephyra (ent).'
+  condition:
+    match:
+      expr: 'size(R.attr.aString) / 2 > 1'
+- id: 'arithmetic/multiply/size-int64-overflow'
+  tier: adversarial
+  intent: 'A size() multiplied by 2^62 (size(aString) * 4611686018427387904 > 0).'
+  trap: 'CEL int multiplication past int64 is an error that denies the row, so only h4, whose aString is one character long (product 2^62), is allowed; every longer aString overflows. Double arithmetic never overflows and granted every row with a non-empty aString on every store. Found by Ephyra (ent).'
+  condition:
+    match:
+      expr: 'size(R.attr.aString) * 4611686018427387904 > 0'
+- id: 'arithmetic/add/int-plus-size'
+  tier: extended
+  intent: 'int(R.attr.aNumber) + size(R.attr.tags) <= 16: size() returns a CEL int, so int + size is int arithmetic.'
+  trap: 'A translator that types size() as a double sees int + double, which has no overload, and denies every row.'
+  condition:
+    match:
+      expr: 'int(R.attr.aNumber) + size(R.attr.tags) <= 16'
+- id: 'arithmetic/multiply/negated-size-times-double'
+  tier: adversarial
+  intent: '!(size(R.attr.aString) * R.attr.aDouble > 5.0): int times double has no overload.'
+  trap: 'CEL errors at runtime and denies every row under negation; computing the product in doubles grants the rows where it is at most 5.'
+  condition:
+    match:
+      expr: '!(size(R.attr.aString) * R.attr.aDouble > 5.0)'
+  degenerate:
+    oracle: empty
+    reason: 'int * double has no overload, so CEL denies every seed under both polarities.'
+- id: 'arithmetic/divide/column-by-to-one-field'
+  tier: extended
+  intent: 'Division of a column by a field read through a to-one relation ((R.attr.aDouble / R.attr.parent.aNumber) <= R.attr.stepParent.aNumber).'
+  trap: 'A zero divisor gives a signed infinity whose sign SQL cannot read, so an adapter refuses or proves the divisor non-zero; it must not crash building the filter (sqlalchemy raised AttributeError comparing two correlated ORM subqueries).'
+  condition:
+    match:
+      expr: '(R.attr.aDouble / R.attr.parent.aNumber) <= R.attr.stepParent.aNumber'
+- id: 'arithmetic/divide/negated-size-truncates'
+  tier: adversarial
+  intent: 'A negated equality on size() divided by a whole constant (!(size(R.attr.aString) / 2 == 2)).'
+  trap: 'size() is a CEL int, so / truncates: a 5-character string gives 2 and the negation denies it. Double division gives 2.5 and grants it.'
+  condition:
+    match:
+      expr: '!(size(R.attr.aString) / 2 == 2)'
+- id: 'arithmetic/add/negated-size-plus-double-attribute'
+  tier: adversarial
+  intent: 'A negated comparison on size() plus a resource number (!(size(R.attr.aString) + R.attr.aNumber > 0)).'
+  trap: 'size() is an int and an attribute number a double: int + double has no overload, so CEL denies every row; double arithmetic grants rows where the sum is not positive.'
+  condition:
+    match:
+      expr: '!(size(R.attr.aString) + R.attr.aNumber > 0)'
+  degenerate:
+    oracle: empty
+    reason: 'size() is an int and an attribute number a double; int + double has no overload, so CEL denies every seed under both polarities.'
+- id: 'arithmetic/add/size-plus-int-past-2-53'
+  tier: extended
+  intent: 'size() plus an int literal past 2^53 compared with another (size(R.attr.aString) + 9007199254740993 == 9007199254740994).'
+  trap: 'CEL holds rows whose string has 1 character. The plan carries every number as a double, so the literals arrive as 2^53 and 2^53 + 2 and exact arithmetic on them selects 2-character rows instead: an adapter must refuse int arithmetic with a constant at or past 2^53.'
+  condition:
+    match:
+      expr: 'size(R.attr.aString) + 9007199254740993 == 9007199254740994'
+- id: 'arithmetic/multiply/int-overflow-past-int64'
+  tier: adversarial
+  intent: 'int() of a column times 2^52, which leaves int64 for n1 (aNumber 2147483647) only (int(aNumber) * 4503599627370496 > 0).'
+  trap: 'CEL int arithmetic errors on overflow, which denies n1; SQL computed in doubles, or SQLite widening an overflowed integer to a REAL, grants it. Found by Ephyra fuzzing (activerecord).'
+  condition:
+    match:
+      expr: 'int(R.attr.aNumber) * 4503599627370496 > 0'

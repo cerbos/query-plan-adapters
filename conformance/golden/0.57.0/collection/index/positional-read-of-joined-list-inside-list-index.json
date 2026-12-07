@@ -1,0 +1,82 @@
+{
+  "allowed": [],
+  "degenerateReason": "No seed has both a second aBoolList element and a third subcategory, so every read is out of range and CEL denies every seed. The failure it catches is a query error.",
+  "id": "collection/index/positional-read-of-joined-list-inside-list-index",
+  "intent": "A positional read of a stored list compared with a value read positionally from a joined list (aBoolList[1] == (size(mainCategory.subNames[2]) == 1)).",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aBoolList"
+                },
+                {
+                  "value": 1
+                }
+              ],
+              "operator": "index"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "expression": {
+                          "operands": [
+                            {
+                              "variable": "request.resource.attr.mainCategory.subNames"
+                            },
+                            {
+                              "value": 2
+                            }
+                          ],
+                          "operator": "index"
+                        }
+                      }
+                    ],
+                    "operator": "size"
+                  }
+                },
+                {
+                  "value": 1
+                }
+              ],
+              "operator": "eq"
+            }
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/index/positional-read-of-joined-list-inside-list-index",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aBoolList[1] == (size(R.attr.mainCategory.subNames[2]) == 1)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The joined list is read by a subquery. Rendering the outer list read as a lambda puts that subquery inside the lambda, which DuckDB rejects."
+}

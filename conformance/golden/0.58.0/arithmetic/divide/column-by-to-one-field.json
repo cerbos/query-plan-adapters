@@ -1,0 +1,62 @@
+{
+  "allowed": [
+    "a1",
+    "a9",
+    "b1",
+    "b6",
+    "d1",
+    "f1"
+  ],
+  "degenerateReason": null,
+  "id": "arithmetic/divide/column-by-to-one-field",
+  "intent": "Division of a column by a field read through a to-one relation ((R.attr.aDouble / R.attr.parent.aNumber) <= R.attr.stepParent.aNumber).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aDouble"
+                },
+                {
+                  "variable": "request.resource.attr.parent.aNumber"
+                }
+              ],
+              "operator": "div"
+            }
+          },
+          {
+            "variable": "request.resource.attr.stepParent.aNumber"
+          }
+        ],
+        "operator": "le"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "arithmetic/divide/column-by-to-one-field",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "(R.attr.aDouble / R.attr.parent.aNumber) <= R.attr.stepParent.aNumber"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "extended",
+  "trap": "A zero divisor gives a signed infinity whose sign SQL cannot read, so an adapter refuses or proves the divisor non-zero; it must not crash building the filter (sqlalchemy raised AttributeError comparing two correlated ORM subqueries)."
+}

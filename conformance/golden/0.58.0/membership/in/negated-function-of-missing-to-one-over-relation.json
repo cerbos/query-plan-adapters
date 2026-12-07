@@ -1,0 +1,61 @@
+{
+  "allowed": [
+    "a1"
+  ],
+  "degenerateReason": null,
+  "id": "membership/in/negated-function-of-missing-to-one-over-relation",
+  "intent": "A negated membership whose needle is a string function of a field read through an absent to-one parent (!(R.attr.parent.aOptionalString.upperAscii() in R.attr.mainCategory.subNames)).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.parent.aOptionalString"
+                      }
+                    ],
+                    "operator": "upperAscii"
+                  }
+                },
+                {
+                  "variable": "request.resource.attr.mainCategory.subNames"
+                }
+              ],
+              "operator": "in"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "membership/in/negated-function-of-missing-to-one-over-relation",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(R.attr.parent.aOptionalString.upperAscii() in R.attr.mainCategory.subNames)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Selecting through a missing parent errors; a NULL scalar subquery read as a null needle grants a6, a8, c1 and i9."
+}

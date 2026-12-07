@@ -1,0 +1,52 @@
+{
+  "allowed": [],
+  "degenerateReason": "Every mainCategory name is non-empty and a row without one errors, so CEL denies every seed. Negating an exists-style relation filter grants the rows without one.",
+  "id": "relation/greater-than/negated-ordering-through-to-one-chain",
+  "intent": "!(mainCategory.name > \"\"): negated ordering through the chain; CEL denies every row.",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.mainCategory.name"
+                },
+                {
+                  "value": ""
+                }
+              ],
+              "operator": "gt"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "relation/greater-than/negated-ordering-through-to-one-chain",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(R.attr.mainCategory.name > \"\")"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Same missing hop under NOT; every category name is non-empty, so the only rows a translator can return are the category-less ones."
+}

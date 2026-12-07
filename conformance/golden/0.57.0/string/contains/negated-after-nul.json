@@ -42,7 +42,11 @@
     "l3",
     "l4",
     "m1",
-    "m2"
+    "m2",
+    "o1",
+    "o2",
+    "o4",
+    "o6"
   ],
   "degenerateReason": null,
   "id": "string/contains/negated-after-nul",

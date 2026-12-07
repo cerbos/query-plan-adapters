@@ -139,3 +139,85 @@ cases:
   condition:
     match:
       expr: 'R.attr.aString in {"one": 1}'
+- id: 'membership/in/concatenation-with-missing-to-one-list'
+  tier: adversarial
+  intent: 'Membership in a stored list concatenated with a literal (scope in mainCategory.subNames + ["dept.eng"]).'
+  trap: 'a2 has no mainCategory, so the concatenation errors and the PDP denies it. Splitting into (scope in subNames) || (scope in ["dept.eng"]) grants a2, whose scope is "dept.eng".'
+  condition:
+    match:
+      expr: 'R.attr.scope in (R.attr.mainCategory.subNames + ["dept.eng"])'
+  degenerate:
+    oracle: empty
+    reason: 'Only a2 has scope "dept.eng", and it has no mainCategory, so the concatenation errors and CEL denies every seed. Splitting the membership over the concatenation grants a2.'
+- id: 'membership/in/number-list-in-scalar-list'
+  tier: adversarial
+  intent: 'A list attribute as the needle of `in` over scalars (aNumberList in [1.0, 2.0]), false in CEL.'
+  trap: '{aNumberList: {$in: [1, 2]}} matches a list holding 1 or 2.'
+  condition:
+    match:
+      expr: 'R.attr.aNumberList in [1.0, 2.0]'
+  degenerate:
+    oracle: empty
+    reason: 'A list is never a member of a list of numbers, so CEL denies every seed. A store that matches an array by any element grants lists holding 1 or 2.'
+- id: 'membership/in/int-attribute-in-fractional-list'
+  tier: adversarial
+  intent: 'aNumber in [2.5, 5.0]: an integer attribute against a list holding a fraction.'
+  trap: 'An ORM that binds list members to the column type truncates 2.5 to 2 and returns the rows with aNumber == 2, which CEL denies.'
+  condition:
+    match:
+      expr: 'R.attr.aNumber in [2.5, 5.0]'
+- id: 'membership/in/negative-fractions-only'
+  tier: adversarial
+  intent: 'aNumber in [-0.5, 2.5]: every member is a fraction, so no integer attribute is a member.'
+  trap: 'Truncation turns the list into [0, 2] and grants rows CEL denies.'
+  condition:
+    match:
+      expr: 'R.attr.aNumber in [-0.5, 2.5]'
+  degenerate:
+    oracle: empty
+    reason: 'Every member is a fraction, so no aNumber is a member and CEL denies every seed. Truncating the members to the column''s type grants rows with aNumber 0 or 2.'
+- id: 'membership/in/to-one-int-in-fractional-list'
+  tier: adversarial
+  intent: 'parent.aNumber in [2.5, 5.0] through a to-one relation.'
+  trap: 'Same truncation inside a relation filter.'
+  condition:
+    match:
+      expr: 'R.attr.parent.aNumber in [2.5, 5.0]'
+- id: 'membership/in/negated-function-needle-over-relation'
+  tier: adversarial
+  intent: 'A negated membership whose needle is a string function of an omitted attribute, over a related-table list (!(R.attr.aOptionalString.upperAscii() in R.attr.tagNames)).'
+  trap: 'upperAscii() of a missing attribute is a CEL error, so the row is denied under both polarities. Reading the SQL NULL as a null needle makes EXISTS false and the negation grants a2, a4, a8 and c2.'
+  condition:
+    match:
+      expr: '!(R.attr.aOptionalString.upperAscii() in R.attr.tagNames)'
+- id: 'membership/in/function-needle-over-relation-with-null-member'
+  tier: adversarial
+  intent: 'A membership whose needle is a string function of an omitted attribute, over a related-table list that holds a null name (R.attr.aOptionalString.upperAscii() in R.attr.tagNames).'
+  trap: 'The needle is an error when the attribute is missing, never null: matching it as null against the null tag name grants e1, which CEL denies.'
+  condition:
+    match:
+      expr: 'R.attr.aOptionalString.upperAscii() in R.attr.tagNames'
+  degenerate:
+    oracle: empty
+    reason: 'No uppercased aOptionalString is a tag name, and a missing one errors rather than matching e1''s null tag, so CEL denies every seed. Reading the error as null grants e1.'
+- id: 'membership/in/negated-function-of-missing-to-one-over-relation'
+  tier: adversarial
+  intent: 'A negated membership whose needle is a string function of a field read through an absent to-one parent (!(R.attr.parent.aOptionalString.upperAscii() in R.attr.mainCategory.subNames)).'
+  trap: 'Selecting through a missing parent errors; a NULL scalar subquery read as a null needle grants a6, a8, c1 and i9.'
+  condition:
+    match:
+      expr: '!(R.attr.parent.aOptionalString.upperAscii() in R.attr.mainCategory.subNames)'
+- id: 'membership/in/comparison-result-in-bool-list'
+  tier: adversarial
+  intent: 'The result of an ordering comparison tested for membership in a bool list ((aNumber > 2) in aBoolList).'
+  trap: 'Rendered as value = a_number > 2 without parentheses, MySQL reads (value = a_number) > 2. Found by Ephyra fuzzing (activerecord).'
+  condition:
+    match:
+      expr: '(R.attr.aNumber > 2) in R.attr.aBoolList'
+- id: 'membership/in/missing-needle-in-ternary-empty-arm'
+  tier: adversarial
+  intent: 'A missing attribute tested against a ternary whose chosen arm is an empty list, negated (!(aOptionalString in (aNumber > 2 ? [] : ["x"]))).'
+  trap: 'c2 and e1 have no aOptionalString and aNumber > 2, so the lookup is an error and the row is denied. The planner folds a bare `x in []` to false but keeps it under a ternary; answering the empty arm FALSE grants them under the negation. Found by Ephyra fuzzing (activerecord).'
+  condition:
+    match:
+      expr: '!(R.attr.aOptionalString in (R.attr.aNumber > 2 ? [] : ["x"]))'

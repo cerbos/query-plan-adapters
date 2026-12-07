@@ -15,7 +15,8 @@
     "k2",
     "k4",
     "k5",
-    "n1"
+    "n1",
+    "o2"
   ],
   "degenerateReason": null,
   "id": "regex/matches/digit-class",

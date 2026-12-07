@@ -1,0 +1,50 @@
+{
+  "allowed": [
+    "c1",
+    "o1"
+  ],
+  "degenerateReason": null,
+  "id": "comparison/equals/number-list-against-negative-zero-list",
+  "intent": "A number list compared equal with [-0.0] (aNumberList == [-0.0]).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aNumberList"
+          },
+          {
+            "value": [
+              -0.0
+            ]
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "comparison/equals/number-list-against-negative-zero-list",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aNumberList == [-0.0]"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "c1 holds [0] and equals [-0.0] under CEL. A store that keeps the sign of zero returns only the row holding [-0.0]."
+}

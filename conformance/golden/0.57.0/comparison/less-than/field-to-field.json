@@ -7,7 +7,13 @@
     "h7",
     "i7",
     "l2",
-    "l3"
+    "l3",
+    "o1",
+    "o2",
+    "o3",
+    "o4",
+    "o5",
+    "o6"
   ],
   "degenerateReason": null,
   "id": "comparison/less-than/field-to-field",

@@ -1,0 +1,76 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a7",
+    "a9",
+    "b1",
+    "b2",
+    "b6",
+    "c1",
+    "d1",
+    "e1",
+    "f1"
+  ],
+  "degenerateReason": null,
+  "id": "string/concatenate/negated-to-one-relation-plus-literal",
+  "intent": "!(aString == parent.aString + \"x\"): string concatenation whose left operand is a to-one association column.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aString"
+                },
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.parent.aString"
+                      },
+                      {
+                        "value": "x"
+                      }
+                    ],
+                    "operator": "add"
+                  }
+                }
+              ],
+              "operator": "eq"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "string/concatenate/negated-to-one-relation-plus-literal",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(R.attr.aString == (R.attr.parent.aString + \"x\"))"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Rows with no parent make parent.aString a missing-attribute error, so CEL denies them under the negation. sequel passed the association's scalar subquery to Sequel.join, which wrote the dataset's to_s (\"#<Sequel::...::Dataset:0x...>\") as a string literal, so the negation granted every row with a non-null aString. Found by Ephyra (sequel, all stores)."
+}

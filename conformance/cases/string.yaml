@@ -255,3 +255,45 @@ cases:
   condition:
     match:
       expr: 'R.attr.aString.upperAscii() == "One" || R.attr.aNumber == 2'
+- id: 'string/concatenate/two-to-one-hops'
+  tier: adversarial
+  intent: 'Concatenation of two string attributes each read through a to-one hop (parent.aString + peer.aString == "Oneone").'
+  trap: 'A column declared ValueString loses its type when read through a to-one hop, so + is lowered as numeric addition: PostgreSQL fails with text + text, SQLite returns nothing, and MySQL adds 0 + 0 and compares 0 with "Oneone" coerced to 0, granting a3, b1, c1, d1 and e1. Only b1 ("One" + "one") matches. Found by Ephyra (ent / mysql).'
+  condition:
+    match:
+      expr: 'R.attr.parent.aString + R.attr.peer.aString == "Oneone"'
+- id: 'string/concatenate/negated-two-to-one-hops'
+  tier: adversarial
+  intent: 'The negation of the two-hop concatenation equality (!(parent.aString + peer.aString == "Oneone")).'
+  trap: 'Same numeric + lowering; under negation MySQL denies every row and PostgreSQL fails the query. a1, a3, c1, d1 and e1 must be allowed; rows missing either hop are errors and deny.'
+  condition:
+    match:
+      expr: '!(R.attr.parent.aString + R.attr.peer.aString == "Oneone")'
+- id: 'string/concatenate/negated-to-one-relation-plus-literal'
+  tier: adversarial
+  intent: '!(aString == parent.aString + "x"): string concatenation whose left operand is a to-one association column.'
+  trap: 'Rows with no parent make parent.aString a missing-attribute error, so CEL denies them under the negation. sequel passed the association''s scalar subquery to Sequel.join, which wrote the dataset''s to_s ("#<Sequel::...::Dataset:0x...>") as a string literal, so the negation granted every row with a non-null aString. Found by Ephyra (sequel, all stores).'
+  condition:
+    match:
+      expr: '!(R.attr.aString == (R.attr.parent.aString + "x"))'
+- id: 'string/equals/nul-literal'
+  tier: adversarial
+  intent: 'Equality with a string literal holding a NUL (aString == "a\\u0000x"), which only k3 holds.'
+  trap: 'A driver that inlines the literal into SQLite text ends the statement at the NUL and the query fails; PostgreSQL text cannot hold one. Found by Ephyra fuzzing (activerecord).'
+  condition:
+    match:
+      expr: 'R.attr.aString == "a\u0000x"'
+- id: 'string/equals/nul-in-literal-list'
+  tier: adversarial
+  intent: 'A membership against a list literal holding a string with a NUL.'
+  trap: 'PostgreSQL text cannot hold a NUL, so binding the literal fails the whole query; the adapter must refuse (or fold) it instead.'
+  condition:
+    match:
+      expr: 'R.attr.aString in ["One\u0000", "one"]'
+- id: 'string/upper-ascii/negated-unreachable-literal'
+  tier: adversarial
+  intent: '!(scope.upperAscii() == "\\s"): upperAscii never yields a lowercase letter, so the equality is false for every non-null scope.'
+  trap: 'Rows with a null scope error in CEL and are denied. A translator that lowers the impossible equality to a constant false (Prisma renders in: [] that way) grants them under the negation.'
+  condition:
+    match:
+      expr: '!(R.attr.scope.upperAscii() == "\\s")'

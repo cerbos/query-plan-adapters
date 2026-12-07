@@ -1,0 +1,57 @@
+{
+  "allowed": [],
+  "degenerateReason": "Only a2 has scope \"dept.eng\", and it has no mainCategory, so the concatenation errors and CEL denies every seed. Splitting the membership over the concatenation grants a2.",
+  "id": "membership/in/concatenation-with-missing-to-one-list",
+  "intent": "Membership in a stored list concatenated with a literal (scope in mainCategory.subNames + [\"dept.eng\"]).",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.scope"
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.mainCategory.subNames"
+                },
+                {
+                  "value": [
+                    "dept.eng"
+                  ]
+                }
+              ],
+              "operator": "add"
+            }
+          }
+        ],
+        "operator": "in"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "membership/in/concatenation-with-missing-to-one-list",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.scope in (R.attr.mainCategory.subNames + [\"dept.eng\"])"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "a2 has no mainCategory, so the concatenation errors and the PDP denies it. Splitting into (scope in subNames) || (scope in [\"dept.eng\"]) grants a2, whose scope is \"dept.eng\"."
+}

@@ -7,7 +7,9 @@
     "a6",
     "a7",
     "b4",
-    "c1"
+    "c1",
+    "o1",
+    "o4"
   ],
   "degenerateReason": null,
   "id": "size/not-equals/collection-zero",

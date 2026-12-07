@@ -1,0 +1,78 @@
+{
+  "allowed": [
+    "a4",
+    "a5",
+    "a6",
+    "b1",
+    "b2",
+    "b5",
+    "c2",
+    "d2"
+  ],
+  "degenerateReason": null,
+  "id": "arithmetic/modulo/by-size-of-empty-string",
+  "intent": "A modulus whose divisor is the length of a possibly empty string (size(aString) < 8 % size(coOwner)).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aString"
+                }
+              ],
+              "operator": "size"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "value": 8
+                },
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.coOwner"
+                      }
+                    ],
+                    "operator": "size"
+                  }
+                }
+              ],
+              "operator": "mod"
+            }
+          }
+        ],
+        "operator": "lt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "arithmetic/modulo/by-size-of-empty-string",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "size(R.attr.aString) < 8 % size(R.attr.coOwner)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Rows with an empty coOwner divide by zero, a CEL error that denies the row. A store that raises on % 0 fails the whole query."
+}

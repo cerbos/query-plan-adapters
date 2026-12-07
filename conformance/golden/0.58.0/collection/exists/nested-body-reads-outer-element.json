@@ -1,0 +1,85 @@
+{
+  "allowed": [],
+  "degenerateReason": "Every category is named \"business\", so CEL denies every seed. Resolving c.name against the subcategory grants rows with a \"finance\" subcategory.",
+  "id": "collection/exists/nested-body-reads-outer-element",
+  "intent": "categories.exists(c, c.subCategories.exists(s, c.name == \"finance\")): the inner body reads only the outer element.",
+  "oracle": "empty",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.categories"
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "c.subCategories"
+                      },
+                      {
+                        "expression": {
+                          "operands": [
+                            {
+                              "expression": {
+                                "operands": [
+                                  {
+                                    "variable": "c.name"
+                                  },
+                                  {
+                                    "value": "finance"
+                                  }
+                                ],
+                                "operator": "eq"
+                              }
+                            },
+                            {
+                              "variable": "s"
+                            }
+                          ],
+                          "operator": "lambda"
+                        }
+                      }
+                    ],
+                    "operator": "exists"
+                  }
+                },
+                {
+                  "variable": "c"
+                }
+              ],
+              "operator": "lambda"
+            }
+          }
+        ],
+        "operator": "exists"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/exists/nested-body-reads-outer-element",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.categories.exists(c, c.subCategories.exists(s, c.name == \"finance\"))"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Every category is named \"business\", so CEL denies every row. A translator that resolves c.name against the inner element reads the subcategory name and grants rows with a \"finance\" subcategory."
+}
