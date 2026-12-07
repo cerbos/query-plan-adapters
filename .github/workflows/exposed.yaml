@@ -73,13 +73,10 @@ jobs:
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       # build.gradle.kts forwards ADAPTER_TEST_ORM to the suites and declares it as an input.
-      # ADAPTER_TEST_CONTAINER_SUITES skips ReviewOperandTypeTest's own MySQL container, which
-      # answers a question about the server image, not the JDK.
       - name: Build and test (${{ matrix.orm }}, JDK ${{ matrix.java-version }})
         run: ./gradlew build --no-daemon
         env:
           ADAPTER_TEST_ORM: ${{ matrix.orm }}
-          ADAPTER_TEST_CONTAINER_SUITES: ${{ matrix.java-version == '21' && 'skip' || 'run' }}
 
       - name: Store reports
         if: failure()

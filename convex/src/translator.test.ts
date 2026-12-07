@@ -956,76 +956,50 @@ describe("plans the planner cannot produce", () => {
   });
 });
 
-// -- shapes the corpus does not reach yet ----------------------------------------------------------
+// -- a macro over an empty collection --------------------------------------------------------------
 
-/**
- * A bridge, not a home. Everything below asserts a translator branch that no corpus case drives
- * today, which is exactly the situation `CODING_STANDARDS.md` says a per-adapter unit test must not
- * be allowed to settle into: a unit test pins the filter one adapter emits, and only a corpus
- * action asks the same question of every other adapter.
- *
- * The remaining gaps are tracked below; delete these tests when their corpus coverage lands:
- *
- * - the value-list macro machinery past what `principal/*` drives — cerbos/query-plan-adapters#394.
- *   The corpus drives `exists`, `all` and `exists_one` over literal lists, duplicate elements and
- *   element-field paths included; an empty collection that is not folded away it does not.
- *
- * The plans here are hand-built for the same reason the sections above never are: there is no
- * golden file, because there is no case. That is the argument for the issue rather than a
- * licence to keep writing them.
- */
-describe("shapes the corpus does not reach yet", () => {
-  // #394. The planner ships a literal value-list collection above the unroll cliff, and the
-  // adapter binds each element to the lambda variable rather than folding the macro.
-  describe("a macro over a literal value-list collection", () => {
-    const macroPostFilter = (
-      macro: string,
-      elements: Value[],
-      body: Value,
-    ): ((doc: GenericDocument) => boolean) => {
-      const result = queryPlanToConvex({
-        queryPlan: plan({
-          operator: macro,
-          operands: [
-            { value: elements },
-            { operator: "lambda", operands: [body, { name: "t" }] },
-          ],
-        }),
-        mapper: MAPPER,
-        allowPostFilter: true,
-      });
-
-      if (!("postFilter" in result))
-        throw new Error(`${macro} emitted no postFilter`);
-
-      return result.postFilter;
-    };
-
-    const compare = (operator: string, right: Value) => ({
-      operator,
-      operands: [{ name: "request.resource.attr.aString" }, right],
+describe("a macro over an empty literal collection", () => {
+  // The planner never ships this: 0.58.0 plans `P.attr.emptyTeams.exists(t, R.attr.aString == t)`
+  // and `[].exists(t, R.attr.aString == t)` as KIND_ALWAYS_DENIED, and the `all` spelling as
+  // KIND_ALWAYS_ALLOWED. A plan from another source still gets CEL's identity elements.
+  const macroPostFilter = (
+    macro: string,
+    body: Value,
+  ): ((doc: GenericDocument) => boolean) => {
+    const result = queryPlanToConvex({
+      queryPlan: plan({
+        operator: macro,
+        operands: [
+          { value: [] },
+          { operator: "lambda", operands: [body, { name: "t" }] },
+        ],
+      }),
+      mapper: MAPPER,
+      allowPostFilter: true,
     });
 
-    test("an empty collection keeps CEL's identity elements", () => {
-      expect(
-        macroPostFilter(
-          "exists",
-          [],
-          compare("eq", { name: "t" }),
-        )({
-          aString: "alpha",
-        }),
-      ).toBe(false);
-      expect(
-        macroPostFilter(
-          "all",
-          [],
-          compare("ne", { name: "t" }),
-        )({
-          aString: "alpha",
-        }),
-      ).toBe(true);
-    });
+    if (!("postFilter" in result))
+      throw new Error(`${macro} emitted no postFilter`);
+
+    return result.postFilter;
+  };
+
+  const compare = (operator: string, right: Value) => ({
+    operator,
+    operands: [{ name: "request.resource.attr.aString" }, right],
+  });
+
+  test("keeps CEL's identity elements", () => {
+    expect(
+      macroPostFilter("exists", compare("eq", { name: "t" }))({
+        aString: "alpha",
+      }),
+    ).toBe(false);
+    expect(
+      macroPostFilter("all", compare("ne", { name: "t" }))({
+        aString: "alpha",
+      }),
+    ).toBe(true);
   });
 });
 
