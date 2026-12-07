@@ -97,6 +97,7 @@ CREATE TABLE adversarial_resource (
 	scope              text,
 	created_at         text,
 	updated_at         text,
+	absent             text,
 	peer_id            text REFERENCES adversarial_resource(id)
 );
 CREATE TABLE adversarial_tag (
@@ -167,6 +168,7 @@ CREATE TABLE adversarial_resource (
 	scope              text,
 	created_at         timestamptz,
 	updated_at         timestamptz,
+	absent             text,
 	peer_id            text REFERENCES adversarial_resource(id)
 );
 CREATE TABLE adversarial_tag (
@@ -253,6 +255,7 @@ CREATE TABLE adversarial_resource (
 	scope              varchar(255),
 	created_at         datetime(6),
 	updated_at         datetime(6),
+	absent             text,
 	peer_id            varchar(64) REFERENCES adversarial_resource(id)
 );
 CREATE TABLE adversarial_tag (
@@ -412,9 +415,26 @@ func inferredMapper(tb testing.TB) cerbosent.Mapper {
 
 		"request.resource.attr.mainCategory.subCategories": {Edge: "categories.sub_categories", Element: &cerbosent.SchemaEntry{Column: "name"}, Fields: subCategoryFields},
 		"request.resource.attr.mainCategory.subNames":      {Edge: "categories.sub_categories", Element: &cerbosent.SchemaEntry{Column: "name"}, Fields: subCategoryFields},
+		"request.resource.attr.mainCategory.name":          {Declared: new(mainCategoryName())},
+		"request.resource.attr.obj.aString":                {Declared: new(absentAttribute())},
+		"request.resource.attr.categories.name":            {Declared: new(absentAttribute())},
 	}, cerbosent.WithInferredNullConvention(omitted))
 	require.NoError(tb, err)
 	return mapper
+}
+
+// mainCategoryName reads the name of a seed's one category, the to-one mainCategory of check().
+func mainCategoryName() cerbosent.Entry {
+	return cerbosent.Entry{
+		ScalarRelation: &cerbosent.Relation{Table: categoryTable, SourceColumn: "id", TargetColumn: "resource_id"},
+		Column:         "name", ValueType: cerbosent.ValueString, NullConvention: cerbosent.NullConventionOmitted,
+	}
+}
+
+// absentAttribute maps an attribute no row carries (obj.aString, and categories.name, a field read
+// off a list, which CEL rejects) to a column the dataset never fills.
+func absentAttribute() cerbosent.Entry {
+	return cerbosent.Entry{Column: "absent", ValueType: cerbosent.ValueString, NullConvention: cerbosent.NullConventionOmitted}
 }
 
 // declaredMapper wires the corpus's attribute references onto the schema above with every
@@ -555,6 +575,9 @@ func declaredMapper() cerbosent.Mapper {
 
 		"request.resource.attr.mainCategory.subCategories": {Relation: mainSub},
 		"request.resource.attr.mainCategory.subNames":      {Relation: mainSub},
+		"request.resource.attr.mainCategory.name":          mainCategoryName(),
+		"request.resource.attr.obj.aString":                absentAttribute(),
+		"request.resource.attr.categories.name":            absentAttribute(),
 
 		// The corpus's one REAL to-one chain (the `relation/*` cases). `ScalarRelation` reads one
 		// column of the joined row as a correlated scalar subquery; both levels' foreign keys are
@@ -569,6 +592,7 @@ func declaredMapper() cerbosent.Mapper {
 		// row's non-NULL columns. Declared so a macro over it (`collection/exists/map-keys`) meets
 		// the translator's own refusal rather than a harness defect.
 		"request.resource.attr.parent":                       {ScalarRelation: parentRel},
+		"request.resource.attr.parent.inner":                 {ScalarRelation: innerRel},
 		"request.resource.attr.parent.aBool":                 {ScalarRelation: parentRel, Column: "a_bool", ValueType: cerbosent.ValueBool, NullConvention: cerbosent.NullConventionOmitted},
 		"request.resource.attr.parent.aString":               {ScalarRelation: parentRel, Column: "a_string", ValueType: cerbosent.ValueString, NullConvention: cerbosent.NullConventionOmitted},
 		"request.resource.attr.parent.aNumber":               {ScalarRelation: parentRel, Column: "a_number", NullConvention: cerbosent.NullConventionOmitted},

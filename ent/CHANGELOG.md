@@ -17,7 +17,16 @@
 - Fixed an over-grant on PostgreSQL: an ordering between a `ValueString` column read through a
   to-one relation and another attribute ran under the column's own collation instead of
   `COLLATE "C"`, so a linguistic collation ordered strings differently from CEL.
-- A string literal holding NUL is refused on PostgreSQL instead of failing the whole query.
+- **Breaking:** a string literal holding NUL is refused on every dialect; PostgreSQL failed the whole query.
+- **Breaking:** int arithmetic (over `size()` or `int()`) beside an attribute number, `size()` of a
+  `ValueTimestamp` column, and a bare `ValueTimestamp` attribute compared with a string literal are refused.
+  CEL errors on the first, and counts or compares the RFC 3339 string the caller sent for the others.
+- Fixed an over-grant: `timestamp(x) + duration(d)` compared under a negation admitted rows whose shift
+  leaves year 9999, where CEL errors.
+- Fixed over-grants under negation: `hierarchy()` over an explicit-null column, a membership left empty
+  after dropping missing members, and a string function needle (`upperAscii()`, `trim()`, ...) in a
+  relation list now yield UNKNOWN where CEL errors.
+- `%` by a non-constant divisor such as `size()` yields UNKNOWN on zero instead of failing the query.
 - Fixed an over-grant: an equality between a field projection of a related list and a list literal (`R.attr.tags.map(t, t.name) != ["public"]`) admitted a row with an element missing that field, where `map()` errors.
 - Fixed an over-grant: a negated membership in a stored list whose needle is computed (a ternary, arithmetic or concatenation) admitted rows where the needle errors and the list is empty, such as `!((R.attr.stepParent.aNumber > 0 ? 1.0 : 2.0) in R.attr.aNumberList)` on a row without a stepParent.
 - Raised the minimum `golang.org/x/crypto` (v0.59.0) and `github.com/klauspost/compress` (v1.20.5) in the module graph to clear GO-2026-5932 and GO-2026-6865.

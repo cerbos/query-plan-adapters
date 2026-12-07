@@ -790,7 +790,7 @@ func membership(x, values value) (Expr, error) {
 	// bind anyway.
 	xKind := scalarKind(x)
 	nonNull := make([]Expr, 0, len(members))
-	hasNull, dropped := false, false
+	hasNull := false
 	for _, m := range members {
 		if m == nil {
 			hasNull = true
@@ -798,11 +798,9 @@ func membership(x, values value) (Expr, error) {
 		}
 		switch m.(type) {
 		case []any, map[string]any:
-			dropped = true
 			continue
 		}
 		if kind := scalarKind(m); xKind != "" && kind != "" && kind != xKind {
-			dropped = true
 			continue
 		}
 		nonNull = append(nonNull, Lit{V: m})
@@ -824,13 +822,12 @@ func membership(x, values value) (Expr, error) {
 		predicates = append(predicates, IsNull{X: xExpr})
 	}
 	if len(predicates) == 0 {
-		if _, explicit := explicitNullColumn(xExpr); dropped && !explicit {
-			// Every member had another type: false wherever x is present. A NULL x not on the
-			// explicit-null convention is a missing attribute, which CEL denies under both
-			// polarities, so it stays UNKNOWN rather than letting a negation turn it into an allow.
+		// No member can match: false wherever x is present. A NULL x not on the explicit-null
+		// convention is a missing attribute, which CEL denies under both polarities, so it stays
+		// UNKNOWN rather than letting a negation turn it into an allow.
+		if _, explicit := explicitNullColumn(xExpr); !explicit && !isConstantExpr(xExpr) {
 			return Case{Whens: []When{{Cond: IsNull{X: xExpr, Negate: true}, Then: BoolConst{V: false}}}}, nil
 		}
-		// `x in []` is false for every row, and the planner usually folds it to ALWAYS_DENIED.
 		return BoolConst{V: false}, nil
 	}
 	return or(predicates...), nil
@@ -903,6 +900,11 @@ func newHierarchy(v, delimiter value) (hierarchyValue, error) {
 			"hierarchy() over a list of segments has no lowering: it compares segment by segment, " +
 				"and this translator lowers only a delimited string",
 		)
+	}
+	// hierarchy(null) is a CEL error, so a NULL column is UNKNOWN whatever its null convention.
+	if c, ok := v.(Column); ok {
+		c.ExplicitNull = false
+		v = c
 	}
 	d := "."
 	if delimiter != nil {

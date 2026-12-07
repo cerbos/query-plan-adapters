@@ -125,7 +125,7 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 			b.WriteString("NULL")
 			return nil
 		}
-		if s, ok := t.V.(string); ok && b.Dialect() == dialect.Postgres && strings.ContainsRune(s, 0) {
+		if s, ok := t.V.(string); ok && strings.ContainsRune(s, 0) {
 			return errPostgresNUL
 		}
 		bindValue(b, t.V)
@@ -289,9 +289,9 @@ func writeColumn(b *sql.Builder, c queryplan.Column) {
 	}
 }
 
-// errPostgresNUL refuses a string literal holding NUL on PostgreSQL, which rejects it as a
-// parameter and so would fail the whole query.
-var errPostgresNUL = errors.New("PostgreSQL text cannot hold a NUL character, so a string literal holding one cannot be bound")
+// errPostgresNUL refuses a string literal holding NUL on every dialect, for one behaviour across
+// stores: PostgreSQL rejects it as a parameter and so would fail the whole query.
+var errPostgresNUL = errors.New("a string constant holding a NUL character is not supported: PostgreSQL text cannot hold one")
 
 // errUntypedComparison refuses a comparison between two attributes neither of which declares a
 // ValueType. The store compares them under the columns' own collation: on MySQL every comparison,

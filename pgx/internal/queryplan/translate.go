@@ -431,6 +431,8 @@ var nullFreeOperators = map[string]bool{
 	"eq": true, "ne": true, "lt": true, "le": true, "gt": true, "ge": true, "in": true,
 	"contains": true, "startsWith": true, "endsWith": true, "matches": true,
 	"exists": true, "exists_one": true, "all": true, "hasIntersection": true,
+	"upperAscii": true, "lowerAscii": true, "trim": true, "replace": true, "substring": true,
+	"charAt": true, "indexOf": true, "lastIndexOf": true,
 }
 
 // neverNull reports whether n always evaluates to a non-null value or an error.
@@ -1316,6 +1318,9 @@ func (b *builder) size(n *node, m Mapper) (value, error) {
 		// Building the list evaluates every element, so the size is UNKNOWN unless all do.
 		return l.whenDefined(Lit{V: float64(len(l.elements))}), nil
 	}
+	if col, ok := scalarColumn(v); ok && col.Type == ValueTimestamp {
+		return nil, errors.New("size() over a timestamp attribute counts CEL's RFC 3339 string, which the stored instant does not keep")
+	}
 	e, err := asExpr(v)
 	if err != nil {
 		return nil, err
@@ -1342,6 +1347,9 @@ func (b *builder) arithmetic(n *node, m Mapper) (value, error) {
 	op := arithmeticOps[n.operator]
 
 	if intTyped(n.operands[0]) || intTyped(n.operands[1]) {
+		if !intOrConstant(n.operands[0]) || !intOrConstant(n.operands[1]) {
+			return nil, errors.New("arithmetic between an int and an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double")
+		}
 		if err := intArithmetic(n.operator, lv, rv); err != nil {
 			return nil, err
 		}
@@ -1390,6 +1398,10 @@ func intTyped(n *node) bool {
 		return len(n.operands) == ternaryOperands && (intTyped(n.operands[1]) || intTyped(n.operands[2]))
 	}
 	return false
+}
+
+func intOrConstant(n *node) bool {
+	return n.isValue() || intTyped(n)
 }
 
 // intArithmetic refuses the int arithmetic a double cannot stand in for. CEL's int `/` truncates,
@@ -1443,14 +1455,8 @@ func numericArith(op ArithOp, lv, rv value) (value, error) {
 
 	if op == OpMod {
 		var err error
-		if lv, err = integralOperand(lv); err != nil {
+		if lv, rv, err = modOperands(lv, rv); err != nil {
 			return nil, err
-		}
-		if rv, err = integralOperand(rv); err != nil {
-			return nil, err
-		}
-		if rv == int64(0) {
-			return nil, errors.New("modulus by zero is a CEL error")
 		}
 	}
 
@@ -1463,6 +1469,30 @@ func numericArith(op ArithOp, lv, rv value) (value, error) {
 		return nil, err
 	}
 	return Arith{Op: op, L: lExpr, R: rExpr}, nil
+}
+
+// modOperands binds both operands of `%` as integers. A zero divisor is a CEL error, so a computed
+// one yields NULL on zero rather than aborting the query.
+func modOperands(lv, rv value) (value, value, error) {
+	_, constantDivisor := asFloat(rv)
+	lv, err := integralOperand(lv)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rv, err = integralOperand(rv); err != nil {
+		return nil, nil, err
+	}
+	if rv == int64(0) {
+		return nil, nil, errors.New("modulus by zero is a CEL error")
+	}
+	if constantDivisor {
+		return lv, rv, nil
+	}
+	divisor, err := asExpr(rv)
+	if err != nil {
+		return nil, nil, err
+	}
+	return lv, Call{Name: FuncNullIf, Args: []Expr{divisor, Lit{V: int64(0)}}}, nil
 }
 
 // integralOperand binds a constant operand of `%` as an integer, which CEL's % requires.
