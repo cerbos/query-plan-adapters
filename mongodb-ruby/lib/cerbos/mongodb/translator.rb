@@ -236,20 +236,20 @@ module Cerbos
       end
 
       # Every leaf resolves its field in the active collection scope before emission.
-      def leaf(mapper, scope, name, comparison, nullable:, require_exists:)
+      def leaf(mapper, scope, name, comparison, nullable:, require_exists:, array: nil)
         assert_scoped(name, scope)
         resolved = mapper.resolve_field(name)
         many = resolved.relation&.type == :many
-        filter = Guards.guarded_field_filter(many ? resolved.path.drop(1) : resolved.path, comparison, nullable, require_exists)
+        filter = Guards.guarded_field_filter(many ? resolved.path.drop(1) : resolved.path, comparison, nullable, require_exists, array)
         many ? {resolved.relation.name => {"$elemMatch" => filter}} : filter
       end
 
       # A field compared with a constant: the field is nullable-guarded, and a null constant (or
       # a null inside a constant list) requires the field to exist and is refused under :omitted.
-      def value_comparison(mapper, scope, name, comparison, constant, null_context)
+      def value_comparison(mapper, scope, name, comparison, constant, null_context, array: nil)
         require_exists = carries_null?(constant)
         assert_null_translatable(null_context) if require_exists
-        leaf(mapper, scope, name, comparison, nullable: mapper.nullable?(name), require_exists: require_exists)
+        leaf(mapper, scope, name, comparison, nullable: mapper.nullable?(name), require_exists: require_exists, array: array)
       end
 
       def bare_variable(name, mapper, scope)
@@ -315,6 +315,11 @@ module Cerbos
         # null or absent list is the same kind of error CEL denies, so its array requirement sits
         # there too.
         negated = {"$nor" => [build(operand, mapper, scope)]}
+        # Inside a collection predicate an element's field is matched by path, as $expr cannot be.
+        if scope.collection? && expression_with?(operand, "matches") && variable?(operand.operands[0])
+          string = leaf(mapper, scope, operand.operands[0].name, {"$type" => "string"}, nullable: false, require_exists: false)
+          return {"$and" => [string, negated]}
+        end
         # A bare field in boolean position raises in CEL unless it holds a boolean, so its type is
         # required outside the $nor, which would otherwise match every other value.
         if variable?(operand)
@@ -322,6 +327,9 @@ module Cerbos
           negated = {"$and" => [Guards.field_filter(mapper.resolve_field(operand.name).path, STORED_BOOLEAN), negated]}
         end
         guarded = Guards.with_evaluation(negated, [operand], mapper)
+        if scope.collection? && expr_inside?(guarded)
+          raise UnsupportedError, "A negation inside a collection predicate needs $expr, which MongoDB accepts only at the top level"
+        end
         list_shape = Guards.list_shape_guard(operand, mapper, !scope.collection?)
         list_shape ? {"$and" => [list_shape, guarded]} : guarded
       end
@@ -409,6 +417,7 @@ module Cerbos
         left = operand_at(operands, 0, "#{operator} operator requires a left operand")
         right = operand_at(operands, 1, "#{operator} operator requires a right operand")
         both = [left, right]
+        Aggregation.assert_exact_int_literals(operator, both)
 
         # A timestamp or duration against a value of another type: no ordering overload, so an
         # error on every document; `==` is false. The guard Aggregation declares for an ordering
@@ -455,6 +464,8 @@ module Cerbos
 
         assert_scoped(variable.name, scope)
         effective = variable.equal?(left) ? operator : MIRRORED.fetch(operator)
+        whole = relation_against_scalar(variable, effective == "ne", mapper)
+        return whole if whole
         # CEL has no ordering between types, so `aNumber < "5"` is an error that denies. A
         # negation reaches here as the complemented ordering (translate_not), so this
         # match-nothing leaf holds under both polarities.
@@ -471,8 +482,41 @@ module Cerbos
         value_comparison(
           mapper, scope, variable.name,
           {Aggregation::COMPARISONS.fetch(effective) => mapper.apply_value_parser(variable.name, value.value)},
-          value.value, "`#{effective}` against a null operand"
+          value.value, "`#{effective}` against a null operand",
+          array: array_answer(variable.name, effective == "ne", mapper, scope)
         )
+      end
+
+      def expr_inside?(node)
+        case node
+        when Hash then node.any? { |key, value| key == "$expr" || expr_inside?(value) }
+        when Array then node.any? { |value| expr_inside?(value) }
+        else false
+        end
+      end
+
+      # A relation compared whole with a scalar constant. CEL compares the map or list itself,
+      # which never equals a scalar, where a query would read the related document or match any
+      # element. A to-one relation is a map that equals no scalar and is unequal to every one
+      # where it is present; a to-many relation is refused. nil for any other variable.
+      def relation_against_scalar(variable, unequal, mapper)
+        relation = mapper.lookup(variable.name)&.relation
+        return nil if relation.nil?
+        raise UnsupportedError, "A to-many relation compared with a scalar is unsupported" unless relation.type == :one
+
+        Guards.with_evaluation({"$expr" => unequal}, [variable], mapper)
+      end
+
+      # What a field compared with a scalar constant answers where it holds an array: MongoDB's
+      # query operators match an array by any element, where CEL compares the list whole, which
+      # equals no scalar, is unequal to every one, and cannot be ordered. nil for a field that
+      # declares a value_type or a value_parser, which is a scalar.
+      def array_answer(name, unequal, mapper, scope)
+        config = mapper.resolve_config(name)
+        return nil if scope.collection? || config&.value_type || config&.value_parser
+        return nil if mapper.resolve_field(name).relation
+
+        unequal
       end
 
       # `==`/`!=` between a field or a map() projection and a list or map constant.
@@ -586,6 +630,7 @@ module Cerbos
       def translate_in(operands, mapper, scope)
         left = operand_at(operands, 0, "in requires a left operand")
         right = operand_at(operands, 1, "in requires a right operand")
+        Aggregation.assert_exact_int_literals("in", [left, right])
 
         if variable?(left) && value?(right)
           raise UnsupportedError, "in with a field on the left requires an array value" unless right.value.is_a?(Array)
@@ -603,10 +648,14 @@ module Cerbos
             elements = elements.reject { |element| composite?(element) }
           end
 
+          whole = relation_against_scalar(left, false, mapper)
+          return whole if whole
+
           return value_comparison(
             mapper, scope, left.name,
             {"$in" => elements.map { |element| mapper.apply_value_parser(left.name, element) }},
-            elements, "a null element in an `in` list"
+            elements, "a null element in an `in` list",
+            array: array_answer(left.name, false, mapper, scope)
           )
         end
         if value?(left) && composite?(left.value)

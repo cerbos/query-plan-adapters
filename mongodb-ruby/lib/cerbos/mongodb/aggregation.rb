@@ -65,6 +65,12 @@ module Cerbos
         relation = resolved.relation
         return "$#{resolved.path.join(".")}" unless relation&.type == :many
 
+        if mapper.lookup(variable.name).nil?
+          raise UnsupportedError,
+            "#{variable.name} reads one field through the to-many relation #{relation.name}, which " \
+            "an expression would read as a list of every element's field"
+        end
+
         field = resolved.path[1]
         return relation_elements(relation, field) if relation.requires_parent
         return "$#{relation.name}" if field.nil?
@@ -123,6 +129,7 @@ module Cerbos
       def build_expression(expression, mapper)
         operator = expression.operator
         operands = expression.operands
+        assert_exact_int_literals(operator, operands)
         return {VARIADIC.fetch(operator) => operands.map { |op| build(op, mapper) }} if VARIADIC.key?(operator)
         if COMPARISONS.key?(operator)
           # A timestamp or duration against a value of another CEL type: an ordering is an error
@@ -1041,6 +1048,19 @@ module Cerbos
       end
 
       SAFE_INTEGER = 9_007_199_254_740_992
+
+      # A literal beside a CEL int is an int, which the plan carries as a double: from 2^53 a
+      # double cannot hold the int the policy wrote, so the comparison or arithmetic is refused.
+      def assert_exact_int_literals(operator, operands)
+        return unless COMPARISONS.key?(operator) || ARITHMETIC.key?(operator) || %w[mod in].include?(operator)
+        return unless operands.any? { |op| int_typed?(op) }
+
+        literals = operands.select { |op| value?(op) }.flat_map { |op| Array(op.value) }
+        return unless literals.any? { |value| number?(value) && value.to_f.finite? && value.abs >= SAFE_INTEGER }
+
+        raise UnsupportedError,
+          "An int literal of 2^53 or more: the plan carries every number as a double, which cannot hold it exactly"
+      end
 
       # Whether +operand+ evaluates to a CEL int (or is a numeric literal beside one), as an
       # aggregation boolean: int(), size() and `%` are ints, arithmetic is an int when every

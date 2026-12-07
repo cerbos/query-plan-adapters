@@ -122,7 +122,7 @@ silently ignored would drop a guard.
 | `field` | The document path; dotted for a subdocument. |
 | `nullable` | A stored `null` is a **missing** Cerbos attribute (the application omits it from `check()`). Comparisons then keep null documents out, and a `not` CEL is certain to evaluate keeps the guard outside its `$nor`; a `not` that may skip the field (a ternary branch, a lambda body) or reads it through a to-many relation is refused. Do not set it where `null` is an explicit Cerbos value. Left undeclared, it follows the call's [`null_attribute_representation:`](#null-attribute-representation): off under `:explicit`, on under `:omitted`. |
 | `value_parser` | Rewrites each constant compared with the field — for example a string id into a `BSON::ObjectId`. |
-| `value_type` | `:number`, `:string`, `:boolean` or `:date_time`. Settles an equality or an ordering against a constant of another type without a query, and refuses shapes a stored `Date` cannot answer (a bare comparison of two date fields: MongoDB has discarded the strings CEL compares). |
+| `value_type` | `:number`, `:string`, `:boolean` or `:date_time`. Declares the field a scalar: a field with neither `value_type` nor `value_parser` may hold an array, which a query matches by any element where CEL compares the list whole, so each comparison with a constant also checks the field is not an array. Settles an equality or an ordering against a constant of another type without a query, and refuses shapes a stored `Date` cannot answer (a bare comparison of two date fields: MongoDB has discarded the strings CEL compares). |
 | `relation` | `type: :one` for an embedded subdocument (a to-one hop, required to be present outside any negation), `type: :many` for an array of subdocuments (`$elemMatch`). `field` names the element field the relation stands for, `fields` maps element fields, `requires_parent` names an optional to-one parent array the path is reached through. |
 
 **An unmapped reference raises `Cerbos::MongoDB::MapperError`** rather than being used verbatim as
@@ -215,7 +215,7 @@ case in that tier:
 | --- | --- |
 | core | 32 / 32 |
 | extended | 110 / 114 |
-| adversarial | 582 / 621 |
+| adversarial | 581 / 621 |
 
 Cases marked as a planner divergence in their golden file are skipped, not compared: no adapter can
 pass them. On 0.58.0 that is three extended cases and four adversarial cases. `arithmetic/add/int-literal-plus-constant` and `arithmetic/add/int-literal-negated`: the planner

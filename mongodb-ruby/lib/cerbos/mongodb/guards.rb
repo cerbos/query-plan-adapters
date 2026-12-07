@@ -25,8 +25,13 @@ module Cerbos
 
       # A single-field comparison, with the field required to exist (+require_exists+) and/or to
       # be non-null (+nullable+: a stored null is a missing Cerbos attribute) ANDed before it.
-      def guarded_field_filter(path, value, nullable, require_exists = false)
-        filter = field_filter(path, value)
+      # +array+, when not nil, is the comparison's answer where the field holds an array.
+      def guarded_field_filter(path, value, nullable, require_exists = false, array = nil)
+        filter = case array
+        when nil then field_filter(path, value)
+        when true then {"$or" => [field_filter(path, {"$type" => "array"}), field_filter(path, value)]}
+        else field_filter(path, value.merge("$not" => {"$type" => "array"}))
+        end
         return filter unless nullable || require_exists
 
         guards = []
