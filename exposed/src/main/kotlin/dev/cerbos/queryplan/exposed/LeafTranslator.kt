@@ -176,8 +176,9 @@ internal class LeafTranslator(private val translation: Translation) {
     fun defaultLeaf(operator: String, target: Resolution.Scalar, value: Any): Op<Boolean> {
         val constant = Params.of(value)
         val expression = ExactString.of(comparable(target, value), operator)
-        if (operator in setOf("contains", "startsWith", "endsWith") && value is String && '\u0000' in value) {
-            throw ScalarRefusals.nulNeedle(operator)
+        if (value is String && '\u0000' in value) {
+            if (operator in setOf("contains", "startsWith", "endsWith")) throw ScalarRefusals.nulNeedle(operator)
+            throw ScalarRefusals.nulConstant()
         }
         return when (operator) {
             "eq" -> EqOp(expression, constant).let { if (value is String) IndexedOnMysql.eq(target.expression, value, it) else it }

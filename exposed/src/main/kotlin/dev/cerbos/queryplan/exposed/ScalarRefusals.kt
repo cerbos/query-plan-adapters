@@ -142,6 +142,10 @@ internal object ScalarRefusals {
             "surrogate pair before U+E000–U+FFFF.",
     )
 
+    fun nulConstant(): UnsupportedPlanShapeException = Refusals.unsupported(
+        "A string constant holding a NUL character is not supported: PostgreSQL text cannot hold one.",
+    )
+
     /** A string match whose constant needle holds a NUL character. */
     fun nulNeedle(operator: String): UnsupportedPlanShapeException = Refusals.unsupported(
         "Cannot translate $operator() with a needle holding a NUL character: PostgreSQL text " +

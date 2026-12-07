@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Breaking:** a string constant holding a NUL character (`R.attr.aString == "a\u0000x"`, or one in
+  an `in` list) now throws `UnsupportedPlanShapeException` on every database. PostgreSQL text cannot
+  hold one, so the query failed there.
+- Fixed an over-grant: a list attribute `in` a list of scalars (`R.attr.aNumberList in [1, 2]`)
+  compared elements, but CEL compares the whole list with each scalar, which is never equal. It is
+  now false; a constant list holding lists or maps is refused.
 - **Breaking:** `int()` comparisons, int arithmetic and `%` against a whole constant at or past 2^53
   (`int(R.attr.aString) != 9007199254740993`) now throw `UnsupportedPlanShapeException`. The plan
   carries the constant as a double, which past 2^53 cannot say which int the policy wrote.
