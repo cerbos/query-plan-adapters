@@ -1,3 +1,5 @@
+import type { Value } from "@cerbos/core";
+
 import { isBigint, isBoolean, isNumber, isString, lookup } from "./narrowing";
 // CEL's value semantics, as the post-filter needs them. Every function here is total: a value CEL
 // would raise on comes back as `EVALUATION_ERROR`, which the evaluator propagates the way CEL
@@ -435,11 +437,14 @@ export const parseRfc3339Timestamp = (
   const fractionNanos = BigInt((fractionPart ?? "").padEnd(9, "0") || "0");
   const timestampNanos = BigInt(epochMillis) * 1_000_000n + fractionNanos;
 
-  return timestampNanos < MIN_TIMESTAMP_NANOS ||
-    timestampNanos > MAX_TIMESTAMP_NANOS
-    ? EVALUATION_ERROR
-    : new CelTimestamp(timestampNanos);
+  return checkedTimestamp(timestampNanos);
 };
+
+/** cel-go's range check on every timestamp it makes: years 1 to 9999. */
+const checkedTimestamp = (nanos: bigint): CelTimestamp | EvaluationError =>
+  nanos < MIN_TIMESTAMP_NANOS || nanos > MAX_TIMESTAMP_NANOS
+    ? EVALUATION_ERROR
+    : new CelTimestamp(nanos);
 
 // -- durations -----------------------------------------------------------------------------------
 
@@ -593,8 +598,9 @@ export const timeSince = (
 
 /**
  * cel-go's timestamp and duration arithmetic: a timestamp plus or minus a duration, the difference
- * of two timestamps, and the sum or difference of two durations. A duration result outside int64
- * nanoseconds is cel-go's overflow error; any other operand pair has no overload.
+ * of two timestamps, and the sum or difference of two durations. A timestamp result outside years
+ * 1 to 9999, or a duration result outside int64 nanoseconds, is cel-go's overflow error; any
+ * other operand pair has no overload.
  */
 export const temporalArithmetic = (
   operator: "add" | "sub",
@@ -604,7 +610,7 @@ export const temporalArithmetic = (
   const sign = operator === "add" ? 1n : -1n;
 
   if (left instanceof CelTimestamp && right instanceof CelDuration) {
-    return new CelTimestamp(left.nanos + sign * right.nanos);
+    return checkedTimestamp(left.nanos + sign * right.nanos);
   }
 
   if (
@@ -612,7 +618,7 @@ export const temporalArithmetic = (
     left instanceof CelDuration &&
     right instanceof CelTimestamp
   ) {
-    return new CelTimestamp(left.nanos + right.nanos);
+    return checkedTimestamp(left.nanos + right.nanos);
   }
 
   if (left instanceof CelDuration && right instanceof CelDuration) {
@@ -630,9 +636,95 @@ export const temporalArithmetic = (
   return EVALUATION_ERROR;
 };
 
+/** A whole number at or past 2^53, alone or in a list: the plan's double may round a different int. */
+export function containsInexactInteger(value: CelValue | Value): boolean {
+  if (isNumber(value)) return Number.isInteger(value) && Math.abs(value) >= 2 ** 53;
+
+  return Array.isArray(value) && value.some(containsInexactInteger);
+}
+
 // -- type conversions: string(), double(), int() --------------------------------------------------
 
-const CEL_DOUBLE_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const GO_SPECIAL_FLOAT = /^(?:[+-]?inf(?:inity)?|nan)$/i;
+const GO_DECIMAL_FLOAT = /^[+-]?(?:[\d_]+(?:\.[\d_]*)?|\.[\d_]+)(?:[eE][+-]?\d[\d_]*)?$/;
+const GO_HEX_FLOAT = /^([+-]?)0[xX]([\da-fA-F_]*)(?:\.([\da-fA-F_]*))?[pP]([+-]?\d[\d_]*)$/;
+
+/** Go's strconv `underscoreOK`: each underscore sits between digits, or after a base prefix. */
+function goUnderscoresOk(text: string): boolean {
+  let body = text.replace(/^[+-]/, "");
+  let saw = "^";
+  const hex = /^0[xX]/.test(body);
+
+  if (hex) {
+    body = body.slice(2);
+    saw = "0";
+  }
+
+  for (const char of body) {
+    if (/\d/.test(char) || (hex && /[a-fA-F]/.test(char))) {
+      saw = "0";
+    } else if (char === "_") {
+      if (saw !== "0") return false;
+      saw = "_";
+    } else {
+      if (saw === "_") return false;
+      saw = "!";
+    }
+  }
+
+  return saw !== "_";
+}
+
+/** `m * 2^e` correctly rounded, through an exact decimal string. Infinity past the double range. */
+function scaleByPowerOfTwo(mantissa: bigint, exponent: number): number {
+  if (mantissa === 0n) return 0;
+  const bits = mantissa.toString(2).length;
+
+  if (bits + exponent > 1025) return Infinity;
+
+  if (bits + exponent < -1080) return 0;
+
+  if (exponent >= 0) return Number(mantissa << BigInt(exponent));
+
+  const digits = (mantissa * 5n ** BigInt(-exponent)).toString().padStart(-exponent + 1, "0");
+
+  return Number(`${digits.slice(0, exponent)}.${digits.slice(exponent)}`);
+}
+
+/**
+ * Go's `strconv.ParseFloat(s, 64)`, which cel-go's `double()` of a string calls: decimal and
+ * hexadecimal literals with digit-separating underscores, and Inf, Infinity and NaN in any case.
+ * Undefined where ParseFloat errors, including a magnitude past the double range.
+ */
+function parseGoFloat(text: string): number | undefined {
+  if (GO_SPECIAL_FLOAT.test(text)) {
+    if (/nan/i.test(text)) return NaN;
+
+    return text.startsWith("-") ? -Infinity : Infinity;
+  }
+
+  if (!goUnderscoresOk(text)) return undefined;
+  const plain = text.replace(/_/g, "");
+  let parsed: number | undefined;
+
+  if (GO_DECIMAL_FLOAT.test(text)) {
+    if (!/\d/.test(plain.split(/[eE]/)[0]!)) return undefined;
+    parsed = Number(plain);
+  } else {
+    const hex = GO_HEX_FLOAT.exec(plain);
+
+    if (hex === null) return undefined;
+    const [, sign, whole = "", fraction = "", exponent = "0"] = hex;
+
+    if (whole === "" && fraction === "") return undefined;
+    const power = Math.max(-1e5, Math.min(1e5, Number(exponent))) - 4 * fraction.length;
+    const magnitude = scaleByPowerOfTwo(BigInt(`0x${whole}${fraction}`), power);
+    parsed = sign === "-" ? -magnitude : magnitude;
+  }
+
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 const CEL_INT_STRING = /^[+-]?\d+$/;
 
 /**
@@ -694,19 +786,11 @@ export const convertToString = (value: CelValue): string | EvaluationError => {
 };
 
 export const convertToDouble = (value: CelValue): number | EvaluationError => {
-  if (isNumber(value)) {
-    return Number.isFinite(value) ? value : EVALUATION_ERROR;
-  }
+  if (isNumber(value)) return value;
 
   if (isBigint(value)) return Number(value);
 
-  if (!isString(value) || !CEL_DOUBLE_STRING.test(value)) {
-    return EVALUATION_ERROR;
-  }
-
-  const converted = Number(value);
-
-  return Number.isFinite(converted) ? converted : EVALUATION_ERROR;
+  return (isString(value) ? parseGoFloat(value) : undefined) ?? EVALUATION_ERROR;
 };
 
 export const convertToInt = (

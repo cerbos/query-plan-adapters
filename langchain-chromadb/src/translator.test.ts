@@ -827,3 +827,126 @@ describe("plans the planner cannot produce", () => {
     await expectPlainError(run);
   });
 });
+
+// KIND 3: corpus gaps, each deleted when its case lands in the shared corpus.
+describe("corpus gaps found by property-based fuzzing", () => {
+  const plan = (condition: PlanExpressionOperand): PlanResourcesResponse => ({
+    kind: PlanKind.CONDITIONAL,
+    condition,
+    cerbosCallId: "",
+    requestId: "",
+    validationErrors: [],
+    metadata: undefined,
+  });
+
+  const variable = (attribute: string) =>
+    new PlanExpressionVariable(`request.resource.attr.${attribute}`);
+
+  const postFiltered = (condition: PlanExpressionOperand): PostFilter => {
+    const filter = postFilterOf(
+      queryPlanToChromaDB({ queryPlan: plan(condition), fieldNameMapper: FIELD_NAME_MAPPER, allowPostFilter: true }),
+    );
+
+    if (filter === undefined) throw new Error("expected a post-filter");
+
+    return filter;
+  };
+
+  // Corpus gap. `!(double(R.attr.aString) > 0.0)` over aString "NaN", "Inf", "0x1p-2" and "1_000":
+  // cel-go's double() is Go's strconv.ParseFloat, so the PDP allows "NaN" and denies the rest.
+  test("double() of a string reads every spelling Go's ParseFloat accepts", () => {
+    const filter = postFiltered(
+      new PlanExpression("not", [
+        new PlanExpression("gt", [
+          new PlanExpression("double", [variable("aString")]),
+          new PlanExpressionValue(0),
+        ]),
+      ]),
+    );
+
+    const allowed = ["NaN", "nan", "Inf", "-infinity", "0x1p-2", "0x1.8P1", "1_000", "1e1_0", "4e-400", "1e400", "1__0", "0x1p", "-nan", "_1"]
+      .filter((aString) => filter({ id: "x", aString }));
+
+    expect(allowed).toEqual(["NaN", "nan", "-infinity", "4e-400"]);
+  });
+
+  // Corpus gap. `!(timestamp(R.attr.updatedAt) + duration("2562047h") == timestamp(R.attr.createdBy))`
+  // over updatedAt 9999-12-31T23:59:59Z: cel-go's sum past year 9999 is an overflow error, so the
+  // PDP denies, and an unchecked sum compares unequal and grants.
+  test("timestamp arithmetic past year 9999 or before year 1 is an error, not a timestamp", () => {
+    const shifted = (operator: "add" | "sub", duration: string) =>
+      postFiltered(
+        new PlanExpression("not", [
+          new PlanExpression("eq", [
+            new PlanExpression(operator, [
+              new PlanExpression("timestamp", [variable("updatedAt")]),
+              new PlanExpression("duration", [new PlanExpressionValue(duration)]),
+            ]),
+            new PlanExpression("timestamp", [variable("createdBy")]),
+          ]),
+        ]),
+      );
+
+    const record = (updatedAt: string) => ({ id: "x", updatedAt, createdBy: "2024-06-01T00:00:00Z" });
+
+    expect(shifted("add", "9223369200s")(record("9999-12-31T23:59:59Z"))).toBe(false);
+    expect(shifted("add", "1s")(record("9999-12-31T23:59:58Z"))).toBe(true);
+    expect(shifted("sub", "1s")(record("0001-01-01T00:00:00Z"))).toBe(false);
+    expect(shifted("sub", "1s")(record("0001-01-01T00:00:01Z"))).toBe(true);
+  });
+
+  // Corpus gap. `R.attr.aDouble > 1e19` and `R.attr.aNumber in [9.5e18]`: the client writes a
+  // whole number in integer form, and Chroma rejects a where-clause integer past int64.
+  test("a whole literal between 2^63 and 2^64 is refused, not sent to Chroma", () => {
+    for (const condition of [
+      new PlanExpression("gt", [variable("aDouble"), new PlanExpressionValue(1e19)]),
+      new PlanExpression("in", [variable("aNumber"), new PlanExpressionValue([9.5e18])]),
+      new PlanExpression("ne", [variable("aNumber"), new PlanExpressionValue(2 ** 63)]),
+    ]) {
+      expect(() => queryPlanToChromaDB({ queryPlan: plan(condition), fieldNameMapper: PRESENT_EVERYWHERE })).toThrow(
+        UnsupportedOperatorError,
+      );
+    }
+
+    expect(postFiltered(new PlanExpression("gt", [variable("aDouble"), new PlanExpressionValue(1e19)]))({ id: "x", aDouble: 2e19 })).toBe(true);
+  });
+
+  // Corpus gap. `R.attr.aNumber in [0.0, 1e21]` and `[0.0, -9.223372036854776e18]`: the client
+  // writes 1e21 in exponent form and -2^63 as -9223372036854776000, which Chroma reads as floats,
+  // and Chroma rejects an `$in` list mixing integers and floats.
+  test("an $in list never mixes numbers Chroma reads as integers with ones it reads as floats", () => {
+    const result = queryPlanToChromaDB({
+      queryPlan: plan(new PlanExpression("in", [variable("aDouble"), new PlanExpressionValue([0, 1e21, -1e19, 5, -(2 ** 63)])])),
+      fieldNameMapper: FIELD_NAME_MAPPER,
+    });
+
+    expect("filters" in result && result.filters).toEqual({ $or: [{ aDouble: { $in: [0, 5] } }, { aDouble: { $in: [1e21, -1e19, -(2 ** 63)] } }] });
+  });
+
+  // Corpus gap. `int(R.attr.aString) != 9007199254740993` and `R.attr.aNumber == 9007199254740993`
+  // arrive with 9007199254740992, which a value of exactly 2^53 equals though CEL's exact int
+  // comparison says it differs. A large literal beside a double key still translates.
+  test("a whole literal at or past 2^53 is refused beside an int or an integer key", () => {
+    const refused = [
+      new PlanExpression("ne", [new PlanExpression("int", [variable("aString")]), new PlanExpressionValue(2 ** 53)]),
+      new PlanExpression("in", [new PlanExpression("size", [variable("aString")]), new PlanExpressionValue([1, -(2 ** 60)])]),
+      new PlanExpression("add", [new PlanExpression("int", [variable("aString")]), new PlanExpressionValue(2 ** 53)]),
+      new PlanExpression("eq", [variable("aNumber"), new PlanExpressionValue(2 ** 53)]),
+      new PlanExpression("ne", [variable("aNumber"), new PlanExpressionValue(-(2 ** 53))]),
+      new PlanExpression("in", [variable("aNumber"), new PlanExpressionValue([0, 2 ** 53])]),
+    ];
+
+    for (const condition of refused) {
+      expect(() => queryPlanToChromaDB({ queryPlan: plan(condition), fieldNameMapper: PRESENT_EVERYWHERE, allowPostFilter: true })).toThrow(
+        UnsupportedOperatorError,
+      );
+    }
+
+    for (const condition of [
+      new PlanExpression("eq", [variable("aDouble"), new PlanExpressionValue(2 ** 53)]),
+      new PlanExpression("ne", [new PlanExpression("int", [variable("aString")]), new PlanExpressionValue(2 ** 53 - 1)]),
+    ]) {
+      expect(() => queryPlanToChromaDB({ queryPlan: plan(condition), fieldNameMapper: PRESENT_EVERYWHERE, allowPostFilter: true })).not.toThrow();
+    }
+  });
+});
