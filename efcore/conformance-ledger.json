@@ -9,6 +9,14 @@
       "status": "unsupported",
       "reason": "int() over a string column has no translation: a SQL CAST reads a numeric prefix where CEL requires the whole string."
     },
+    "arithmetic/add/size-plus-int-past-2-53": {
+      "status": "unsupported",
+      "reason": "An int literal at or past 2^53 is refused: the plan carries every number as a double, which may not hold the exact int."
+    },
+    "arithmetic/divide/column-by-to-one-field": {
+      "status": "unsupported",
+      "reason": "Division by a value read from the store has no translation unless it is the dividend itself: CEL divides by zero into an infinity of the zero's sign, which SQL cannot read from a stored zero, and the comparison depends on it."
+    },
     "arithmetic/divide/field-by-field": {
       "status": "unsupported",
       "reason": "Division by a value read from the store has no translation unless it is the dividend itself: CEL divides by zero into an infinity of the zero's sign, which SQL cannot read from a stored zero, and the comparison depends on it."
@@ -21,6 +29,14 @@
       "status": "unsupported",
       "reason": "A map literal with an entry read from the store has no translation."
     },
+    "arithmetic/modulo/by-size-of-empty-string": {
+      "status": "unsupported",
+      "reason": "The int result of % over size() is compared with a double column, which SQL compares after rounding the int to a double, where CEL does not."
+    },
+    "arithmetic/multiply/size-int64-overflow": {
+      "status": "unsupported",
+      "reason": "An int literal at or past 2^53 is refused: the plan carries every number as a double, which may not hold the exact int."
+    },
     "cast/double/malformed-string": {
       "status": "unsupported",
       "reason": "double() is translated only over a number: a SQL CAST of a string accepts spellings CEL rejects as malformed."
@@ -28,6 +44,10 @@
     "cast/double/negated-malformed-string": {
       "status": "unsupported",
       "reason": "double() is translated only over a number: a SQL CAST of a string accepts spellings CEL rejects as malformed."
+    },
+    "cast/int/literal-past-double-precision": {
+      "status": "unsupported",
+      "reason": "An int literal at or past 2^53 is refused: the plan carries every number as a double, which may not hold the exact int."
     },
     "cast/int/malformed-string": {
       "status": "unsupported",
@@ -61,6 +81,10 @@
       "status": "unsupported",
       "reason": "string() of a number compared with \"0\" or \"-0\" has no translation: CEL spells -0.0 as \"-0\", and SQL cannot read the sign of a stored zero."
     },
+    "cast/string/integer-column-negative-zero": {
+      "status": "unsupported",
+      "reason": "string() of a number compared with \"0\" or \"-0\" has no translation: CEL spells -0.0 as \"-0\", and SQL cannot read the sign of a stored zero."
+    },
     "cast/string/negated-from-integral-ternary": {
       "status": "unsupported",
       "reason": "string() of a number literal has no translation: the plan does not say whether CEL typed it as an int, spelled \"1000000\", or a double, spelled \"1e+06\"."
@@ -70,6 +94,10 @@
       "reason": "timestamp() over a string column has no translation: a malformed string must stay a CEL error, which no provider's cast reproduces. Map the column as a DateTime."
     },
     "cast/timestamp/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "timestamp() over a string column has no translation: a malformed string must stay a CEL error, which no provider's cast reproduces. Map the column as a DateTime."
+    },
+    "cast/timestamp/non-timestamp-string-not-equal": {
       "status": "unsupported",
       "reason": "timestamp() over a string column has no translation: a malformed string must stay a CEL error, which no provider's cast reproduces. Map the column as a DateTime."
     },
@@ -84,6 +112,14 @@
     "collection/except/negated-as-whole-condition": {
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
+    },
+    "collection/except/variable-list-over-empty-list": {
+      "status": "unsupported",
+      "reason": "except() is translated between related rows and a literal, or a literal and a list literal with columns in it."
+    },
+    "collection/exists/body-reads-to-one-map-key": {
+      "status": "unsupported",
+      "reason": "A to-one relation read as a whole map (a key in stepParent) has no translation: the attribute map holds only its fields."
     },
     "collection/exists/map-keys": {
       "status": "unsupported",
@@ -112,13 +148,29 @@
       "status": "unsupported",
       "reason": "hasIntersection over a scalar column is a CEL no-overload error, and the adapter has no translation for an operand that is neither a mapped collection nor a literal list."
     },
+    "collection/index/positional-read-of-joined-list-inside-list-index": {
+      "status": "unsupported",
+      "reason": "Indexing a list read from the store needs its position column: declare one in the attribute map, since a related table has no row order to read a position from."
+    },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",
       "reason": "Comparing a whole list built from a computed element (`aDouble / 0.0`) has no translation: the translator compares whole lists only as related rows, which have no order or multiplicity a single comparison can read."
     },
+    "comparison/equals/whole-list-literal-through-to-one-chain": {
+      "status": "unsupported",
+      "reason": "Comparing a whole list read from the store needs the position of each element: declare a position column in the attribute map, and compare the list itself, since a list filtered by except() or filter() keeps no positions."
+    },
+    "comparison/not-equals/whole-list-literal-through-to-one-chain": {
+      "status": "unsupported",
+      "reason": "Comparing a whole list read from the store needs the position of each element: declare a position column in the attribute map, and compare the list itself, since a list filtered by except() or filter() keeps no positions."
+    },
     "conditional/ternary/nested-over-parent-fields": {
       "status": "unsupported",
       "reason": "Same refusal as membership/in/map-attribute-keys, under negation."
+    },
+    "hierarchy/ancestor-of/delimiter-from-field": {
+      "status": "unsupported",
+      "reason": "hierarchy() with a delimiter read from the store has no translation."
     },
     "hierarchy/ancestor-of/mismatched-delimiters-negated": {
       "status": "unsupported",
@@ -135,6 +187,14 @@
     "membership/in/negated-map-attribute-keys": {
       "status": "unsupported",
       "reason": "Same refusal as membership/in/map-attribute-keys, under negation."
+    },
+    "null/equals/to-one-relation-against-null": {
+      "status": "unsupported",
+      "reason": "A to-one relation compared as a whole value (parent == null) has no translation: the attribute map holds only its fields."
+    },
+    "null/not-equals/to-one-relation-against-string": {
+      "status": "unsupported",
+      "reason": "A to-one relation compared as a whole value (stepParent != \"x\") has no translation: the attribute map holds only its fields."
     },
     "principal/all/left-unresolved-in-ternary-branch": {
       "status": "unsupported",
@@ -212,11 +272,31 @@
       "status": "unsupported",
       "reason": "No provider's regex dialect is RE2, so matches() is lowered only for patterns that are a finite set of literals, a set of allowed characters, or a prefix and suffix around non-newline characters; the escape \\b is not read, so the pattern is refused."
     },
+    "relation/in/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "A field selected from a to-many relation outside a macro (categories.name) is a CEL error on a list; it stays unmapped and is refused."
+    },
+    "relation/starts-with/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "A field selected from a to-many relation outside a macro (categories.name) is a CEL error on a list; it stays unmapped and is refused."
+    },
+    "size/greater-than/timestamp-attribute-length": {
+      "status": "unsupported",
+      "reason": "A timestamp column reaches CEL as an RFC 3339 string whose exact spelling the store does not keep, so comparing it as a string has no translation. Wrap it in timestamp()."
+    },
     "string/contains/nul-needle": {
       "status": "unsupported",
       "reason": "A needle holding a NUL character is refused on every store: PostgreSQL text cannot hold one, so binding it errors."
     },
+    "timestamp/equals/bare-attribute-against-another-spelling": {
+      "status": "unsupported",
+      "reason": "A timestamp column reaches CEL as an RFC 3339 string whose exact spelling the store does not keep, so comparing it as a string has no translation. Wrap it in timestamp()."
+    },
     "timestamp/equals/field-to-field-without-conversion": {
+      "status": "unsupported",
+      "reason": "A timestamp column reaches CEL as an RFC 3339 string whose exact spelling the store does not keep, so comparing it as a string has no translation. Wrap it in timestamp()."
+    },
+    "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
       "reason": "A timestamp column reaches CEL as an RFC 3339 string whose exact spelling the store does not keep, so comparing it as a string has no translation. Wrap it in timestamp()."
     },

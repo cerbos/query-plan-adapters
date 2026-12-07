@@ -56,7 +56,10 @@ module Cerbos
             # PostgreSQL raises instead, failing the whole query; NULLIF makes it UNKNOWN, as
             # SQLite and MySQL already make it.
             right = ArelSupport.function("NULLIF", [right, 0]) if operator == "mod" && (!right.is_a?(Numeric) || right.zero?)
-            return record_cel_type(ArelSupport.infix(ARITHMETIC.fetch(operator), left, right), :int)
+            return record_cel_type(ArelSupport.infix(ARITHMETIC.fetch(operator), left, right), :int) if operator == "mod"
+
+            left, right = int_operand(left), int_operand(right)
+            return record_cel_type(int64_checked(operator, left, right), :int)
           end
 
           # CEL holds every attribute number as a double. PostgreSQL and MySQL would compute an
@@ -64,6 +67,63 @@ module Cerbos
           # `aNumber * 0.1 == 0.3` would hold for 3 where CEL computes 0.30000000000000004.
           left, right = [left, right].map { |operand| exact_numeric_column?(operand) ? as_double(operand) : operand }
           record_cel_type(ArelSupport.infix(ARITHMETIC.fetch(operator), left, right), :double)
+        end
+
+        INT64_MIN = -(2**63)
+        INT64_MAX = 2**63 - 1
+        # Past this a double cannot tell the int literal the policy wrote.
+        EXACT_INT_LIMIT = 2**53
+        # Strictly inside 2**63 by more than a double's rounding there.
+        INT64_DOUBLE_LIMIT = 9.2e18
+
+        def int_operand(value)
+          return value unless value.is_a?(Float)
+
+          if value.abs >= EXACT_INT_LIMIT
+            raise UnsupportedOperatorError,
+              "int arithmetic with #{value}: the plan carries every number as a double, which " \
+              "cannot hold the int literal exactly from 2^53"
+          end
+          value.to_i
+        end
+
+        # CEL's int arithmetic errors on int64 overflow, which denies the row; SQL would wrap,
+        # widen to a double or fail the query. NULL where the result leaves int64.
+        def int64_checked(operator, left, right)
+          left, right = [left, right].map { |operand| operand.is_a?(Integer) ? operand : as_bigint(operand) } if dialect.postgres?
+          sum = ArelSupport.infix(ARITHMETIC.fetch(operator), left, right)
+          guard =
+            if left.is_a?(Integer) || right.is_a?(Integer)
+              int64_constant_guard(operator, left, right)
+            else
+              estimate = ArelSupport.infix(ARITHMETIC.fetch(operator), as_double(left), as_double(right))
+              Arel::Nodes::LessThan.new(ArelSupport.function("ABS", [estimate]), ArelSupport.quote(INT64_DOUBLE_LIMIT))
+            end
+          return sum if guard == true
+
+          ArelSupport.case_node([[guard, sum]])
+        end
+
+        # PostgreSQL computes an integer column in 32 bits and raises past them.
+        def as_bigint(value) = cast(value, "BIGINT")
+
+        def int64_constant_guard(operator, left, right)
+          constant, operand = left.is_a?(Integer) ? [left, right] : [right, left]
+          low, high =
+            case operator
+            when "add" then [INT64_MIN - constant, INT64_MAX - constant]
+            when "sub"
+              left.is_a?(Integer) ? [constant - INT64_MAX, constant - INT64_MIN] : [INT64_MIN + constant, INT64_MAX + constant]
+            else
+              return true if constant.zero?
+
+              bounds = [Rational(INT64_MIN, constant), Rational(INT64_MAX, constant)]
+              [bounds.min.ceil, bounds.max.floor]
+            end
+          checks = []
+          checks << Arel::Nodes::GreaterThanOrEqual.new(operand, ArelSupport.quote(low)) if low > INT64_MIN
+          checks << Arel::Nodes::LessThanOrEqual.new(operand, ArelSupport.quote(high)) if high < INT64_MAX
+          checks.empty? || ArelSupport.and_node(checks)
         end
 
         # `+`, `-` or `*` over a value that may be NaN or an Infinity. CEL carries the non-finite

@@ -377,6 +377,9 @@ seed its store, fails closed: name the setting in that README and move on.
   nor `divergent`. The generator knows each capability (`storeCapabilities` in
   `generator/resources.go`), and refuses a requiring seed that another seed names as its parent
   ([#548](https://github.com/cerbos/query-plan-adapters/issues/548)).
+- **A list of only nulls.** Seed `o4`'s `aNumberList` is `[null]`, size 1 in CEL. Elasticsearch
+  indexes no null element, so it holds `[null]` as it holds `[]`; `o4` requires `null-element`,
+  which the elasticsearch-java ledger lacks.
 - **A NUL inside a string.** Seed `k3`'s `aString` is `"a"`, NUL, `"x"`. SQLite's `LENGTH` and
   `LIKE` read a string as C text and stop at the NUL, so a translation built on them sees `"a"`
   alone. PostgreSQL `text` cannot hold a NUL at all, so `k3` requires `nul-in-string` and every

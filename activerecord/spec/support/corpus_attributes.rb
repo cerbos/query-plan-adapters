@@ -33,6 +33,8 @@ module CorpusAttributes
     "request.resource.attr.coOwner" => field("scope", null_representation: :explicit),
     # Not a real nested column: it reuses aString's column, as other harnesses do.
     "request.resource.attr.obj.inner" => omitted("a_string"),
+    # No row carries obj.aString.
+    "request.resource.attr.obj.aString" => omitted("absent_string"),
 
     # `R.id` arrives as its own variable, not under `R.attr`, so it needs its own mapping.
     "request.resource.id" => field("id"),
@@ -91,6 +93,7 @@ module CorpusAttributes
     # with no children, so `all`, `!exists` and counts would return the category-less rows the
     # PDP denies (#309).
     "request.resource.attr.mainCategory" => relation(:categories, fields: {
+      "name" => omitted("name"),
       "subCategories" => relation(:sub_categories, fields: {"name" => omitted("name")}),
       "subNames" => relation(:sub_categories, member_field: "name")
     })

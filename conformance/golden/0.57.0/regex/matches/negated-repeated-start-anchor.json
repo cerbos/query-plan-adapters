@@ -51,7 +51,11 @@
     "l3",
     "m1",
     "m2",
-    "n1"
+    "n1",
+    "o1",
+    "o2",
+    "o3",
+    "o4"
   ],
   "degenerateReason": null,
   "id": "regex/matches/negated-repeated-start-anchor",

@@ -71,8 +71,10 @@ module Cerbos
       TimeSince = Struct.new(:timestamp)
 
       # `timestamp(column) + duration`. Held until a comparison against an instant moves the
-      # offset onto the constant side, as `column <op> instant - offset`.
-      ShiftedTimestamp = Struct.new(:timestamp, :seconds)
+      # offset onto the constant side, as `column <op> instant - offset`. +low+ and +high+ are
+      # the furthest the shifts reached on the way, each of which CEL checks against its
+      # timestamp range.
+      ShiftedTimestamp = Struct.new(:timestamp, :seconds, :low, :high)
     end
   end
 end

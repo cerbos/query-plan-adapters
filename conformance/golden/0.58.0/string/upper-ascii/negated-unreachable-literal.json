@@ -1,0 +1,78 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "a6",
+    "a8",
+    "a9",
+    "b1",
+    "b2",
+    "b3",
+    "b4",
+    "b5",
+    "b6",
+    "c1",
+    "c2",
+    "d1",
+    "d2"
+  ],
+  "degenerateReason": null,
+  "id": "string/upper-ascii/negated-unreachable-literal",
+  "intent": "!(scope.upperAscii() == \"\\\\s\"): upperAscii never yields a lowercase letter, so the equality is false for every non-null scope.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.scope"
+                      }
+                    ],
+                    "operator": "upperAscii"
+                  }
+                },
+                {
+                  "value": "\\s"
+                }
+              ],
+              "operator": "eq"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "string/upper-ascii/negated-unreachable-literal",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(R.attr.scope.upperAscii() == \"\\\\s\")"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Rows with a null scope error in CEL and are denied. A translator that lowers the impossible equality to a constant false (Prisma renders in: [] that way) grants them under the negation."
+}

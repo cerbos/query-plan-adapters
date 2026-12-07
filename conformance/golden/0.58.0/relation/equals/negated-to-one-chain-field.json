@@ -1,0 +1,52 @@
+{
+  "allowed": [],
+  "degenerateReason": "Every mainCategory is named \"business\" and a row without one errors, so CEL denies every seed. Reading mainCategory as a to-many collection grants the rows without one.",
+  "id": "relation/equals/negated-to-one-chain-field",
+  "intent": "Negated equality on the mainCategory object's own name.",
+  "oracle": "empty",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.mainCategory.name"
+                },
+                {
+                  "value": "business"
+                }
+              ],
+              "operator": "eq"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "relation/equals/negated-to-one-chain-field",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(R.attr.mainCategory.name == \"business\")"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Rows with no mainCategory are a missing-key error; a translation that reads mainCategory as a to-many collection turns !exists into TRUE for them."
+}

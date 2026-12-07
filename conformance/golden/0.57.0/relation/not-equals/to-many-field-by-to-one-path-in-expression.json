@@ -1,0 +1,85 @@
+{
+  "allowed": [
+    "a1",
+    "a6",
+    "a8",
+    "c1",
+    "i9"
+  ],
+  "degenerateReason": null,
+  "id": "relation/not-equals/to-many-field-by-to-one-path-in-expression",
+  "intent": "mainCategory.name (a to-one path stored through the to-many categories) compared with another attribute, and under hierarchy().",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.mainCategory.name"
+                },
+                {
+                  "variable": "request.resource.attr.aString"
+                }
+              ],
+              "operator": "ne"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.mainCategory.name"
+                      }
+                    ],
+                    "operator": "hierarchy"
+                  }
+                },
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "value": "1e3"
+                      }
+                    ],
+                    "operator": "hierarchy"
+                  }
+                }
+              ],
+              "operator": "overlaps"
+            }
+          }
+        ],
+        "operator": "or"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "relation/not-equals/to-many-field-by-to-one-path-in-expression",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.mainCategory.name != R.attr.aString || hierarchy(R.attr.mainCategory.name).overlaps(hierarchy(\"1e3\"))"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Inside $expr the path reads as the list of every category name: [] != \"One\" is true on rows with no mainCategory, where CEL errors. Over-granted most of the corpus."
+}

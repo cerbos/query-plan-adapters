@@ -32,6 +32,7 @@ from cerbos_sqlalchemy._plan import (
     Expr,
     Operand,
     Value,
+    assert_no_nul_strings,
     assert_no_same_collection_correlation,
     assert_single_variable_lambdas,
     declared_collection_name,
@@ -356,6 +357,7 @@ def get_query(
         condition, null_conventions, null_attribute_representation
     )
     assert_no_same_collection_correlation(condition)
+    assert_no_nul_strings(condition)
     _require_table_mapping(
         table, attr_map, table_mapping, overrides, condition, declared_collections
     )

@@ -253,6 +253,12 @@ def _resolve(mapper: Any, segments: list[str]) -> Any:
             if last:
                 return related(*relationships)
         elif isinstance(prop, ColumnProperty) and last and len(prop.columns) == 1:
+            if relationships and _property(relationships[-1]).uselist:
+                raise UnsupportedPlanError(
+                    f"{'.'.join(segments)} selects a field of a collection, which CEL "
+                    "rejects: a list has no fields. Map the attribute to related() to "
+                    "read the column as a list"
+                )
             return related(*relationships, attribute) if relationships else attribute
         else:
             return None

@@ -1,0 +1,80 @@
+{
+  "allowed": [
+    "b1",
+    "c1",
+    "d1",
+    "e1"
+  ],
+  "degenerateReason": null,
+  "id": "collection/exists/list-constructor-holding-to-one-field",
+  "intent": "exists() over a list constructor holding a field read through the to-one peer relation.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "value": "0.25"
+                },
+                {
+                  "variable": "request.resource.attr.peer.aString"
+                }
+              ],
+              "operator": "list"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.aDouble"
+                      },
+                      {
+                        "value": 3
+                      }
+                    ],
+                    "operator": "ge"
+                  }
+                },
+                {
+                  "variable": "v1"
+                }
+              ],
+              "operator": "lambda"
+            }
+          }
+        ],
+        "operator": "exists"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/exists/list-constructor-holding-to-one-field",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "[\"0.25\", R.attr.peer.aString].exists(v1, R.attr.aDouble >= 3.0)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The constructor's error guard read cerbos_peer.a_string without joining peer: \"no such column\" / \"missing FROM-clause entry\" on every store."
+}

@@ -22,7 +22,7 @@ import {
   resolveField,
 } from "./operands";
 import type { ComparisonOperator } from "./operands";
-import { isBoolean, isNumber, lookup, typeofValue } from "./narrowing";
+import { isBoolean, isNumber, isObject, lookup, typeofValue } from "./narrowing";
 
 /**
  * What Convex's filter engine can answer on its own, and the builder calls that answer it.
@@ -65,20 +65,33 @@ type Comparison = (
 
 /**
  * CEL reads an int64 field holding `3n` as equal to the plan's `3`, while Convex orders every int64
- * apart from every float64: an integral literal matches either representation.
+ * apart from every float64: an integral literal matches either representation, and 0 matches -0,
+ * which Convex also keeps apart. A literal outside int64 has no int64 representation.
  */
 const equalsLiteral = (q: AnyFilterBuilder, field: Field, literal: Value): Expression<boolean> =>
-  isNumber(literal) && Number.isInteger(literal)
-    ? q.or(q.eq(field, literal), q.eq(field, BigInt(literal)))
-    : q.eq(field, literal);
+  literal === 0
+    ? q.or(q.eq(field, 0), q.eq(field, -0), q.eq(field, 0n))
+    : isNumber(literal) && Number.isInteger(literal) && literal >= -(2 ** 63) && literal < 2 ** 63
+      ? q.or(q.eq(field, literal), q.eq(field, BigInt(literal)))
+      : q.eq(field, literal);
+
+// Convex equates NaN with NaN and tells -0 from 0 inside a list or map, so those literals stay in
+// the post-filter.
+const engineEquatable = (literal: Value): boolean =>
+  isNumber(literal)
+    ? !Number.isNaN(literal)
+    : isObject(literal)
+      ? !Object.values(literal).some((v) => isNumber(v) || !engineEquatable(v))
+      : true;
 
 const CONVEX_COMPARISON: Record<ComparisonOperator, Comparison> = {
   eq: (q, field, literal) => equalsLiteral(q, field, literal),
   ne: (q, field, literal) => q.not(equalsLiteral(q, field, literal)),
-  lt: (q, field, literal) => q.lt(field, literal),
-  le: (q, field, literal) => q.lte(field, literal),
-  gt: (q, field, literal) => q.gt(field, literal),
-  ge: (q, field, literal) => q.gte(field, literal),
+  // Convex orders -0 below 0, so each bound takes the zero that keeps -0 and 0 on the same side.
+  lt: (q, field, literal) => q.lt(field, literal === 0 ? -0 : literal),
+  le: (q, field, literal) => q.lte(field, literal === 0 ? 0 : literal),
+  gt: (q, field, literal) => q.gt(field, literal === 0 ? 0 : literal),
+  ge: (q, field, literal) => q.gte(field, literal === 0 ? -0 : literal),
 };
 
 /** `5 < x` is `x > 5`: the comparison that holds once the operands are swapped. */
@@ -202,7 +215,7 @@ const equalityRule: PushdownRule = {
   accepts: (operands, mapper) => {
     const pair = fieldAndLiteral(operands);
 
-    return pair !== undefined && !isNullableField(pair.field.name, mapper);
+    return pair !== undefined && !isNullableField(pair.field.name, mapper) && engineEquatable(pair.literal.value);
   },
   emit: (operands, q, mapper, operator, negated) => {
     const { field, literal, compare } = comparisonParts(
@@ -242,7 +255,11 @@ const orderingRule: PushdownRule = {
 
     // Ordering against null, a list or a map is an error for every document: false either way.
     if (guard === undefined) return q.eq(true, false);
-    const compared = compare(q, field, literal);
+
+    // Convex orders NaN above Infinity, where CEL's ordering against NaN is false.
+    const compared = isNumber(literal)
+      ? q.and(q.gte(field, -Infinity), q.lte(field, Infinity), compare(q, field, literal))
+      : compare(q, field, literal);
 
     return q.and(guard, negated ? q.not(compared) : compared);
   },
@@ -284,7 +301,8 @@ const PUSHDOWN_RULES = {
 
       return (
         membership !== undefined &&
-        !isNullableField(membership.field.name, mapper)
+        !isNullableField(membership.field.name, mapper) &&
+        membership.values.every(engineEquatable)
       );
     },
     emit: (operands, q, mapper, _operator, negated) => {

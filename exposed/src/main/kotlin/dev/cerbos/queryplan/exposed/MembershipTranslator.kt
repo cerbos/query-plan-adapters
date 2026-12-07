@@ -48,7 +48,16 @@ internal class MembershipTranslator(private val translation: Translation) {
             return collectionContainsAny(resolved, emptyList())
         }
         val values = elementsOf(constant)
-        return when (val resolved = scope.resolve(member.variable)) {
+        if (values.any { it is String && '\u0000' in it }) throw ScalarRefusals.nulConstant()
+        val resolvedMember = scope.resolve(member.variable)
+        // `<list attribute> in [scalars]` compares the whole list with each scalar: never equal.
+        if (operands[0].nodeCase == Operand.NodeCase.VARIABLE && resolvedMember is Resolution.Collection) {
+            if (constant !is List<*> || constant.any { it is List<*> || it is Map<*, *> }) {
+                throw RelationRefusals.membershipOperands("in")
+            }
+            return Op.FALSE
+        }
+        return when (val resolved = resolvedMember) {
             is Resolution.Collection -> collectionContainsAny(resolved, values)
             // `in` over a scalar, either operand order, is a CEL no-overload error.
             is Resolution.Scalar ->

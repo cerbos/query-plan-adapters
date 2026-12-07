@@ -27,6 +27,8 @@ module ConformanceStore
     column :updated_at, Database::TIMESTAMP_TYPE
     String :peer_id
     String :step_parent_id
+    # `obj.aString`, which no resource carries: NULL on every row.
+    String :obj_a_string
   end
 
   # The one REAL to-one relation of the corpus (ADR 0005). `parent` and `parent.inner` are
@@ -253,6 +255,8 @@ class AdvResource < Sequel::Model(Database::DB[:adversarial_resources])
   one_to_many :number_list_elements, class: :AdvNumberListElement, key: :resource_id
   one_to_many :bool_list_elements, class: :AdvBoolListElement, key: :resource_id
   one_to_many :categories, class: :AdvCategory, key: :resource_id
+  # `mainCategory` read as the one category each seed has at most.
+  one_to_one :main_category, class: :AdvCategory, key: :resource_id
   # A to-ONE association, so the adapter maps `parent.<column>` as a path with dots and makes a
   # correlated scalar subquery. A one_to_many here would make the adapter refuse the mapping,
   # which is the point of the unique index on the foreign key.

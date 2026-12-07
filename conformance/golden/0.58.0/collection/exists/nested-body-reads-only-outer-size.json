@@ -1,0 +1,92 @@
+{
+  "allowed": [],
+  "degenerateReason": "Every seed owns at most one category, so the body is false on every subcategory and CEL denies every seed. The failure it catches is a query error, not a wrong row.",
+  "id": "collection/exists/nested-body-reads-only-outer-size",
+  "intent": "Nested macro whose inner body reads only an outer collection size (categories.exists(c, c.subCategories.all(s, size(R.attr.categories) != 1))).",
+  "oracle": "empty",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.categories"
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "c.subCategories"
+                      },
+                      {
+                        "expression": {
+                          "operands": [
+                            {
+                              "expression": {
+                                "operands": [
+                                  {
+                                    "expression": {
+                                      "operands": [
+                                        {
+                                          "variable": "request.resource.attr.categories"
+                                        }
+                                      ],
+                                      "operator": "size"
+                                    }
+                                  },
+                                  {
+                                    "value": 1
+                                  }
+                                ],
+                                "operator": "ne"
+                              }
+                            },
+                            {
+                              "variable": "s"
+                            }
+                          ],
+                          "operator": "lambda"
+                        }
+                      }
+                    ],
+                    "operator": "all"
+                  }
+                },
+                {
+                  "variable": "c"
+                }
+              ],
+              "operator": "lambda"
+            }
+          }
+        ],
+        "operator": "exists"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/exists/nested-body-reads-only-outer-size",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.categories.exists(c, c.subCategories.all(s, size(R.attr.categories) != 1))"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The inner aggregate references only outer columns, so SQL lifts it a level: PostgreSQL reports nested aggregates and MySQL \"Invalid use of group function\"."
+}

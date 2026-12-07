@@ -4,6 +4,7 @@ import { UnsupportedQueryPlanError } from "./errors";
 import type { TranslateContext } from "./context";
 import { translateCondition } from "./filter";
 import { rootMapper } from "./mapper";
+import { assertExactIntegers } from "./aggregation";
 import { assertPlannerOperators } from "./operands";
 import type { SchemaSource } from "./schema";
 import { isMongoDocument } from "./expression";
@@ -134,6 +135,7 @@ export function queryPlanToMongoose({
       return { kind: PlanKind.ALWAYS_DENIED };
     case PlanKind.CONDITIONAL: {
       assertPlannerOperators(queryPlan.condition);
+      assertExactIntegers(queryPlan.condition);
 
       const filters = shieldExpressions(translateCondition(rewriteSetFunctions(queryPlan.condition), ctx));
 

@@ -192,6 +192,9 @@ func wholeListEquality(n *node, m Mapper) (*node, bool, error) {
 			field = rest
 		}
 		equality, ok = relationEquality(coll.operands[0], field, elements, m)
+		if ok && field != "" {
+			equality = mapErrorGuard(coll.operands[0], field, equality)
+		}
 	case coll.isExpr() && coll.operator == "except" && len(coll.operands) == binaryOperands && len(elements) == 1:
 		equality, ok = differenceEquality(coll, elements[0], m)
 	}
@@ -202,6 +205,14 @@ func wholeListEquality(n *node, m Mapper) (*node, bool, error) {
 		equality = exprNode("not", equality)
 	}
 	return equality, true, nil
+}
+
+// mapErrorGuard makes equality UNKNOWN when an element lacks field: map() errors on that element,
+// while the size and positional reads alone can decide the equality without it.
+func mapErrorGuard(listVar *node, field string, equality *node) *node {
+	read := variableNode(listElementVariable + "." + field)
+	present := exprNode("all", listVar, exprNode("lambda", exprNode("eq", read, read), variableNode(listElementVariable)))
+	return exprNode("if", present, equality, valueNode(false))
 }
 
 // relationEquality is the equality of a stored list, or of its field projection, with elements.

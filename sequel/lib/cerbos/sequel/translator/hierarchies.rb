@@ -11,7 +11,9 @@ module Cerbos
           delimiter ||= "."
 
           # An empty delimiter is valid: it splits one segment per character.
-          raise InvalidPlanError, "hierarchy() delimiter must be a string" unless delimiter.is_a?(::String)
+          unless delimiter.is_a?(::String)
+            raise UnsupportedOperatorError, "hierarchy() is translated only with a string literal delimiter, got #{describe(delimiter)}"
+          end
 
           if value.is_a?(Array)
             return Values::Hierarchy.new(value: nil, segments: value, delimiter: delimiter)

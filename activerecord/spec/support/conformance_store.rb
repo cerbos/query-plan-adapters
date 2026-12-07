@@ -51,6 +51,7 @@ module ConformanceStore
         t.datetime :updated_at
         t.string :peer_id
         t.string :step_parent_id
+        t.string :absent_string
       end
 
       # The corpus's one real to-one relation (ADR 0005): `parent` and `parent.inner` are

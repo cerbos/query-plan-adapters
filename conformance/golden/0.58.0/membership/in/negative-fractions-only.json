@@ -1,0 +1,48 @@
+{
+  "allowed": [],
+  "degenerateReason": "Every member is a fraction, so no aNumber is a member and CEL denies every seed. Truncating the members to the column's type grants rows with aNumber 0 or 2.",
+  "id": "membership/in/negative-fractions-only",
+  "intent": "aNumber in [-0.5, 2.5]: every member is a fraction, so no integer attribute is a member.",
+  "oracle": "empty",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aNumber"
+          },
+          {
+            "value": [
+              -0.5,
+              2.5
+            ]
+          }
+        ],
+        "operator": "in"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "membership/in/negative-fractions-only",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aNumber in [-0.5, 2.5]"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Truncation turns the list into [0, 2] and grants rows CEL denies."
+}

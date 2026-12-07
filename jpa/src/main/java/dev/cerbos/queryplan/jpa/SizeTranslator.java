@@ -212,6 +212,10 @@ final class SizeTranslator {
                     + arg.variable());
         }
         Path<?> path = scope.path(arg.variable());
+        if (PlanValues.isTemporal(path.getJavaType())) {
+            throw Refusals.unsupported("size() of a timestamp column is not supported: CEL"
+                    + " measures the string the PDP received, which the column does not keep");
+        }
         if (!String.class.equals(path.getJavaType())) {
             return tri.unknown();
         }

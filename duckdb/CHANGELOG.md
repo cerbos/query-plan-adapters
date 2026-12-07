@@ -8,3 +8,19 @@
 - List operations run as `list_filter` lambdas over the `LIST` value instead of correlated `unnest`
   joins, an order of magnitude faster on large tables; `unnest` remains only where the predicate
   reads a `Join`.
+- Fixed over-grants: `map(t, t.f)` compared with a list when an element lacks `f`; `x in (list +
+  [..])` when the stored list is missing; `x in []` (for example from a ternary arm) when `x` is
+  missing; `size(..) / n` now truncates like CEL integer division. Arithmetic mixing `size()` with
+  a number attribute is refused, as CEL has no int/double overload. A shifted `timestamp()`
+  that leaves CEL's year 1 to 9999 range is UNKNOWN. An int literal at or past 2^53 (beside
+  `size()`, or in `%` and integer `/`) is refused: the plan carries it as a double, so its exact
+  value is lost.
+- Fixed over-grants: a computed `in` needle (a ternary, `upperAscii()`) that errors is UNKNOWN, and
+  `hierarchy()` over a null value is UNKNOWN. A stored list that is NULL compares `==`/`!=` with a
+  list literal as CEL's `null` does, instead of UNKNOWN.
+- `timestamp(x) - duration` is now translated, guarded to CEL's range.
+- **Breaking:** refused, as their CEL meaning is lost in storage: `size()` of a timestamp attribute,
+  and a bare timestamp attribute compared with a string literal.
+- Fixed queries DuckDB rejected: `%` or `/` by a `size()` that is zero, string `+` over two `Join`
+  reads, a positional read of a `Join` list inside a list lambda, and macros over long principal
+  lists (deep recursion).

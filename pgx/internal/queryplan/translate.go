@@ -431,6 +431,8 @@ var nullFreeOperators = map[string]bool{
 	"eq": true, "ne": true, "lt": true, "le": true, "gt": true, "ge": true, "in": true,
 	"contains": true, "startsWith": true, "endsWith": true, "matches": true,
 	"exists": true, "exists_one": true, "all": true, "hasIntersection": true,
+	"upperAscii": true, "lowerAscii": true, "trim": true, "replace": true, "substring": true,
+	"charAt": true, "indexOf": true, "lastIndexOf": true,
 }
 
 // neverNull reports whether n always evaluates to a non-null value or an error.
@@ -444,6 +446,21 @@ func neverNull(n *node) bool {
 		return neverNull(n.operands[1]) && neverNull(n.operands[2])
 	}
 	return nullFreeOperators[n.operator]
+}
+
+// nullMeansError reports whether SQL NULL from n can only stand for a CEL error: a ternary whose
+// branches cannot yield null is NULL only where its condition or a branch errors.
+func nullMeansError(n *node, m Mapper, rep NullRepresentation) bool {
+	switch {
+	case n.isVariable():
+		if entry, ok := m.Resolve(n.variable); ok && entry.NullConvention != NullConventionUnset {
+			return entry.NullConvention == NullConventionOmitted
+		}
+		return rep == NullOmitted
+	case n.isExpr() && n.operator == "if" && len(n.operands) == ternaryOperands:
+		return nullMeansError(n.operands[1], m, rep) && nullMeansError(n.operands[2], m, rep)
+	}
+	return neverNull(n)
 }
 
 // withoutNullMembers drops the null members of a literal list, which a never-null needle cannot
@@ -491,7 +508,7 @@ func (b *builder) membershipOverRelation(needle *node, rel *Relation, parent str
 	// element makes the comparison UNKNOWN, which must stay UNKNOWN rather than decaying to
 	// false — otherwise `!(x in tagNames)` would allow a row the PDP denies.
 	result := b.triStateExists(rel, alias, parent, body, existsSemantics, negated)
-	if needleExpr, ok := needleValue.(Expr); ok && omitted {
+	if needleExpr, ok := needleValue.(Expr); ok && (omitted || nullMeansError(needle, m, b.opts.NullRepresentation)) {
 		return Case{Whens: []When{{Cond: IsNull{X: needleExpr, Negate: true}, Then: result}}}, nil
 	}
 	return result, nil
@@ -1301,6 +1318,9 @@ func (b *builder) size(n *node, m Mapper) (value, error) {
 		// Building the list evaluates every element, so the size is UNKNOWN unless all do.
 		return l.whenDefined(Lit{V: float64(len(l.elements))}), nil
 	}
+	if col, ok := scalarColumn(v); ok && col.Type == ValueTimestamp {
+		return nil, errors.New("size() over a timestamp attribute counts CEL's RFC 3339 string, which the stored instant does not keep")
+	}
 	e, err := asExpr(v)
 	if err != nil {
 		return nil, err
@@ -1325,6 +1345,15 @@ func (b *builder) arithmetic(n *node, m Mapper) (value, error) {
 	}
 
 	op := arithmeticOps[n.operator]
+
+	if intTyped(n.operands[0]) || intTyped(n.operands[1]) {
+		if !intOrConstant(n.operands[0]) || !intOrConstant(n.operands[1]) {
+			return nil, errors.New("arithmetic between an int and an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double")
+		}
+		if err := intArithmetic(n.operator, lv, rv); err != nil {
+			return nil, err
+		}
+	}
 
 	if op != OpAdd && (nonNumericOperand(lv) || nonNumericOperand(rv)) {
 		return nil, fmt.Errorf("'%s' over a string, boolean or bare timestamp operand is a CEL no-overload error", n.operator)
@@ -1353,6 +1382,46 @@ func (b *builder) arithmetic(n *node, m Mapper) (value, error) {
 	}
 
 	return numericArith(op, lv, rv)
+}
+
+// intTyped reports whether n is a CEL int: size(), or arithmetic or a ternary over one.
+func intTyped(n *node) bool {
+	if !n.isExpr() {
+		return false
+	}
+	switch n.operator {
+	case "size":
+		return true
+	case "add", "sub", "mult", "div", "mod":
+		return len(n.operands) == binaryOperands && (intTyped(n.operands[0]) || intTyped(n.operands[1]))
+	case "if":
+		return len(n.operands) == ternaryOperands && (intTyped(n.operands[1]) || intTyped(n.operands[2]))
+	}
+	return false
+}
+
+func intOrConstant(n *node) bool {
+	return n.isValue() || intTyped(n)
+}
+
+// intArithmetic refuses the int arithmetic a double cannot stand in for. CEL's int `/` truncates,
+// and an int result past int64 is an error, where SQL over doubles rounds on. A size() stays
+// below 2^31, so a product with a smaller constant, or a sum with one below 2^53, cannot overflow.
+func intArithmetic(operator string, lv, rv value) error {
+	const exactSum, exactProduct = 1 << 53, 1 << 31
+	if operator == "div" {
+		return errors.New("int division truncates in CEL and is lowered over doubles, which do not")
+	}
+	limit := float64(exactSum)
+	if operator == "mult" {
+		limit = exactProduct
+	}
+	for _, v := range []value{lv, rv} {
+		if f, ok := asFloat(v); ok && math.Abs(f) > limit {
+			return fmt.Errorf("int arithmetic with %v can overflow int64, a CEL error SQL does not raise", f)
+		}
+	}
+	return nil
 }
 
 // numericArith lowers the numeric reading of a binary arithmetic operator.
@@ -1386,14 +1455,8 @@ func numericArith(op ArithOp, lv, rv value) (value, error) {
 
 	if op == OpMod {
 		var err error
-		if lv, err = integralOperand(lv); err != nil {
+		if lv, rv, err = modOperands(lv, rv); err != nil {
 			return nil, err
-		}
-		if rv, err = integralOperand(rv); err != nil {
-			return nil, err
-		}
-		if rv == int64(0) {
-			return nil, errors.New("modulus by zero is a CEL error")
 		}
 	}
 
@@ -1406,6 +1469,30 @@ func numericArith(op ArithOp, lv, rv value) (value, error) {
 		return nil, err
 	}
 	return Arith{Op: op, L: lExpr, R: rExpr}, nil
+}
+
+// modOperands binds both operands of `%` as integers. A zero divisor is a CEL error, so a computed
+// one yields NULL on zero rather than aborting the query.
+func modOperands(lv, rv value) (value, value, error) {
+	_, constantDivisor := asFloat(rv)
+	lv, err := integralOperand(lv)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rv, err = integralOperand(rv); err != nil {
+		return nil, nil, err
+	}
+	if rv == int64(0) {
+		return nil, nil, errors.New("modulus by zero is a CEL error")
+	}
+	if constantDivisor {
+		return lv, rv, nil
+	}
+	divisor, err := asExpr(rv)
+	if err != nil {
+		return nil, nil, err
+	}
+	return lv, Call{Name: FuncNullIf, Args: []Expr{divisor, Lit{V: int64(0)}}}, nil
 }
 
 // integralOperand binds a constant operand of `%` as an integer, which CEL's % requires.
@@ -1468,37 +1555,48 @@ func isStringOperand(v value) bool {
 	if _, ok := v.(string); ok {
 		return true
 	}
-	c, ok := v.(Column)
+	c, ok := scalarColumn(v)
 	return ok && c.Type == ValueString
+}
+
+// scalarColumn returns the column v reads, directly or projected by a to-one hop.
+func scalarColumn(v value) (Column, bool) {
+	switch t := v.(type) {
+	case Column:
+		return t, true
+	case Subquery:
+		if c, ok := t.Select.(Column); ok && t.Kind == SubqueryScalar {
+			return c, true
+		}
+	}
+	return Column{}, false
 }
 
 // nonNumericOperand reports whether an operand is known to be a string, a boolean or a bare
 // timestamp attribute, none of which CEL's arithmetic accepts.
 func nonNumericOperand(v value) bool {
-	switch t := v.(type) {
+	switch v.(type) {
 	case string, bool:
 		return true
-	case Column:
-		return t.Type == ValueString || t.Type == ValueBool || t.Type == ValueTimestamp
 	}
-	return false
+	c, ok := scalarColumn(v)
+	return ok && (c.Type == ValueString || c.Type == ValueBool || c.Type == ValueTimestamp)
 }
 
 // nonStringOperand reports whether an operand is known not to be a string.
 func nonStringOperand(v value) bool {
-	switch t := v.(type) {
+	switch v.(type) {
 	case float64, int64, bool:
 		return true
-	case Column:
-		return t.Type == ValueNumber || t.Type == ValueBool || t.Type == ValueTimestamp
 	}
-	return false
+	c, ok := scalarColumn(v)
+	return ok && (c.Type == ValueNumber || c.Type == ValueBool || c.Type == ValueTimestamp)
 }
 
-// isUntypedColumn reports whether an operand is a bare column the caller declared no type for.
+// isUntypedColumn reports whether an operand is a column the caller declared no type for.
 // Two of them on one `+` is the only shape whose overload cannot be resolved.
 func isUntypedColumn(v value) bool {
-	c, ok := v.(Column)
+	c, ok := scalarColumn(v)
 	return ok && c.Type != ValueString && c.Type != ValueBool
 }
 
@@ -1581,6 +1679,9 @@ func rendersNumericConstant(n *node) bool {
 // and PostgreSQL say 'true' (#376) — so boolOperand picks out every operand known to be boolean and
 // it is spelled through boolText before it is cast.
 func castValue(v value) (value, error) {
+	if c, ok := scalarColumn(v); ok && c.Type == ValueDefault {
+		return nil, errors.New("string() over a column with no declared ValueType: CEL spells a number as %g, which no CAST prints, so declare the column's type")
+	}
 	e, err := asExpr(v)
 	if err != nil {
 		return nil, err

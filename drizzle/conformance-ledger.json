@@ -8,9 +8,17 @@
       "status": "unsupported",
       "reason": "Cannot translate int(): SQL CAST does not reproduce CEL conversion semantics \u2014 it reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero. The adapter rejects the shape instead of returning rows the PDP denies."
     },
+    "arithmetic/add/size-plus-int-past-2-53": {
+      "status": "unsupported",
+      "reason": "Cannot translate 'eq' of an int with a whole number from 2^53: the plan carries numbers as doubles, so the int the policy wrote is not known."
+    },
     "arithmetic/add/ternary-selecting-double-beside-int": {
       "status": "unsupported",
       "reason": "Arithmetic over a ternary whose arms are int() and a double field: CEL raises its int-beside-double no-overload error only on the rows that select the double arm, and a SQL expression has one numeric type on every row, so the adapter refuses it."
+    },
+    "arithmetic/divide/column-by-to-one-field": {
+      "status": "unsupported",
+      "reason": "Cannot use relation 'request.resource.attr.parent.aNumber' as a scalar value expression."
     },
     "arithmetic/divide/field-by-field": {
       "status": "unsupported",
@@ -28,6 +36,10 @@
       "status": "unsupported",
       "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column divided by a non-zero whole constant, and refuses any other divisor."
     },
+    "arithmetic/divide/negated-size-truncates": {
+      "status": "unsupported",
+      "reason": "Cannot translate '/' over a CEL int: CEL's int division truncates toward zero and errors on a zero divisor, so the adapter lowers it only for int() of an integer column divided by a non-zero whole constant, where each store has an exact truncating integer division."
+    },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
       "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
@@ -36,6 +48,10 @@
       "status": "unsupported",
       "reason": "Nested division cannot be lowered safely: SQL may evaluate an inner zero divisor before the outer non-finite comparison guards."
     },
+    "arithmetic/divide/size-truncates": {
+      "status": "unsupported",
+      "reason": "Cannot translate '/' over a CEL int: CEL's int division truncates toward zero and errors on a zero divisor, so the adapter lowers it only for int() of an integer column divided by a non-zero whole constant, where each store has an exact truncating integer division."
+    },
     "arithmetic/divide/zero-divisor-in-list-literal": {
       "status": "unsupported",
       "reason": "A list built from a computed element has no SQL value to compare with a list literal."
@@ -43,6 +59,10 @@
     "arithmetic/divide/zero-divisor-in-map-literal": {
       "status": "unsupported",
       "reason": "A map literal can only be compared with a string, number or boolean attribute."
+    },
+    "arithmetic/modulo/by-size-of-empty-string": {
+      "status": "unsupported",
+      "reason": "Cannot translate '%': CEL's modulo is defined only over integers, so the adapter lowers it only for int() of an integer column by a non-zero whole constant or by int() of an integer column plus or minus a whole constant. A double constant is a no-overload error in CEL, and a zero constant divisor raises on PostgreSQL."
     },
     "arithmetic/modulo/literal-zero-divisor-negated": {
       "status": "unsupported",
@@ -60,6 +80,10 @@
       "status": "unsupported",
       "reason": "Cannot translate int(): SQL CAST does not reproduce CEL conversion semantics \u2014 it reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero. The adapter rejects the shape instead of returning rows the PDP denies."
     },
+    "arithmetic/multiply/size-int64-overflow": {
+      "status": "unsupported",
+      "reason": "Cannot translate 'mult' of an int with a whole number from 2^53: the plan carries numbers as doubles, so the int the policy wrote is not known."
+    },
     "arithmetic/subtract/negated-relation-field-minus-constant-not-equals": {
       "status": "unsupported",
       "reason": "Arithmetic over a field reached through a relation needs the relation's row in a scalar expression, and the adapter reads relations only through EXISTS subqueries, so it is refused."
@@ -75,6 +99,10 @@
     "cast/double/negated-malformed-string": {
       "status": "unsupported",
       "reason": "Cannot translate double(): SQL CAST does not reproduce CEL conversion semantics \u2014 it reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero. The adapter rejects the shape instead of returning rows the PDP denies."
+    },
+    "cast/int/literal-past-double-precision": {
+      "status": "unsupported",
+      "reason": "Cannot translate 'eq' of an int with a whole number from 2^53: the plan carries numbers as doubles, so the int the policy wrote is not known."
     },
     "cast/int/string-beyond-double-precision": {
       "status": "unsupported",
@@ -96,6 +124,10 @@
       "status": "unsupported",
       "reason": "string() of a double column compared with \"-0\": CEL keeps the sign of -0.0 and prints \"-0\", but SQL compares -0.0 equal to 0.0 and SQLite stores -0.0 as 0, so no filter can pick out the negative zero."
     },
+    "cast/string/integer-column-negative-zero": {
+      "status": "unsupported",
+      "reason": "Cannot translate string() of a number compared with \"-0\": SQL cannot tell the doubles CEL spells differently here apart (0 from -0), or has no comparison for them (NaN)."
+    },
     "cast/string/negated-from-integral-ternary": {
       "status": "unsupported",
       "reason": "Same refusal as `cast/string/from-integral-ternary`, under negation."
@@ -108,6 +140,10 @@
       "status": "unsupported",
       "reason": "'timestamp' field 'request.resource.attr.createdBy' requires a mapping with valueType: \"timestamp\"."
     },
+    "cast/timestamp/non-timestamp-string-not-equal": {
+      "status": "unsupported",
+      "reason": "'timestamp' field 'request.resource.attr.aOptionalString' requires a mapping with valueType: \"timestamp\"."
+    },
     "collection/add/literal-list-plus-attribute-list": {
       "status": "unsupported",
       "reason": "A list built from a computed element has no SQL value to compare with a list literal."
@@ -115,6 +151,14 @@
     "collection/all/bare-boolean-element": {
       "status": "unsupported",
       "reason": "`aBoolList` is a scalar list the mapping holds as an array or JSON column, read by position; a macro ranges over a mapped relation, and a list column has no relation to iterate, so the adapter refuses it."
+    },
+    "collection/all/body-reads-only-outer-attribute": {
+      "status": "unsupported",
+      "reason": "No relation mapping found for reference: request.resource.attr.aBoolList."
+    },
+    "collection/all/body-reads-to-one-relation-only": {
+      "status": "unsupported",
+      "reason": "No relation mapping found for reference: request.resource.attr.aNumberList."
     },
     "collection/all/negated-bare-boolean-element": {
       "status": "unsupported",
@@ -128,9 +172,17 @@
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
+    "collection/except/variable-list-over-empty-list": {
+      "status": "unsupported",
+      "reason": "Unsupported value-expression operator: except."
+    },
     "collection/exists/bare-number-element": {
       "status": "unsupported",
       "reason": "Same scalar list column as collection/all/negated-bare-boolean-element, over `aNumberList`."
+    },
+    "collection/exists/body-reads-to-one-map-key": {
+      "status": "unsupported",
+      "reason": "Cannot translate 'in' over 'request.resource.attr.stepParent': it is a to-one relation, which CEL reads as a map whose keys (the attribute names present on the related row) 'in' tests, and SQL has no row of attribute names to search."
     },
     "collection/exists/map-keys": {
       "status": "unsupported",
@@ -204,21 +256,65 @@
       ],
       "reason": "hasOnly lowers to isSubset, an all() over the list, which the adapter translates only over a relation; aNumberList is a JSON array column, which it reads only through hasIntersection and in."
     },
+    "collection/index/position-past-int32": {
+      "status": "unsupported",
+      "reason": "Index access requires a constant non-negative 32-bit integer position."
+    },
+    "collection/index/positional-read-of-joined-list-inside-list-index": {
+      "status": "unsupported",
+      "reason": "Indexed values support only direct eq/ne comparisons with scalar literals."
+    },
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "size(intersect(L, K)): Cerbos's intersect() keeps the duplicates of whichever list is shorter, so the size depends on comparing the stored list's length with the literal's on every row before counting matches. The adapter has no SQL form for that comparison, so it refuses the shape instead of counting a set."
+    },
+    "collection/map/negated-membership-missing-parent-needle": {
+      "status": "unsupported",
+      "reason": "Comparison operator missing value operand."
+    },
+    "comparison/equals/bool-equals-equality-result": {
+      "status": "unsupported",
+      "reason": "Unsupported value-expression operator: eq."
     },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",
       "reason": "Both lists are built from a computed element (`aDouble / 0.0`, NaN where aDouble is 0), and a SQL value expression has no list value, so the `list` constructor is refused."
     },
+    "comparison/equals/projected-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "A field read through a to-many relation is a list, or a missing key on one object, never a scalar: compare its elements inside exists() or all(), or test membership with in."
+    },
+    "comparison/equals/whole-list-literal-through-to-one-chain": {
+      "status": "unsupported",
+      "reason": "A field read through a to-many relation is a list, or a missing key on one object, never a scalar: compare its elements inside exists() or all(), or test membership with in."
+    },
+    "comparison/not-equals/whole-list-literal-through-to-one-chain": {
+      "status": "unsupported",
+      "reason": "A field read through a to-many relation is a list, or a missing key on one object, never a scalar: compare its elements inside exists() or all(), or test membership with in."
+    },
     "conditional/ternary/error-disjunction-in-list-with-null-branch": {
       "status": "unsupported",
       "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
     },
+    "conditional/ternary/negated-in-relation-list-absent-hop": {
+      "status": "unsupported",
+      "reason": "Comparison operator missing value operand."
+    },
+    "conditional/ternary/negated-in-relation-list-omitted-condition": {
+      "status": "unsupported",
+      "reason": "Comparison operator missing value operand."
+    },
     "conditional/ternary/nested-over-parent-fields": {
       "status": "unsupported",
       "reason": "Same refusal as `membership/in/map-attribute-keys`, under negation."
+    },
+    "hierarchy/ancestor-of/delimiter-from-field": {
+      "status": "unsupported",
+      "reason": "Hierarchy delimiter must be a string value."
+    },
+    "hierarchy/overlaps/computed-path": {
+      "status": "unsupported",
+      "reason": "Segmented hierarchy expressions are supported only as a list() of constants and columns."
     },
     "hierarchy/overlaps/field-to-field": {
       "status": "unsupported",
@@ -244,17 +340,65 @@
       "status": "unsupported",
       "reason": "`||` as an operand of `==`: the SQL value-expression walk takes no logical connective as a comparison operand, so the adapter refuses it."
     },
+    "membership/in/comparison-result-in-bool-list": {
+      "status": "unsupported",
+      "reason": "Comparison operator missing value operand."
+    },
+    "membership/in/concatenation-with-missing-to-one-list": {
+      "status": "unsupported",
+      "reason": "Variable membership requires a scalar collection mapping."
+    },
+    "membership/in/function-needle-over-relation-with-null-member": {
+      "status": "unsupported",
+      "reason": "Comparison operator missing value operand."
+    },
     "membership/in/map-attribute-keys": {
       "status": "unsupported",
       "reason": "`parent` is a to-one relation, which CEL reads as a map, and `in` over a map tests its keys: the attribute names present on the related row. A comparison against the related row's columns tests values, not attribute names, so `in` over a to-one relation is refused."
+    },
+    "membership/in/missing-needle-in-ternary-empty-arm": {
+      "status": "unsupported",
+      "reason": "Comparison operator missing value operand."
+    },
+    "membership/in/negated-function-needle-over-relation": {
+      "status": "unsupported",
+      "reason": "Comparison operator missing value operand."
+    },
+    "membership/in/negated-function-of-missing-to-one-over-relation": {
+      "status": "unsupported",
+      "reason": "Comparison operator missing value operand."
     },
     "membership/in/negated-map-attribute-keys": {
       "status": "unsupported",
       "reason": "Same refusal as `membership/in/map-attribute-keys`, under negation."
     },
+    "membership/in/number-list-in-scalar-list": {
+      "status": "unsupported",
+      "reason": "Membership in declared indexed storage supports only scalar literals."
+    },
+    "null/equals/to-one-relation-against-null": {
+      "status": "unsupported",
+      "reason": "Relation mapping for 'request.resource.attr.parent.inner' does not define a default field, so the relation cannot be read as a value."
+    },
     "null/has-intersection/literal-list-with-null-element-in-lambda-body": {
       "status": "unsupported",
       "reason": "hasIntersection over a map() whose collection lies behind another relation (subCategories under categories) is not translated."
+    },
+    "null/has/flat-list-empty": {
+      "status": "unsupported",
+      "reason": "Cannot translate has(request.resource.attr.tagNames): a presence test over a to-many relation has no SQL form that matches what the caller sends for it."
+    },
+    "null/has/negated-flat-list-empty": {
+      "status": "unsupported",
+      "reason": "Cannot translate has(request.resource.attr.tagNames): a presence test over a to-many relation has no SQL form that matches what the caller sends for it."
+    },
+    "null/has/negated-nested-collection": {
+      "status": "unsupported",
+      "reason": "Cannot translate has(request.resource.attr.tags): a presence test over a to-many relation has no SQL form that matches what the caller sends for it."
+    },
+    "null/has/nested-object-under-absent-parent-negated": {
+      "status": "unsupported",
+      "reason": "Relation mapping for 'request.resource.attr.parent.inner' does not define a default field, so the relation cannot be read as a value."
     },
     "null/in/error-or-boolean-in-list-with-null": {
       "status": "unsupported",
@@ -356,21 +500,69 @@
       "status": "unsupported",
       "reason": "The RE2 lowering does not read \\b, which has no LIKE equivalent, so the pattern is refused."
     },
+    "relation/in/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.categories.name selects a field of a to-many relation, which CEL reads as a list: compare its elements inside exists() or all()."
+    },
+    "relation/starts-with/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.categories.name selects a field of a to-many relation, which CEL reads as a list: compare its elements inside exists() or all()."
+    },
+    "size/greater-than/concatenated-list-with-literal": {
+      "status": "unsupported",
+      "reason": "'size' operator requires a field reference or filter expression."
+    },
     "size/greater-than/map-projection": {
       "status": "unsupported",
       "reason": "size() of a map() projection: each element is read through the lambda body, and a body that errors on one element (b6's unnamed tag) makes the whole count an error. The adapter counts only a named collection or a filter(), so the projection is refused."
+    },
+    "size/greater-than/timestamp-attribute-length": {
+      "status": "unsupported",
+      "reason": "size() of a timestamp attribute is not supported: CEL measures the string the caller sent, which the column does not keep."
     },
     "string/concatenate/negated-null-principal-attribute": {
       "status": "unsupported",
       "reason": "add(null, \"canary\") has no column operand to say which dialect spells concatenation (|| is logical OR on MySQL), so it is refused; CEL has no overload for it either."
     },
+    "string/concatenate/negated-to-one-relation-plus-literal": {
+      "status": "unsupported",
+      "reason": "Cannot use relation 'request.resource.attr.parent.aString' as a scalar value expression."
+    },
+    "string/concatenate/negated-two-to-one-hops": {
+      "status": "unsupported",
+      "reason": "Cannot use relation 'request.resource.attr.parent.aString' as a scalar value expression."
+    },
+    "string/concatenate/two-to-one-hops": {
+      "status": "unsupported",
+      "reason": "Cannot use relation 'request.resource.attr.parent.aString' as a scalar value expression."
+    },
     "string/contains/nul-needle": {
       "status": "unsupported",
       "reason": "A needle holding a NUL character is refused on every store: PostgreSQL text cannot hold one, so binding it errors, and MySQL's LIKE stops reading the pattern at it."
     },
+    "string/equals/nul-in-literal-list": {
+      "status": "unsupported",
+      "reason": "A string literal holding NUL is refused on every store: PostgreSQL text cannot store it, so the query fails there."
+    },
+    "string/equals/nul-literal": {
+      "status": "unsupported",
+      "reason": "A string literal holding NUL is refused on every store: PostgreSQL text cannot store it, so the query fails there."
+    },
+    "timestamp/equals/bare-attribute-against-another-spelling": {
+      "status": "unsupported",
+      "reason": "A timestamp attribute compared without timestamp() is a CEL string comparison, which a timestamp column cannot reproduce: it keeps the instant, not the spelling the caller sends."
+    },
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "Bare temporal field comparison cannot preserve CEL string equality: SQL timestamp columns discard the original lexical spelling; compare timestamp(...) values instead."
+    },
+    "timestamp/greater-than/shifted-past-year-9999": {
+      "status": "unsupported",
+      "reason": "Invalid RFC-3339 timestamp value: +010000-06-29T00:00:00.000Z."
+    },
+    "timestamp/less-than/bare-attribute-string-order": {
+      "status": "unsupported",
+      "reason": "A timestamp attribute compared without timestamp() is a CEL string comparison, which a timestamp column cannot reproduce: it keeps the instant, not the spelling the caller sends."
     },
     "type-mismatch/add/negated-boolean-plus-number": {
       "status": "unsupported",

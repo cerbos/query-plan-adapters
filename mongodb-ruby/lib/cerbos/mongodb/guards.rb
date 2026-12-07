@@ -25,8 +25,13 @@ module Cerbos
 
       # A single-field comparison, with the field required to exist (+require_exists+) and/or to
       # be non-null (+nullable+: a stored null is a missing Cerbos attribute) ANDed before it.
-      def guarded_field_filter(path, value, nullable, require_exists = false)
-        filter = field_filter(path, value)
+      # +array+, when not nil, is the comparison's answer where the field holds an array.
+      def guarded_field_filter(path, value, nullable, require_exists = false, array = nil)
+        filter = case array
+        when nil then field_filter(path, value)
+        when true then {"$or" => [field_filter(path, {"$type" => "array"}), field_filter(path, value)]}
+        else field_filter(path, value.merge("$not" => {"$type" => "array"}))
+        end
         return filter unless nullable || require_exists
 
         guards = []
@@ -46,7 +51,22 @@ module Cerbos
       # An operand of && or || may be null where another decides it; its evaluation guard says when.
       def names_outside_logic(operand)
         return [] if expression?(operand) && %w[and or].include?(operand.operator)
-        return operand.operands.flat_map { |child| names_outside_logic(child) } if expression?(operand)
+        return names_outside_logic(operand.operands[0]) if ternary?(operand)
+        return operand.operands.flat_map { |child| names_outside_logic(child) } if expression?(operand) && !value_macro?(operand)
+
+        names_outside_bodies(operand)
+      end
+
+      # filter() and map() as values are null where their body raises on an element, and an
+      # empty list never evaluates the body, so what the body reads is not required outside.
+      def value_macro?(operand) = expression?(operand) && %w[filter map].include?(operand.operator)
+
+      # A ternary reads only the branch its condition selects (Aggregation.branch_guards).
+      def ternary?(operand) = expression?(operand) && operand.operator == "if" && operand.operands.length == 3
+
+      def names_outside_bodies(operand)
+        return names_outside_bodies(operand.operands[0]) if value_macro?(operand) || ternary?(operand)
+        return operand.operands.flat_map { |child| names_outside_bodies(child) } if expression?(operand)
 
         variable_names(operand)
       end
@@ -69,7 +89,7 @@ module Cerbos
       def required_parents(operand, mapper)
         array_parents = []
         to_one_paths = []
-        variable_names(operand).each do |name|
+        names_outside_bodies(operand).each do |name|
           relation = mapper.relation_of(name)
           next if relation.nil?
 

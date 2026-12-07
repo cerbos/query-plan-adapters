@@ -150,10 +150,16 @@ final class PlanWalker {
                 if (viaTernary != null) {
                     yield viaTernary;
                 }
-                Operand rewritten = membershipInProjection(operands);
-                if (rewritten == null) {
-                    rewritten = membershipInConcatenation(operands, scope);
+                Operand projected = membershipInProjection(operands);
+                if (projected != null && operands.get(0).getNodeCase() != Operand.NodeCase.VALUE) {
+                    // CEL raises on an erroring needle even when the projection is empty.
+                    Operand same = expression("eq", operands.get(0), operands.get(0));
+                    Operand determined = expression("or", same, expression("not", same));
+                    yield tri.ternary(() -> traverse(determined, scope),
+                            () -> traverse(projected, scope), cb::disjunction);
                 }
+                Operand rewritten = projected != null
+                        ? projected : membershipInConcatenation(operands, scope);
                 if (rewritten != null) {
                     yield traverse(rewritten, scope);
                 }

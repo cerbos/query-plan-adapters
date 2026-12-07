@@ -63,9 +63,12 @@ module Cerbos
           in [::Time, Values::Duration]
             ::Time.at(left.to_r + sign * right.seconds).utc
           in [Values::ShiftedTimestamp, Values::Duration]
-            Values::ShiftedTimestamp.new(timestamp: left.timestamp, seconds: left.seconds + sign * right.seconds)
+            seconds = left.seconds + sign * right.seconds
+            Values::ShiftedTimestamp.new(timestamp: left.timestamp, seconds: seconds,
+              low: [left.low, seconds].min, high: [left.high, seconds].max)
           in [_, Values::Duration] if timestamp_operand?(left)
-            Values::ShiftedTimestamp.new(timestamp: left, seconds: sign * right.seconds)
+            seconds = sign * right.seconds
+            Values::ShiftedTimestamp.new(timestamp: left, seconds: seconds, low: [seconds, 0].min, high: [seconds, 0].max)
           else
             raise UnsupportedOperatorError,
               "#{operator} of #{describe(left)} and #{describe(right)}: only an instant shifted " \
@@ -84,15 +87,52 @@ module Cerbos
           in [Values::Duration, Values::TimeSince]
             compare(operator, right.timestamp, shifted(now, -left.seconds))
           in [Values::ShiftedTimestamp, ::Time]
-            compare(operator, left.timestamp, shifted(right, -left.seconds))
+            in_timestamp_range(left, compare_instant(operator, left.timestamp, shifted(right, -left.seconds)))
           in [::Time, Values::ShiftedTimestamp]
-            compare(operator, shifted(left, -right.seconds), right.timestamp)
+            in_timestamp_range(right, compare_instant(MIRRORED.fetch(operator), right.timestamp, shifted(left, -right.seconds)))
           else
             raise UnsupportedOperatorError,
               "#{operator} between #{describe(left)} and #{describe(right)}: a duration compares " \
               "only with a duration or timeSince(), and a shifted timestamp only with a timestamp " \
               "literal"
           end
+        end
+
+        # CEL's timestamps run from 0001-01-01 to the last nanosecond of 9999, and a shift past
+        # either end is an error that denies the row under either polarity. The comparison is
+        # kept where every shift stays in range and is NULL elsewhere.
+        TIMESTAMP_MIN = Rational(::Time.utc(1, 1, 1).to_r)
+        TIMESTAMP_MAX = Rational(::Time.utc(10_000, 1, 1).to_r) - Rational(1, 1_000_000_000)
+
+        def in_timestamp_range(shift, comparison)
+          digits = Timestamps.current_bindable_digits
+          checks = []
+          if shift.high.positive?
+            checks << SqlSupport.comparison("le", shift.timestamp, ::Time.at(TIMESTAMP_MAX - shift.high).utc.floor(digits))
+          end
+          if shift.low.negative?
+            checks << SqlSupport.comparison("ge", shift.timestamp, ::Time.at(TIMESTAMP_MIN - shift.low).utc.ceil(digits))
+          end
+          return comparison if checks.empty?
+
+          SqlSupport.case_node([[SqlSupport.and_node(checks), comparison]])
+        end
+
+        # A column against an instant moved past CEL's range, which no store can bind (MySQL
+        # rejects year 10000): every stored instant lies on one side of it, so the comparison is
+        # made against the range's end, which gives the same answer.
+        def compare_instant(operator, column, instant)
+          digits = Timestamps.current_bindable_digits
+          last = ::Time.at(TIMESTAMP_MAX).utc.floor(digits)
+          first = ::Time.at(TIMESTAMP_MIN).utc
+          if instant > last
+            return compare(%w[lt le ne].include?(operator) ? "le" : "gt", column, last)
+          end
+          if instant < first
+            return compare(%w[gt ge ne].include?(operator) ? "ge" : "lt", column, first)
+          end
+
+          compare(operator, column, instant)
         end
 
         def shifted(instant, seconds)

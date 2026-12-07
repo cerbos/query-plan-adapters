@@ -13,6 +13,16 @@ import (
 	"github.com/cerbos/query-plan-adapters/pgx/internal/queryplan"
 )
 
+// errNULLiteral refuses a string constant holding a NUL: PostgreSQL text cannot hold one, so the
+// bound parameter fails the whole query.
+var errNULLiteral = errors.New("a string constant holding a NUL cannot be sent to PostgreSQL")
+
+// errUndeclaredString refuses string() over a column that declares no ValueType: a text CAST
+// spells a number as PostgreSQL does ("2147483647"), not as CEL does ("2.147483647e+09").
+var errUndeclaredString = errors.New(
+	"string() over an attribute that declares no ValueType cannot match CEL's spelling; declare its ValueType",
+)
+
 // errUntypedOrdering refuses an ordering between two attributes neither of which declares a
 // ValueType: PostgreSQL orders them under the columns' own collation, and a linguistic one does
 // not order by code point.
@@ -144,6 +154,9 @@ func (r *renderer) write(e queryplan.Expr) error {
 		if t.V == nil {
 			r.str("NULL")
 			return nil
+		}
+		if s, ok := t.V.(string); ok && strings.ContainsRune(s, 0) {
+			return errNULLiteral
 		}
 		r.bind(t.V)
 		return nil
@@ -291,6 +304,8 @@ func isText(e queryplan.Expr) bool {
 		return t.Type == queryplan.ValueString
 	case queryplan.Concat:
 		return true
+	case queryplan.Subquery:
+		return t.Kind == queryplan.SubqueryScalar && isText(t.Select)
 	case queryplan.Cast:
 		return t.To == queryplan.CastText
 	case queryplan.Call:
@@ -353,10 +368,23 @@ func (r *renderer) writeCase(c queryplan.Case) error {
 // is no integer target. A target this does not know is an error rather than a nearest guess: an
 // unspelled cast that fell through to a float would compare against a value the policy never named,
 // which is the class of quiet over-grant this adapter refuses on principle.
+func undeclared(e queryplan.Expr) bool {
+	switch t := e.(type) {
+	case queryplan.Column:
+		return t.Type == queryplan.ValueDefault
+	case queryplan.Subquery:
+		return t.Kind == queryplan.SubqueryScalar && undeclared(t.Select)
+	}
+	return false
+}
+
 func (r *renderer) writeCast(c queryplan.Cast) error {
 	var target string
 	switch c.To {
 	case queryplan.CastText:
+		if undeclared(c.X) {
+			return errUndeclaredString
+		}
 		target = "text"
 	case queryplan.CastFloat:
 		target = "double precision"

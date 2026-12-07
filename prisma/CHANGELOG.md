@@ -6,6 +6,26 @@
 
 - **Breaking:** the `@cerbos/core` peer range is `^0.33.0`; 0.32 is dropped. No CI job ran 0.32, and every current `@cerbos/http` and `@cerbos/grpc` release depends on `@cerbos/core` 0.33, a copy the adapter must share.
 
+- Fixed an over-grant: an `Int` column `in` a list holding a fraction (`aNumber in [2.5, 5.0]`) matched the truncated value, because Prisma binds list members to the column type. Each fractional member is now an exact bracket that no integer satisfies.
+
+- Fixed an over-grant: a lambda body that reads an enclosing element or a column of the row (`categories.exists(c, c.subCategories.exists(s, c.name == "x"))`) read that field from the iterated element. Such a reference is now refused with `UnsupportedQueryPlanError` unless the existing hoisting rewrites move it out of the lambda; before, the shapes it did not move either over-granted or failed in Prisma.
+
+- **Breaking:** a field read through a to-many relation outside a macro (`categories.name == "x"`, or a to-many relation mapped as a dotted object such as `mainCategory.name`) is now refused with `UnsupportedQueryPlanError`. CEL raises on a field of a list, while a relation filter matched any related row, so `!(mainCategory.name == "x")` returned rows the PDP denies.
+
+- **Breaking:** comparing a list, a map or a to-one relation with a scalar (`aNumberList == 1`, `parent != "x"`, `tagNames in ["a"]`) is now refused with `UnsupportedQueryPlanError`. CEL compares the whole value, so `!=` holds and an ordering raises, while a relation filter compared each related row; negated forms over-granted.
+
+- **Breaking:** comparing a `dateTime` column with a string (`createdAt == "2024-01-01T00:00:00Z"`, `createdAt < "2025"`) is now refused with `UnsupportedQueryPlanError`. CEL compares the RFC 3339 string the PDP received, whose spelling the column does not keep. Wrap the attribute in `timestamp()`.
+
+- **Breaking:** a string literal holding a NUL character is now refused with `UnsupportedQueryPlanError`. PostgreSQL rejects it in a text parameter and fails the whole query.
+
+- **Breaking:** `size(x)` compared with a whole number at or past 2^53 is now refused with `UnsupportedQueryPlanError`, as `int()` comparisons are.
+
+- Fixed an over-grant: `x in []` rendered as Prisma's constant false, so its negation returned rows whose column is NULL, which CEL denies. It is now a contradiction on the column itself, typed by the mapped `valueType`; a column with no `valueType` outside a relation is refused with `UnsupportedQueryPlanError`.
+
+- Fixed an over-grant: `has()` on an attribute with no mapping (`has(R.attr.foo)`) matched every row under `nullAttributeRepresentation: "explicit"`. It is now refused with `UnsupportedQueryPlanError`.
+
+- `int(x) == k` (and `!=`) with `|k|` at or past 2^53 is now refused with `UnsupportedQueryPlanError`: the plan carries every number as a double, so the int literal the policy wrote is not known. Before, `int(x) == 9007199254740993` matched 9007199254740992.
+
 ## v6.0.2
 
 ### Changed

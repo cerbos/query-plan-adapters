@@ -1,6 +1,7 @@
 {
   "allowed": [
-    "a6"
+    "a6",
+    "o4"
   ],
   "degenerateReason": null,
   "id": "null/in/null-literal-in-number-list",

@@ -145,15 +145,15 @@ internal class SizeTranslator(private val translation: Translation) {
                 // deny: the poison term alone is 0 when every element is determined and SQL NULL
                 // otherwise, which makes the collapse UNKNOWN exactly when CEL errors.
                 val poison = translation.subqueries.chainAggregate(resolved, IntegerColumnType()) { alias ->
-                    undeterminedPoison(body(resolved, target, scope, alias))
+                    undeterminedPoison(body(resolved, target, scope, alias), alias)
                 }
                 if (comparison.vacuous) EqOp(poison, intLiteral(0)) else NeqOp(poison, intLiteral(0))
             } else {
                 val matched = translation.subqueries.chainAggregate(resolved, IntegerColumnType()) { alias ->
                     val element = body(resolved, target, scope, alias)
                     PlusOp<Int, Int>(
-                        Coalesce<Int, Int?>(Sum<Int>(ScoreCase(element, 1, 0, 0), IntegerColumnType()), intLiteral(0)),
-                        undeterminedPoison(element),
+                        Coalesce<Int, Int?>(Sum<Int>(ScoreCase(element, 1, 0, 0, alias), IntegerColumnType()), intLiteral(0)),
+                        undeterminedPoison(element, alias),
                         IntegerColumnType(),
                     )
                 }
@@ -198,8 +198,8 @@ internal class SizeTranslator(private val translation: Translation) {
     )
 
     /** 0 when every element body is determined (and for the empty collection), SQL NULL otherwise. */
-    private fun undeterminedPoison(element: Op<Boolean>) = nullIfUndetermined(
-        Coalesce<Int, Int?>(Max<Int, Int>(ScoreCase(element, 0, 0, 1), IntegerColumnType()), intLiteral(0)),
+    private fun undeterminedPoison(element: Op<Boolean>, alias: Alias<Table>) = nullIfUndetermined(
+        Coalesce<Int, Int?>(Max<Int, Int>(ScoreCase(element, 0, 0, 1, alias), IntegerColumnType()), intLiteral(0)),
     )
 
     /** A count or a length against the plan's own constant, bound by the VALUE's type. */

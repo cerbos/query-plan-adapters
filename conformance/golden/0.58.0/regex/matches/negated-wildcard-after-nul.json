@@ -48,7 +48,11 @@
     "l3",
     "l4",
     "m1",
-    "m2"
+    "m2",
+    "o1",
+    "o2",
+    "o3",
+    "o4"
   ],
   "degenerateReason": null,
   "id": "regex/matches/negated-wildcard-after-nul",

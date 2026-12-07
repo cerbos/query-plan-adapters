@@ -1,0 +1,52 @@
+{
+  "allowed": [],
+  "degenerateReason": "CEL prints a number attribute without a sign on zero, so no seed prints \"-0\". A translation that solves for the double -0.0 grants every zero row.",
+  "id": "cast/string/integer-column-negative-zero",
+  "intent": "string() over an integer-mapped number compared with \"-0\" (string(R.attr.aNumber) == \"-0\").",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aNumber"
+                }
+              ],
+              "operator": "string"
+            }
+          },
+          {
+            "value": "-0"
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "cast/string/integer-column-negative-zero",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "string(R.attr.aNumber) == \"-0\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "CEL prints a zero attribute as \"0\", never \"-0\"; solving \"-0\" to the double -0.0 and comparing it with the column matches every zero row, since SQL compares -0.0 equal to 0."
+}

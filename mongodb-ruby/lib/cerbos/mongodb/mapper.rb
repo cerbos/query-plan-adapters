@@ -236,6 +236,11 @@ module Cerbos
         last = parts.pop
         if !parts.empty? && last && !last.empty?
           parent = lookup(parts.join("."))&.relation
+          if parent&.type == :many
+            raise UnsupportedError,
+              "#{reference} reads one field through the to-many relation #{parent.name}: CEL reads it " \
+              "from a single related object, or raises on a list, and a filter would match any element"
+          end
           return relation_reference(parent, parent.fields[last]&.field || last) if parent
         end
 

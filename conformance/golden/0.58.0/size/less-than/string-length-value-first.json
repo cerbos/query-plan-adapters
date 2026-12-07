@@ -21,7 +21,10 @@
     "k2",
     "m1",
     "m2",
-    "n1"
+    "n1",
+    "o1",
+    "o3",
+    "o4"
   ],
   "degenerateReason": null,
   "id": "size/less-than/string-length-value-first",

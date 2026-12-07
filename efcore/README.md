@@ -199,11 +199,11 @@ passed:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 109 / 114 |
-| adversarial | 551 / 621 |
+| extended | 112 / 120 |
+| adversarial | 623 / 710 |
 
 Every case that does not pass is listed with its reason in
-[`conformance-ledger.json`](conformance-ledger.json). All 21 are `unsupported`: the adapter throws
+[`conformance-ledger.json`](conformance-ledger.json). Every entry is `unsupported`: the adapter throws
 `QueryPlanRefusedException` rather than emit a predicate, identically on all three stores. None is
 `divergent`, and none is a wrong answer.
 

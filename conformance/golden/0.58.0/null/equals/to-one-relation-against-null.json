@@ -1,0 +1,88 @@
+{
+  "allowed": [],
+  "degenerateReason": "A row with a parent sends a map and one without sends nothing, so every disjunct is false or an error and CEL denies every seed. A store that keeps an absent relation as null grants every parentless row.",
+  "id": "null/equals/to-one-relation-against-null",
+  "intent": "A to-one relation compared with null (parent == null, peer in [null]). A row with no parent sends no attribute, so CEL errors; one with a parent sends a map, never null.",
+  "oracle": "empty",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.parent"
+                      },
+                      {
+                        "value": null
+                      }
+                    ],
+                    "operator": "eq"
+                  }
+                },
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.parent.inner"
+                      },
+                      {
+                        "value": null
+                      }
+                    ],
+                    "operator": "eq"
+                  }
+                }
+              ],
+              "operator": "or"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.peer"
+                },
+                {
+                  "value": [
+                    "x",
+                    null
+                  ]
+                }
+              ],
+              "operator": "in"
+            }
+          }
+        ],
+        "operator": "or"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "null/equals/to-one-relation-against-null",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.parent == null || R.attr.parent.inner == null || R.attr.peer in [\"x\", null]"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "An absent related document is stored as null, so {parent: {$eq: null}} matches every parentless row."
+}

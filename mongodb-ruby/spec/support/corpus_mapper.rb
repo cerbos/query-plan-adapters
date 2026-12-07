@@ -47,6 +47,8 @@ module CorpusMapper
     # obj.inner is not a real nested path — it mirrors aString. `parent.inner` below is the
     # opposite: a real two-level to-one chain. The two are kept side by side on purpose.
     "request.resource.attr.obj.inner" => {field: "aString", nullable: true},
+    # No document stores obj.aString, as no resource sends it.
+    "request.resource.attr.obj.aString" => {field: "obj.aString", nullable: true},
     # The corpus's one REAL to-one chain (the `relation/*` cases), stored as an embedded subdocument
     # per level. `type: :one` flattens the path AND declares the level absent-able, which is
     # what makes the adapter require it outside any $nor.

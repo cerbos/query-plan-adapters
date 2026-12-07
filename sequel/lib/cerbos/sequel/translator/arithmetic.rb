@@ -56,8 +56,9 @@ module Cerbos
             # CEL's `%` by zero is an error, which denies the row under either polarity.
             # PostgreSQL raises instead, failing the whole query; NULLIF makes it UNKNOWN, as
             # SQLite and MySQL already make it.
+            left, right = int_operand(left), int_operand(right)
             right = SqlSupport.function("NULLIF", [right, 0]) if operator == "mod" && (!right.is_a?(Numeric) || right.zero?)
-            return record_cel_type(SqlSupport.infix(ARITHMETIC.fetch(operator), left, right), :int)
+            return record_cel_type(int_overflow_guarded(operator, left, right), :int)
           end
 
           # CEL holds every attribute number as a double. PostgreSQL and MySQL would compute an
@@ -195,6 +196,69 @@ module Cerbos
           cel_type(value) == :int
         end
 
+        # A whole constant beside an int, bound as the Integer CEL holds. The plan carries every
+        # number as a double, so past 2^53 the literal the policy wrote is not known.
+        def int_operand(value)
+          return value unless value.is_a?(Numeric)
+
+          if value.abs >= 2**53
+            raise UnsupportedOperatorError,
+              "An int compared or computed with a whole number of 2^53 or more: the plan carries " \
+              "numbers as doubles, so the int the policy wrote is not known"
+          end
+          value.to_i
+        end
+
+        INT64_MIN = -(2**63)
+        INT64_MAX = 2**63 - 1
+
+        # CEL's int `+`, `-` and `*` make an error on int64 overflow, which denies the row under
+        # either polarity. SQLite turns the result into a REAL and PostgreSQL and MySQL abort the
+        # query, so the arithmetic is computed only where it stays in range and is NULL elsewhere.
+        def int_overflow_guarded(operator, left, right)
+          # PostgreSQL computes two `integer` operands in 32 bits, where CEL computes in 64.
+          wide = dialect.postgres? ? ::Sequel.cast(left, :Bignum) : left
+          expression = SqlSupport.infix(ARITHMETIC.fetch(operator), wide, right)
+          return expression unless %w[add sub mult].include?(operator)
+
+          guard =
+            if right.is_a?(Integer) || left.is_a?(Integer)
+              int_constant_range(operator, left, right)
+            else
+              result = SqlSupport.infix(ARITHMETIC.fetch(operator), as_double(left), as_double(right))
+              # Below 2^63 by more than the rounding of two casts and one operation, so a sum or
+              # product the doubles place in range is in range exactly.
+              bound = 2.0**63 * (1 - 2.0**-40)
+              SqlSupport.and_node([
+                SqlSupport.comparison("lt", result, bound), SqlSupport.comparison("gt", result, -bound)
+              ])
+            end
+          return expression if guard.nil?
+
+          SqlSupport.case_node([[guard, expression]])
+        end
+
+        # The range of the column operand in which `left operator right` stays in int64, with the
+        # bounds that lie outside int64 left out.
+        def int_constant_range(operator, left, right)
+          constant_left = left.is_a?(Integer)
+          constant, other = constant_left ? [left, right] : [right, left]
+          low, high =
+            case operator
+            when "add" then [INT64_MIN - constant, INT64_MAX - constant]
+            when "sub" then constant_left ? [constant - INT64_MAX, constant - INT64_MIN] : [INT64_MIN + constant, INT64_MAX + constant]
+            when "mult"
+              return nil if constant.zero? || constant == 1
+
+              bounds = [Rational(INT64_MIN, constant), Rational(INT64_MAX, constant)].sort
+              [bounds[0].ceil, bounds[1].floor]
+            end
+          checks = []
+          checks << SqlSupport.comparison("ge", other, low) if low > INT64_MIN
+          checks << SqlSupport.comparison("le", other, high) if high < INT64_MAX
+          checks.empty? ? nil : SqlSupport.and_node(checks)
+        end
+
         # Divides as doubles, like CEL. Otherwise SQLite and PostgreSQL make `5 / 2` into `2`.
         # Two ints are the exception: CEL's int division truncates toward zero.
         def divide(numerator, denominator)
@@ -237,7 +301,10 @@ module Cerbos
 
           return (numerator.to_i.to_r / denominator.to_i).truncate if numerator.is_a?(Numeric)
 
-          record_cel_type(dialect.int_divide(numerator, denominator.to_i), :int)
+          divided = dialect.int_divide(numerator, denominator.to_i)
+          # INT64_MIN / -1 overflows, which CEL makes an error.
+          divided = SqlSupport.case_node([[SqlSupport.comparison("gt", numerator, INT64_MIN), divided]]) if denominator.to_i == -1
+          record_cel_type(divided, :int)
         end
 
         def divide_constants(numerator, denominator)

@@ -143,3 +143,40 @@ cases:
   condition:
     match:
       expr: '!hierarchy(R.attr.scope, ":").ancestorOf(hierarchy("dept:eng", "."))'
+- id: 'hierarchy/ancestor-of/explicit-null-field-negated'
+  tier: adversarial
+  intent: '!hierarchy(R.attr.owner).ancestorOf(hierarchy("a.b")) where owner is sent as an explicit null on a2, a4, a8, c2 and e1.'
+  trap: 'hierarchy(null) has no overload, so CEL errors and denies those rows under negation. Reading the null column as "not an ancestor" grants all five.'
+  condition:
+    match:
+      expr: '!hierarchy(R.attr.owner).ancestorOf(hierarchy("a.b"))'
+- id: 'hierarchy/overlaps/computed-path'
+  tier: extended
+  intent: 'hierarchy() over a computed value: hierarchy(string(parent.inner.aNumber)).overlaps(hierarchy(aString)).'
+  trap: 'An adapter that cannot compute the path must refuse with its refusal type, not report the plan as malformed.'
+  condition:
+    match:
+      expr: 'hierarchy(string(R.attr.parent.inner.aNumber)).overlaps(hierarchy(R.attr.aString))'
+  degenerate:
+    oracle: empty
+    reason: 'No seed satisfies it, so CEL denies every seed. An adapter that cannot compute the path must refuse.'
+- id: 'hierarchy/ancestor-of/delimiter-from-field'
+  tier: extended
+  intent: 'hierarchy(L, R.attr.scope): a two-argument hierarchy whose delimiter is a document field.'
+  trap: 'The delimiter changes per row; an adapter that cannot split by a field must refuse with its refusal type.'
+  condition:
+    match:
+      expr: 'hierarchy(R.attr.obj.inner).ancestorOf(hierarchy("dept.eng", R.attr.scope))'
+  degenerate:
+    oracle: empty
+    reason: 'No seed satisfies it, so CEL denies every seed. An adapter that cannot split by a field must refuse.'
+- id: 'hierarchy/overlaps/negated-timestamp-string'
+  tier: adversarial
+  intent: '!hierarchy("publ", ".").overlaps(hierarchy(createdBy)): a hierarchy over a string attribute that a store keeps as a date.'
+  trap: 'CEL splits the string it received; reading the date column as a non-string type error denies rows CEL allows.'
+  condition:
+    match:
+      expr: '!hierarchy("publ", ".").overlaps(hierarchy(R.attr.createdBy))'
+  degenerate:
+    oracle: total
+    reason: 'No createdBy overlaps "publ", so the negation allows every seed. Reading createdBy as a date denies them.'

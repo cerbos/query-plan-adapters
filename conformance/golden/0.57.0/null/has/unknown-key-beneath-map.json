@@ -1,0 +1,42 @@
+{
+  "allowed": [],
+  "degenerateReason": "obj never carries aString, so has() is false and CEL denies every seed. Reading a key with no column as present grants every row.",
+  "id": "null/has/unknown-key-beneath-map",
+  "intent": "has(obj.aString): a key the obj map never carries.",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.obj.aString"
+          }
+        ],
+        "operator": "has"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "null/has/unknown-key-beneath-map",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "has(R.attr.obj.aString)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "An adapter with no column for the key must not read the presence test as true on every row; CEL denies every row."
+}

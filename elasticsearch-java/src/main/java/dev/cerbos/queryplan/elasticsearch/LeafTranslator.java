@@ -103,6 +103,11 @@ final class LeafTranslator {
                             + "collection from an empty collection in Elasticsearch");
         }
         rejectNonScalarOperand(normalizedOperator, value, variableFirst);
+        if (variableFirst && comparison.variable().startsWith("request.") && (SCALAR_OPERAND_OPERATORS.contains(normalizedOperator) || "in".equals(normalizedOperator))
+                && (options.collectionFields().contains(field) || options.nestedPaths().contains(field))) {
+            throw unsupported(normalizedOperator + " reads the collection '" + field + "' as a scalar: a "
+                    + "term or range query matches any element, where CEL compares the whole list");
+        }
         if (value == null) {
             return nullLeafQuery(normalizedOperator, field, variableFirst, whenTrue);
         }
@@ -659,6 +664,7 @@ final class LeafTranslator {
         if (type == ScalarType.TIMESTAMP && !hasTimestampWrapper(operands)) {
             throw bareTemporalComparison();
         }
+        requireTimestampField(field, type, operands);
         boolean compatible = inhabits(type, value);
         if (compatible && type == ScalarType.INTEGER && !fitsInteger(value)) {
             throw unsupported(operator + " against " + value + " on '" + field + "', outside the "
@@ -687,6 +693,7 @@ final class LeafTranslator {
         if (type == ScalarType.TIMESTAMP && !hasTimestampWrapper(operands)) {
             throw bareTemporalComparison();
         }
+        requireTimestampField(field, type, operands);
         return values.stream()
                 .filter(element -> element == null || inhabits(type, element))
                 .filter(element -> type != ScalarType.INTEGER || element == null || fitsInteger(element))
@@ -707,6 +714,7 @@ final class LeafTranslator {
         if (type == ScalarType.TIMESTAMP && !hasTimestampWrapper(operands)) {
             throw bareTemporalComparison();
         }
+        requireTimestampField(field, type, operands);
         return type;
     }
 
@@ -717,6 +725,11 @@ final class LeafTranslator {
      */
     private ScalarType declaredType(String field, String operator) {
         ScalarType type = options.scalarTypes().get(field);
+        if (type == null && isObjectPath(field)) {
+            throw unsupported(operator + " compares the object '" + field + "' with a scalar: an "
+                    + "object is not a term, and CEL's comparison of a map with a scalar is not a "
+                    + "field query");
+        }
         if (type == null) {
             throw unmapped("Field '" + field + "' has no declared scalar type: " + operator
                     + " lowers to a term or range query, and Elasticsearch coerces the query term "
@@ -743,6 +756,18 @@ final class LeafTranslator {
         return operands.stream().anyMatch(operand ->
                 operand.getNodeCase() == Operand.NodeCase.EXPRESSION
                         && "timestamp".equals(operand.getExpression().getOperator()));
+    }
+
+    /**
+     * {@code timestamp(f)} errors in CEL wherever {@code f} is not an RFC 3339 string. Only a
+     * {@code TIMESTAMP} field is a {@code date} in the index, which holds an instant or nothing.
+     */
+    private static void requireTimestampField(String field, ScalarType type, List<Operand> operands) {
+        if (type != ScalarType.TIMESTAMP && operands.stream().anyMatch(LeafTranslator::isTimestampOfField)) {
+            throw unsupported("timestamp() over '" + field + "', declared " + type + ": only a field "
+                    + "declared TIMESTAMP is a date in the index, and CEL's timestamp() errors on "
+                    + "any other value the field can hold");
+        }
     }
 
     private static boolean bareFieldAgainstTimestamp(List<Operand> operands) {

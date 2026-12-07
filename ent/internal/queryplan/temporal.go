@@ -152,7 +152,11 @@ func compareTemporalLeft(op CmpOp, l, r value) (Expr, error) {
 	case timestampShift:
 		// x + d op c  <=>  x op c - d
 		if c, ok := r.(time.Time); ok {
-			return compare(op, t.x, c.Add(-t.d))
+			cmp, err := compare(op, t.x, c.Add(-t.d))
+			if err != nil {
+				return nil, err
+			}
+			return withinShiftRange(t, cmp), nil
 		}
 	case timeSinceValue:
 		// now - x op d  <=>  x op' now - d, with op mirrored because x enters negated.
@@ -163,6 +167,20 @@ func compareTemporalLeft(op CmpOp, l, r value) (Expr, error) {
 	return nil, errors.New(
 		"a duration compares only with a duration, and a shifted timestamp() only with a timestamp constant",
 	)
+}
+
+// withinShiftRange makes cmp UNKNOWN where x + d leaves CEL's instant range, an error the PDP denies.
+func withinShiftRange(t timestampShift, cmp Expr) Expr {
+	var guard Expr
+	switch {
+	case t.d > 0:
+		guard = Cmp{Op: OpLe, L: t.x, R: Lit{V: maxCELTimestamp.Add(-t.d)}}
+	case t.d < 0:
+		guard = Cmp{Op: OpGe, L: t.x, R: Lit{V: minCELTimestamp.Add(-t.d)}}
+	default:
+		return cmp
+	}
+	return Case{Whens: []When{{Cond: guard, Then: cmp}}}
 }
 
 // bareTemporalAgainstTimestamp answers a comparison between an attribute mapped ValueTimestamp but
@@ -176,11 +194,17 @@ func (b *builder) bareTemporalAgainstTimestamp(op CmpOp, left, right *node, m Ma
 	if !bare.isVariable() {
 		bare, other = right, left
 	}
-	if !bare.isVariable() || !yieldsTimestamp(other) {
+	if !bare.isVariable() {
 		return nil, false, nil
 	}
 	entry, ok := m.Resolve(bare.variable)
 	if !ok || entry.Relation != nil || entry.ValueType != ValueTimestamp {
+		return nil, false, nil
+	}
+	if _, isString := other.value.(string); isString && other.isValue() {
+		return nil, true, errors.New("a bare timestamp attribute is CEL's RFC 3339 string, compared by spelling, not as an instant; wrap it in timestamp()")
+	}
+	if !yieldsTimestamp(other) {
 		return nil, false, nil
 	}
 	if op != OpEq && op != OpNe {

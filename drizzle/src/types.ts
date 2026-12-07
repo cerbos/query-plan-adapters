@@ -76,6 +76,8 @@ export type BaseMapperEntry =
 export interface ResolvedMapping {
   relations: RelationMapping[];
   mapping: BaseMapperEntry;
+  /** The reference names the last relation itself, reading its default field. */
+  endsAtRelation?: boolean;
 }
 
 export interface ScopedRelationEntry {

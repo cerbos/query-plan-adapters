@@ -227,3 +227,31 @@ cases:
   condition:
     match:
       expr: '0 < (R.attr.aBool ? R.attr.aNumber : -1)'
+- id: 'conditional/ternary/negated-in-relation-list-absent-hop'
+  tier: adversarial
+  intent: 'A negated membership of a ternary needle whose condition reads an absent to-one hop, in a stored list (!((stepParent.aNumber > 0 ? 1.0 : 2.0) in aNumberList)).'
+  trap: 'Every row without a stepParent errors and is denied; the ternary is NULL there, and an empty list with no NULL guard on the needle folds the membership to false, so its negation admits about 37 rows.'
+  condition:
+    match:
+      expr: '!((R.attr.stepParent.aNumber > 0 ? 1.0 : 2.0) in R.attr.aNumberList)'
+- id: 'conditional/ternary/negated-in-relation-list-omitted-condition'
+  tier: adversarial
+  intent: 'The same negated membership with the ternary condition on an omitted root column (aNumber, NULL on j2).'
+  trap: 'j2 sends no aNumber, so the condition errors and j2 is denied; an adapter that guards only a bare-variable needle admits it.'
+  condition:
+    match:
+      expr: '!((R.attr.aNumber > 0 ? 1.0 : 2.0) in R.attr.aNumberList)'
+- id: 'conditional/ternary/branch-reads-absent-to-one'
+  tier: adversarial
+  intent: 'A ternary whose else branch reads parent.inner, compared with a literal; the then branch is a constant.'
+  trap: 'Only the selected branch is evaluated, so a row with a parent but no parent.inner is allowed through the then branch; requiring every variable of both branches outside the comparison under-grants it.'
+  condition:
+    match:
+      expr: '((R.attr.parent.aString != null) ? "" : R.attr.parent.inner.aOptionalString) != "!"'
+- id: 'conditional/ternary/missing-attribute-under-and-in-condition'
+  tier: adversarial
+  intent: 'A ternary whose condition is scope == "a" && aBool, selecting 1 or 2, compared with 2.'
+  trap: 'scope is missing on most rows, so the condition is an error unless aBool is false; reading the missing scope as a value makes it false and selects the else branch, granting rows CEL denies.'
+  condition:
+    match:
+      expr: '((R.attr.scope == "a" && R.attr.aBool) ? 1 : 2) == 2'

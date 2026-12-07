@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **Breaking:** a string constant holding a NUL character (`R.attr.aString == "a\u0000x"`, or one in
+  an `in` list) now throws `UnsupportedPlanShapeException` on every database. PostgreSQL text cannot
+  hold one, so the query failed there.
+- Fixed an over-grant: a list attribute `in` a list of scalars (`R.attr.aNumberList in [1, 2]`)
+  compared elements, but CEL compares the whole list with each scalar, which is never equal. It is
+  now false; a constant list holding lists or maps is refused.
+- **Breaking:** `int()` comparisons, int arithmetic and `%` against a whole constant at or past 2^53
+  (`int(R.attr.aString) != 9007199254740993`) now throw `UnsupportedPlanShapeException`. The plan
+  carries the constant as a double, which past 2^53 cannot say which int the policy wrote.
+- Fixed an over-grant: `string()` over an integer column printed plain digits, but CEL reads an
+  attribute number as a double and prints one of a million or more in exponent form
+  (`string(R.attr.aNumber) == "2147483647"` is false in CEL). `==`/`!=` against a literal is now
+  solved as for a double column; other comparisons are UNKNOWN past a million.
+- Fixed an over-grant: a negated membership of an attribute that errors in a projected relation
+  (`!(R.attr.parent.inner.aString in R.attr.tags.map(t, t.id))`) allowed rows with no parent and no
+  tags. CEL raises on the missing parent even over an empty list; the membership is now UNKNOWN there.
+- Fixed an under-grant: an attribute mapped with an explicit null compared with `!=` against a string
+  concatenation (`R.attr.coOwner != ("" + R.attr.aString)`) denied rows where it is null, which CEL
+  allows.
+- Fixed a query failure on PostgreSQL, SQLite and MySQL: a macro whose body reads only outer
+  attributes (`R.attr.aBoolList.all(v, R.attr.aString == "x")`, `tags.exists_one(t, R.attr.aNumber > 1)`)
+  emitted an aggregate the database assigns to the outer query, which it rejects.
+- `exists_one()` over a literal list whose body calls `contains()`, `startsWith()` or `endsWith()` on
+  the element now translates instead of throwing `MalformedPlanException`.
+
 - Reduced translation work for conditional plans by stripping `dyn()` wrappers while rewriting list functions.
 
 - Fixed an over-grant on SQLite: a `matches()` pattern with two `.*` gaps beside another condition

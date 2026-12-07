@@ -769,17 +769,15 @@ def membership(x: Any, values: Any) -> Expr:
     xe = as_expr(x)
     xkind = scalar_kind(x)
     non_null: list[Expr] = []
-    has_null = dropped = False
+    has_null = False
     for m in members:
         if m is None:
             has_null = True
             continue
         if isinstance(m, (list, dict)):
-            dropped = True
             continue
         kind = scalar_kind(m)
         if xkind and kind and kind != xkind:
-            dropped = True
             continue
         non_null.append(Lit(m))
     predicates: list[Expr] = []
@@ -792,9 +790,9 @@ def membership(x: Any, values: Any) -> Expr:
     if has_null:
         predicates.append(IsNull(xe))
     if not predicates:
-        if dropped and explicit_null_column(xe) is None:
-            return when(IsNull(xe, True), BoolConst(False))
-        return BoolConst(False)
+        if isinstance(xe, (Lit, BoolConst)) or explicit_null_column(xe) is not None:
+            return BoolConst(False)
+        return when(IsNull(xe, True), BoolConst(False))
     return or_(*predicates)
 
 
@@ -952,7 +950,12 @@ def _compare_temporal_left(op: CmpOp, l: Any, r: Any) -> Expr:
         if isinstance(r, TimeSinceValue):
             return _compare_temporal_left(op.mirror(), r, l)
     elif isinstance(l, TimestampShift) and isinstance(r, Instant):
-        return compare(op, l.x, Instant(r.ns - l.ns))
+        out = compare(op, l.x, Instant(r.ns - l.ns))
+        if l.ns < 0:
+            return when(compare(CmpOp.GE, l.x, Instant(MIN_INSTANT.ns - l.ns)), out)
+        if l.ns > 0:
+            return when(compare(CmpOp.LE, l.x, Instant(MAX_INSTANT.ns - l.ns)), out)
+        return out
     elif isinstance(l, TimeSinceValue) and isinstance(r, DurationConst):
         return compare(op.mirror(), l.x, Instant(now_ns() - r.ns))
     raise Unsupported(
@@ -1013,8 +1016,19 @@ def _matching(l: Any, r: Any) -> tuple[HierarchyValue, HierarchyValue]:
     return l, r
 
 
+def _hierarchy_defined(result: Expr, *values: Any) -> Expr:
+    present = [IsNull(as_expr(v), True) for v in values if not isinstance(v, str)]
+    return when(and_(*present), result) if present else result
+
+
 def ancestor_of(l: Any, r: Any) -> Expr:
     ancestor, descendent = _matching(l, r)
+    return _hierarchy_defined(
+        _ancestor_of(ancestor, descendent), ancestor.value, descendent.value
+    )
+
+
+def _ancestor_of(ancestor: HierarchyValue, descendent: HierarchyValue) -> Expr:
     a, d, delim = ancestor.value, descendent.value, ancestor.delimiter
     if isinstance(a, str) and isinstance(d, str):
         if delim == "":
@@ -1043,8 +1057,14 @@ def descendent_of(l: Any, r: Any) -> Expr:
 
 def hierarchy_overlaps(l: Any, r: Any) -> Expr:
     lh, rh = _matching(l, r)
-    return or_(
-        compare(CmpOp.EQ, lh.value, rh.value), ancestor_of(lh, rh), ancestor_of(rh, lh)
+    return _hierarchy_defined(
+        or_(
+            compare(CmpOp.EQ, lh.value, rh.value),
+            _ancestor_of(lh, rh),
+            _ancestor_of(rh, lh),
+        ),
+        lh.value,
+        rh.value,
     )
 
 
@@ -1078,11 +1098,15 @@ def strict_count(parts: list[Expr]) -> Expr:
     if not parts:
         return Lit(0.0)
     unknown = [TruthTest(p, Truth.UNKNOWN) for p in parts]
-    total: Expr | None = None
-    for p in parts:
-        one = when(p, Lit(1.0), else_=Lit(0.0))
-        total = one if total is None else Arith(ArithOp.ADD, total, one)
-    return when(or_(*unknown), Lit(None), else_=total)
+    ones = [when(p, Lit(1.0), else_=Lit(0.0)) for p in parts]
+    return when(or_(*unknown), Lit(None), else_=_sum(ones))
+
+
+def _sum(xs: list[Expr]) -> Expr:
+    if len(xs) == 1:
+        return xs[0]
+    mid = len(xs) // 2
+    return Arith(ArithOp.ADD, _sum(xs[:mid]), _sum(xs[mid:]))
 
 
 def strictly_one(parts: list[Expr]) -> Expr:

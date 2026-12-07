@@ -1,0 +1,62 @@
+{
+  "allowed": [
+    "a5",
+    "a9",
+    "b2",
+    "b6",
+    "d2",
+    "g1"
+  ],
+  "degenerateReason": null,
+  "id": "comparison/equals/bool-equals-equality-result",
+  "intent": "A bool attribute compared with the result of another comparison (aBool == (aString == aOptionalString)).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aBool"
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aString"
+                },
+                {
+                  "variable": "request.resource.attr.aOptionalString"
+                }
+              ],
+              "operator": "eq"
+            }
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "comparison/equals/bool-equals-equality-result",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aBool == (R.attr.aString == R.attr.aOptionalString)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Rendered without parentheses, MySQL and SQLite read a_bool = a_string = a_optional_string as (a_bool = a_string) = a_optional_string and PostgreSQL rejects a < b = c. Found by Ephyra fuzzing (activerecord, MySQL over-grant)."
+}

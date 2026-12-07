@@ -1,0 +1,47 @@
+{
+  "allowed": [
+    "k3"
+  ],
+  "degenerateReason": null,
+  "id": "string/equals/nul-literal",
+  "intent": "Equality with a string literal holding a NUL (aString == \"a\\\\u0000x\"), which only k3 holds.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aString"
+          },
+          {
+            "value": "a\u0000x"
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "string/equals/nul-literal",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aString == \"a\\u0000x\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A driver that inlines the literal into SQLite text ends the statement at the NUL and the query fails; PostgreSQL text cannot hold one. Found by Ephyra fuzzing (activerecord)."
+}

@@ -17,13 +17,29 @@
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to SQL CAST: CAST reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero."
     },
+    "arithmetic/add/int-plus-size": {
+      "status": "unsupported",
+      "reason": "'int()' cannot be lowered to SQL CAST: CAST reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero."
+    },
     "arithmetic/add/negated-int-beside-double-field": {
       "reason": "Same int() refusal as arithmetic/add/int-beside-double-field, under negation.",
       "status": "unsupported"
     },
+    "arithmetic/add/negated-size-plus-double-attribute": {
+      "status": "unsupported",
+      "reason": "Arithmetic between an int and an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double."
+    },
+    "arithmetic/add/size-plus-int-past-2-53": {
+      "status": "unsupported",
+      "reason": "The plan carries the integer literal 9.007199254740992e+15 as a double, which holds integers exactly only below 2^53."
+    },
     "arithmetic/add/ternary-selecting-double-beside-int": {
       "status": "unsupported",
       "reason": "The ternary's int arm is int() over a double column, which is not lowered: SQL CAST reads a numeric prefix where CEL requires the whole string, and PostgreSQL and MySQL round where CEL truncates toward zero."
+    },
+    "arithmetic/divide/column-by-to-one-field": {
+      "status": "unsupported",
+      "reason": "Non-finite numeric constants can only be compared with numeric constants."
     },
     "arithmetic/divide/field-by-field": {
       "reason": "A zero column denominator gives an infinity whose sign is the stored zero's sign, and SQL cannot read it: SQLite stores -0.0 as 0 and no dialect has a portable sign-bit function, so a comparison that sign decides is refused.",
@@ -53,6 +69,10 @@
       "reason": "Same int() refusal as arithmetic/divide/int-truncates, under negation.",
       "status": "unsupported"
     },
+    "arithmetic/divide/negated-size-truncates": {
+      "status": "unsupported",
+      "reason": "Int division truncates in CEL and is lowered over doubles, which do not."
+    },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
       "reason": "A division by 0.0 is held as a conditional value, its NaN and infinity arms, which a list element cannot carry."
@@ -60,6 +80,10 @@
     "arithmetic/divide/nested-division-divisor": {
       "reason": "The divisor resolves to a conditional IEEE value; division requires a plain SQL expression and cannot bind the symbolic branches.",
       "status": "unsupported"
+    },
+    "arithmetic/divide/size-truncates": {
+      "status": "unsupported",
+      "reason": "Int division truncates in CEL and is lowered over doubles, which do not."
     },
     "arithmetic/divide/zero-divisor-in-list-literal": {
       "status": "unsupported",
@@ -89,6 +113,10 @@
       "reason": "The int() cast that gives % an integer operand has no SQL lowering: SQL CAST on PostgreSQL and MySQL rounds where CEL truncates toward zero.",
       "status": "unsupported"
     },
+    "arithmetic/multiply/int-overflow-past-int64": {
+      "status": "unsupported",
+      "reason": "'int()' cannot be lowered to SQL CAST: CAST reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero."
+    },
     "arithmetic/multiply/nan-times-zero-plus-column": {
       "reason": "The self-division's NaN arm must be added to a column, and SQL has no literal for NaN to carry through the arithmetic.",
       "status": "unsupported"
@@ -96,6 +124,14 @@
     "arithmetic/multiply/negated-int-of-double-overflows": {
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to SQL CAST: CAST reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero."
+    },
+    "arithmetic/multiply/negated-size-times-double": {
+      "status": "unsupported",
+      "reason": "Arithmetic between an int and an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double."
+    },
+    "arithmetic/multiply/size-int64-overflow": {
+      "status": "unsupported",
+      "reason": "The plan carries the integer literal 4.611686018427388e+18 as a double, which holds integers exactly only below 2^53."
     },
     "cast/double/malformed-string": {
       "reason": "double() cannot be lowered to a SQL CAST, which on every ent dialect accepts spellings CEL rejects as malformed.",
@@ -108,6 +144,10 @@
     "cast/int/double-truncation-bounds": {
       "reason": "int() cannot be lowered to a SQL CAST, which on PostgreSQL and MySQL rounds to nearest where CEL truncates toward zero and errors outside the int64 range.",
       "status": "unsupported"
+    },
+    "cast/int/literal-past-double-precision": {
+      "status": "unsupported",
+      "reason": "The plan carries the integer literal 9.007199254740992e+15 as a double, which holds integers exactly only below 2^53."
     },
     "cast/int/malformed-string": {
       "reason": "int() cannot be lowered to a SQL CAST, which on every ent dialect reads what CEL rejects as malformed and rounds where CEL truncates.",
@@ -157,6 +197,10 @@
       "reason": "string() over a ternary with a numeric constant branch is refused as in cast/string/from-integral-ternary, and its int() branch cannot be lowered to a SQL CAST either.",
       "status": "unsupported"
     },
+    "cast/string/integer-column-negative-zero": {
+      "status": "unsupported",
+      "reason": "string() over a number compared with \"-0\": CEL spells 0.0 \"0\" and -0.0 \"-0\", and SQL cannot read the sign of a stored zero."
+    },
     "cast/string/negated-from-int-past-exponent-threshold": {
       "reason": "Same int() refusal as cast/string/from-int-past-exponent-threshold, under negation.",
       "status": "unsupported"
@@ -173,6 +217,10 @@
       "reason": "timestamp() cannot lower an arbitrary string column: malformed strings must remain CEL evaluation errors under negation; only a typed timestamp column or valid literal is supported.",
       "status": "unsupported"
     },
+    "cast/timestamp/non-timestamp-string-not-equal": {
+      "status": "unsupported",
+      "reason": "timestamp() over a column requires that column to be mapped with a timestamp value type."
+    },
     "collection/add/literal-list-plus-attribute-list": {
       "status": "unsupported",
       "reason": "A list literal compares only against an operand with a declared scalar ValueType, which it never equals; SQL has no list operand to compare an undeclared column with."
@@ -184,6 +232,14 @@
     "collection/except/negated-as-whole-condition": {
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
+    },
+    "collection/except/variable-list-over-empty-list": {
+      "status": "unsupported",
+      "reason": "isSubset translates only a stored list against a literal list: SQL has no set containment between two stored collections or over a computed list."
+    },
+    "collection/exists/body-reads-to-one-map-key": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.stepParent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns (`\"k\" in m` tests them), and SQL has no form for the set of a row's present columns."
     },
     "collection/exists/map-keys": {
       "reason": "A macro over a map-valued attribute ranges over its keys, and `parent` is a to-one relation: one joined row whose CEL keys are the columns that are not NULL. SQL has no form for that key set, so a macro over the hop is refused.",
@@ -220,17 +276,49 @@
       ],
       "reason": "hasOnly lowers to isSubset, which translates only a stored list against a literal list; over a map() projection SQL has no set containment that keeps map()'s error on a nameless tag."
     },
+    "collection/index/positional-read-of-joined-list-inside-list-index": {
+      "status": "unsupported",
+      "reason": "A list position has no lowering over this relation: a related table has no row order, so the relation must declare Position, the column holding each element's zero-based position."
+    },
+    "collection/map/negated-membership-missing-parent-needle": {
+      "status": "unsupported",
+      "reason": "Membership in a map() result translates only for a constant string, number or boolean needle."
+    },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",
       "reason": "Each list holds `aDouble / 0.0`, a division by a constant zero kept as a conditional value (NaN or a signed infinity per row), which a list constructor cannot hold as a plain SQL expression."
+    },
+    "comparison/equals/number-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.aNumberList\" maps to a collection and cannot be used as a scalar value."
+    },
+    "comparison/equals/projected-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.tagNames\" maps to a collection and cannot be used as a scalar value."
+    },
+    "comparison/less-than/number-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.aNumberList\" maps to a collection and cannot be used as a scalar value."
+    },
+    "comparison/not-equals/bool-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.aBoolList\" maps to a collection and cannot be used as a scalar value."
     },
     "conditional/ternary/nested-over-parent-fields": {
       "reason": "Same to-one relation used as a value as membership/in/map-attribute-keys, under negation.",
       "status": "unsupported"
     },
+    "hierarchy/ancestor-of/delimiter-from-field": {
+      "status": "unsupported",
+      "reason": "hierarchy() delimiter must be a string constant."
+    },
     "hierarchy/ancestor-of/mismatched-delimiters-negated": {
       "status": "unsupported",
       "reason": "The two hierarchy() operands split on different delimiters; the translator compares segments of one delimiter only, so it refuses rather than re-split either path in SQL."
+    },
+    "hierarchy/overlaps/computed-path": {
+      "status": "unsupported",
+      "reason": "string() over a ValueNumber column translates only as == or != against a string constant: CEL spells a double with Go's %g (\"1e+06\", \"-0\") and no SQL CAST prints that spelling."
     },
     "hierarchy/overlaps/field-to-field": {
       "reason": "The translator lowers a hierarchy relation only against a constant path, whose prefixes it expands at translation time; here both sides are the column split on different delimiters, so there is nothing to expand.",
@@ -252,6 +340,10 @@
       "status": "unsupported",
       "reason": "Attribute \"request.resource.attr.aBoolList\" maps to a collection and cannot be used as a scalar value."
     },
+    "membership/in/concatenation-with-missing-to-one-list": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.mainCategory.subNames\" maps to a collection and cannot be used as a scalar value."
+    },
     "membership/in/map-attribute-keys": {
       "reason": "The to-one parent is one joined row, not a value: `in` over a CEL map tests its keys, the row's present columns, and SQL has no form for the set of a row's present columns.",
       "status": "unsupported"
@@ -259,6 +351,26 @@
     "membership/in/negated-map-attribute-keys": {
       "reason": "Same to-one relation used as a value as membership/in/map-attribute-keys, under negation.",
       "status": "unsupported"
+    },
+    "null/equals/to-one-relation-against-null": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.parent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns (`\"k\" in m` tests them), and SQL has no form for the set of a row's present columns."
+    },
+    "null/has/flat-list-empty": {
+      "status": "unsupported",
+      "reason": "has(request.resource.attr.tagNames) tests a collection: a presence test over a to-many relation has no SQL form that matches what the caller sends for it."
+    },
+    "null/has/negated-flat-list-empty": {
+      "status": "unsupported",
+      "reason": "has(request.resource.attr.tagNames) tests a collection: a presence test over a to-many relation has no SQL form that matches what the caller sends for it."
+    },
+    "null/has/negated-nested-collection": {
+      "status": "unsupported",
+      "reason": "has(request.resource.attr.tags) tests a collection: a presence test over a to-many relation has no SQL form that matches what the caller sends for it."
+    },
+    "null/not-equals/to-one-relation-against-string": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.stepParent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns (`\"k\" in m` tests them), and SQL has no form for the set of a row's present columns."
     },
     "principal/all/left-unresolved-in-ternary-branch": {
       "status": "unsupported",
@@ -332,17 +444,45 @@
       "status": "unsupported",
       "reason": "The RE2 lowering does not read \\b, which has no LIKE equivalent and which PostgreSQL's regex dialect reads as a backspace, so the pattern is refused."
     },
+    "size/greater-than/concatenated-list-with-literal": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.tagNames\" maps to a collection and cannot be used as a scalar value."
+    },
     "size/greater-than/map-projection": {
       "status": "unsupported",
       "reason": "size() over map() is refused: the projection's body is evaluated per element, and one erroring element (b6's unnamed tag) makes the count an error, which only filter() lowers (as its UNKNOWN guard before the COUNT)."
+    },
+    "size/greater-than/timestamp-attribute-length": {
+      "status": "unsupported",
+      "reason": "size() over a timestamp attribute counts CEL's RFC 3339 string, which the stored instant does not keep."
     },
     "string/contains/nul-needle": {
       "status": "unsupported",
       "reason": "A needle holding a NUL character is refused on every store: PostgreSQL text cannot hold one, so binding it errors, and MySQL's LIKE stops reading the pattern at it."
     },
+    "string/equals/nul-in-literal-list": {
+      "status": "unsupported",
+      "reason": "A string constant holding a NUL character is not supported: PostgreSQL text cannot hold one."
+    },
+    "string/equals/nul-literal": {
+      "status": "unsupported",
+      "reason": "A string constant holding a NUL character is not supported: PostgreSQL text cannot hold one."
+    },
+    "timestamp/equals/bare-attribute-against-another-spelling": {
+      "status": "unsupported",
+      "reason": "A bare timestamp attribute is CEL's RFC 3339 string, compared by spelling, not as an instant; wrap it in timestamp()."
+    },
     "timestamp/equals/field-to-field-without-conversion": {
       "reason": "Native timestamp storage discards the original RFC 3339 spelling, so instant equality cannot reproduce CEL string equality without timestamp() wrappers.",
       "status": "unsupported"
+    },
+    "timestamp/greater-than/shifted-past-year-9999": {
+      "status": "unsupported",
+      "reason": "'sub' over a string, boolean or bare timestamp operand is a CEL no-overload error."
+    },
+    "timestamp/less-than/bare-attribute-string-order": {
+      "status": "unsupported",
+      "reason": "A bare timestamp attribute is CEL's RFC 3339 string, compared by spelling, not as an instant; wrap it in timestamp()."
     },
     "type-mismatch/add/negated-boolean-plus-number": {
       "status": "unsupported",

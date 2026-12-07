@@ -370,7 +370,7 @@ const isIntegerColumnDivisor = (operand: PlanExpressionOperand, mapper: Resolved
  * Whether the operand is certainly a CEL int: `int()`, `size()`, or `+ - * / %` over ints of which
  * at least one is such an expression (an integral constant beside one can only be an int).
  */
-const isCelIntExpression = (operand: PlanExpressionOperand): boolean => {
+export const isCelIntExpression = (operand: PlanExpressionOperand): boolean => {
   if (isOperatorCall(operand, "int") || isOperatorCall(operand, "size")) return true;
 
   if (!isExpressionOperand(operand) || !(operand.operator in ARITHMETIC_OPERATORS)) return false;
@@ -643,6 +643,71 @@ const readsPostgresColumn = (operand: PlanExpressionOperand, mapper: ResolvedMap
   return column !== undefined && is(column, PgColumn);
 };
 
+const INT64_MIN = -(2n ** 63n);
+
+const INT64_MAX = 2n ** 63n - 1n;
+
+const bigintLiteral = (value: bigint): SQL => sql.raw(value.toString());
+
+/**
+ * `result`, or NULL where CEL's int arithmetic leaves int64 and raises: SQL would wrap, widen to a
+ * double or fail the query. Beside a constant the bound on the other operand is exact.
+ */
+const int64Checked = (
+  operator: string,
+  leftOperand: PlanExpressionOperand,
+  rightOperand: PlanExpressionOperand,
+  left: SQL,
+  right: SQL,
+  result: SQL,
+): SQL => {
+  const constantOf = (operand: PlanExpressionOperand): bigint | undefined =>
+    isValueOperand(operand) && isNumber(operand.value) && Number.isInteger(operand.value)
+      ? BigInt(operand.value)
+      : undefined;
+
+  const [leftConstant, rightConstant] = [constantOf(leftOperand), constantOf(rightOperand)];
+  const constant = rightConstant ?? leftConstant;
+  const variable = rightConstant !== undefined ? left : right;
+
+  if (constant === undefined || (leftConstant !== undefined && rightConstant !== undefined)) {
+    return sql`(case when abs(cast(${left} as float(53)) ${sql.raw(lookup(ARITHMETIC_OPERATORS, operator)!)} cast(${right} as float(53))) < 9.2e18 then ${result} end)`;
+  }
+
+  const range = (): [bigint, bigint] | undefined => {
+    switch (operator) {
+      case "add":
+        return [INT64_MIN - constant, INT64_MAX - constant];
+      case "sub":
+        return rightConstant !== undefined
+          ? [INT64_MIN + constant, INT64_MAX + constant]
+          : [constant - INT64_MAX, constant - INT64_MIN];
+      case "mult": {
+        if (constant === 0n) return undefined;
+        const magnitude = constant < 0n ? -constant : constant;
+
+        return [-(INT64_MAX / magnitude), INT64_MAX / magnitude];
+      }
+
+      default:
+        return undefined;
+    }
+  };
+
+  const bounds = range();
+
+  if (bounds === undefined) return result;
+
+  const checks = [
+    bounds[0] > INT64_MIN ? sql`${variable} >= ${bigintLiteral(bounds[0])}` : undefined,
+    bounds[1] < INT64_MAX ? sql`${variable} <= ${bigintLiteral(bounds[1])}` : undefined,
+  ].filter((check): check is SQL => check !== undefined);
+
+  return checks.length === 0
+    ? result
+    : sql`(case when ${sql.join(checks, sql` and `)} then ${result} end)`;
+};
+
 const buildArithmeticExpression = (
   operator: string,
   operands: PlanExpressionOperand[],
@@ -725,9 +790,11 @@ const buildArithmeticExpression = (
   if (isCelIntExpression(leftOperand) || isCelIntExpression(rightOperand)) {
     // CEL ints are 64-bit; PostgreSQL computes in the column's own type, so a 32-bit integer
     // column overflows at its bounds and fails the whole query.
-    return operands.some((operand) => readsPostgresColumn(operand, mapper))
+    const result = operands.some((operand) => readsPostgresColumn(operand, mapper))
       ? sql`(cast(${left} as bigint) ${symbol} ${right})`
       : sql`(${left} ${symbol} ${right})`;
+
+    return int64Checked(operator, leftOperand, rightOperand, left, right, result);
   }
 
   // Double arithmetic over an integer column must not overflow the column's integer type.
@@ -802,6 +869,12 @@ const buildSizeExpression = (
   const scalarColumn = columnForOperand(operand, mapper);
 
   if (scalarColumn && dataTypeOf(scalarColumn) !== "string") return sql`null`;
+
+  if (isMappingConfig(resolved.mapping) && resolved.mapping.valueType === "timestamp") {
+    throw new UnsupportedQueryPlanError(
+      `size(${operand.name}) of a timestamp attribute is not supported: CEL measures the string the caller sent, which the column does not keep`,
+    );
+  }
 
   return characterLength([scalarColumn])(
     buildColumnExpression(resolved.mapping, operand.name),

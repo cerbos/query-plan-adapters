@@ -1,0 +1,59 @@
+{
+  "allowed": [],
+  "degenerateReason": "No aOptionalString holds a timestamp, so timestamp() errors and CEL denies every seed. Comparing the strings as text grants every row.",
+  "id": "cast/timestamp/non-timestamp-string-not-equal",
+  "intent": "timestamp(aOptionalString) != timestamp(L): a string attribute that never holds a timestamp (\"set\").",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aOptionalString"
+                }
+              ],
+              "operator": "timestamp"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "value": "2036-06-06T06:06:06Z"
+                }
+              ],
+              "operator": "timestamp"
+            }
+          }
+        ],
+        "operator": "ne"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "cast/timestamp/non-timestamp-string-not-equal",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "timestamp(R.attr.aOptionalString) != timestamp(\"2036-06-06T06:06:06Z\")"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "timestamp(\"set\") is an error that denies; comparing the stored string with the literal as text grants every row whose value differs."
+}

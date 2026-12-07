@@ -26,6 +26,25 @@ module Cerbos
               compare(operator, left, right.then_value), compare(operator, left, right.else_value))
           end
 
+          if dialect.postgres? && %w[eq ne].include?(operator) && [left, right].any? { |value| nul_string?(value) } &&
+              [left, right].any? { |value| ArelSupport.arel_node?(value) }
+            # PostgreSQL text cannot hold a NUL, so no stored value equals the literal.
+            other = nul_string?(left) ? right : left
+            return operator == "ne" if explicit_null?(other)
+
+            return unknown_if_any([ArelSupport.is_null(other)], operator == "ne")
+          end
+          if [left, right].any?(::String) && [left, right].any? { |value| bare_temporal_column?(value) }
+            raise UnsupportedOperatorError,
+              "#{operator} between a temporal column read without timestamp() and a string: CEL " \
+              "compares the RFC-3339 text the request carried, whose spelling the column does not keep"
+          end
+          if [[left, right], [right, left]].any? { |int, other| cel_type(int) == :int && beyond_exact_int?(other) }
+            raise UnsupportedOperatorError,
+              "#{operator} of an int with #{[left, right].grep(Numeric).first}: the plan carries every " \
+              "number as a double, which cannot hold the int literal exactly from 2^53"
+          end
+
           if left.is_a?(Values::IEEEConstant) || right.is_a?(Values::IEEEConstant)
             return compare_non_finite(operator, left, right)
           end
@@ -91,6 +110,19 @@ module Cerbos
           left = int_constant(left) if cel_type(right) == :int || column_type(right) == :integer
           right = int_constant(right) if cel_type(left) == :int || column_type(left) == :integer
           ArelSupport.comparison(operator, left, right)
+        end
+
+        TEMPORAL_COLUMN_TYPES = %i[datetime date time timestamp timestamptz].freeze
+
+        def bare_temporal_column?(value)
+          ArelSupport.arel_node?(value) && TEMPORAL_COLUMN_TYPES.include?(column_type(value)) &&
+            !timestamp_operand?(value)
+        end
+
+        def nul_string?(value) = value.is_a?(::String) && value.include?("\0")
+
+        def beyond_exact_int?(value)
+          value.is_a?(Numeric) && value.finite? && value == value.truncate && value.abs >= 2**53
         end
 
         # A timestamp literal with sub-microsecond precision, which the planner folds `now()` to,

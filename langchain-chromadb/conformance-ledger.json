@@ -33,6 +33,10 @@
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the divisor reads metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and IEEE division by zero gives the infinity of that sign."
     },
+    "arithmetic/add/size-plus-int-past-2-53": {
+      "status": "unsupported",
+      "reason": "Add meets an int with a whole literal at or past 2^53, which the plan carries as a double that may round a different int the policy wrote."
+    },
     "arithmetic/add/ternary-selecting-double-beside-int": {
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: `+` over a ternary whose arms are a stored number and int() has a CEL type the plan does not carry, and CEL has no int/double overload."
@@ -40,6 +44,10 @@
     "arithmetic/add/value-first": {
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
+    },
+    "arithmetic/divide/column-by-to-one-field": {
+      "status": "unsupported",
+      "reason": "Div by a value read from metadata: the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost, and IEEE division by a zero gives the infinity of its sign."
     },
     "arithmetic/divide/field-by-field": {
       "status": "unsupported",
@@ -109,6 +117,10 @@
       "status": "unsupported",
       "reason": "add meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
     },
+    "arithmetic/multiply/size-int64-overflow": {
+      "status": "unsupported",
+      "reason": "Mult meets an int with a whole literal at or past 2^53, which the plan carries as a double that may round a different int the policy wrote."
+    },
     "arithmetic/subtract/chained": {
       "status": "unsupported",
       "reason": "sub meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
@@ -124,6 +136,14 @@
     "arithmetic/subtract/field-minus-constant-solved-past-int32": {
       "status": "unsupported",
       "reason": "sub meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
+    },
+    "cast/int/literal-past-double-precision": {
+      "status": "unsupported",
+      "reason": "Eq meets an int with a whole literal at or past 2^53, which the plan carries as a double that may round a different int the policy wrote."
+    },
+    "cast/int/string-beyond-double-precision": {
+      "status": "unsupported",
+      "reason": "An int (int()) beside a whole literal at or past 2^53 is refused: the plan carries the literal as a double, so it may be the rounding of a different int the policy wrote."
     },
     "cast/string/from-double": {
       "status": "unsupported",
@@ -144,6 +164,14 @@
     "cast/string/from-positive-zero-double": {
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: `string()` reads a number from metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and `string()` renders -0.0 as \"-0\"."
+    },
+    "cast/string/integer-column-negative-zero": {
+      "status": "unsupported",
+      "reason": "String() over a number read from metadata: the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost, and string() renders -0.0 as \"-0\"."
+    },
+    "cast/string/integer-column-past-a-million": {
+      "status": "unsupported",
+      "reason": "String() over a number read from metadata: the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost, and string() renders -0.0 as \"-0\"."
     },
     "cast/string/negated-explicit-null": {
       "status": "unsupported",
@@ -240,6 +268,10 @@
     "comparison/less-than/negative-zero-from-ternary": {
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the ternary multiplies two integral literals (-1 * 0), and the plan does not carry whether each was written as an int or a double."
+    },
+    "hierarchy/overlaps/computed-path": {
+      "status": "unsupported",
+      "reason": "String() over a number read from metadata: the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost, and string() renders -0.0 as \"-0\"."
     },
     "logic/not/deep-mixed-nesting": {
       "status": "unsupported",

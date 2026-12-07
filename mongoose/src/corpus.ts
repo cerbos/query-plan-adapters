@@ -451,6 +451,7 @@ const SHARED_ATTRIBUTES: ReadonlyArray<readonly [string, MapperConfig, MapperCon
   ["request.resource.attr.owner", { field: "aOptionalString" }, {}],
   ["request.resource.attr.coOwner", { field: "scope" }, {}],
   ["request.resource.attr.obj.inner", { field: "aString", nullable: true }, {}],
+  ["request.resource.attr.obj.aString", { field: "obj.aString", nullable: true }, {}],
 ];
 
 export const MAPPER: ConformanceMapper = {

@@ -4,9 +4,19 @@
 
 ### Fixed
 
+- Fixed an over-grant on MySQL and SQLite: a comparison or other predicate compared as a bool value (`R.attr.aBool == (R.attr.a == R.attr.b)`, `(R.attr.n > 2) in R.attr.flags`) is parenthesised, where `a = b = c` was read as `(a = b) = c`. PostgreSQL rejected the same SQL.
+- Fixed an over-grant: `int()` arithmetic that leaves int64 is CEL's overflow error, UNKNOWN under both polarities, where SQL computed it in doubles or widened it to a REAL. On PostgreSQL an integer column is computed in 64 bits, where `int(R.attr.n) * 3` failed the query past 32 bits. A whole constant of 2^53 or more beside an `int()` raises `Cerbos::ActiveRecord::UnsupportedOperatorError`: the plan carries it as a double, which cannot hold the int literal exactly.
+- Fixed an over-grant: `x in (cond ? [] : [...])` keeps a missing `x` an error in the empty arm, where it was FALSE and its negation granted the row.
+- Fixed an over-grant on SQLite: a timestamp compared across a duration whose literal side moves past year 9999 (`timestamp(R.attr.t) - duration("8760h") > timestamp("9999-06-30T00:00:00Z")`) raises `Cerbos::ActiveRecord::UnsupportedOperatorError`, where SQLite compared the text of a five-digit year below every stored one and MySQL failed the query.
+- A string literal holding a NUL character no longer fails the query on SQLite; on PostgreSQL, whose text cannot hold one, `==`, `!=` and `in` against it treat it as equal to no stored value, and other uses raise `Cerbos::ActiveRecord::UnsupportedOperatorError` instead of an `ArgumentError`.
+- Fixed an over-grant: a timestamp compared across a duration on a row whose shifted column leaves years 1 to 9999 is CEL's overflow error, UNKNOWN under both polarities, where the comparison was made on the moved literal.
+- Fixed an over-grant on MySQL and MariaDB: `upperAscii()` of a column compared against a list of literals or a relation's values compares under `utf8mb4_0900_bin`, where the default collation matched other spellings.
 - `int(...) % 0` no longer fails the whole query on PostgreSQL with a division by zero; it is UNKNOWN, as CEL's error denies the row under either polarity.
 
 ### Changed
+
+- **Breaking:** a temporal column read without `timestamp()` and compared with a string (`R.attr.createdAt == "2024-01-01T00:00:00Z"`, `<`) raises `Cerbos::ActiveRecord::UnsupportedOperatorError`: CEL compares the RFC-3339 text the request carried, whose spelling the column does not keep.
+- **Breaking:** an `int()` compared with a whole number of 2^53 or more raises `Cerbos::ActiveRecord::UnsupportedOperatorError`: the plan carries it as a double, which cannot hold the int literal exactly.
 
 - `matches()` checks its 256-literal expansion limit before allocating prefix and suffix pairs, reducing memory use when a pattern exceeds that limit.
 

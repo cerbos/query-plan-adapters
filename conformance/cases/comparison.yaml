@@ -339,3 +339,85 @@ cases:
   condition:
     match:
       expr: 'R.attr.aOptionalString < R.attr.aString'
+- id: 'comparison/not-equals/number-list-against-zero-list'
+  tier: adversarial
+  intent: 'A number list compared unequal with a one-element zero list (aNumberList != [0.0]).'
+  trap: 'CEL equates -0.0 and 0.0, so a row holding [-0.0] equals [0.0] and must deny. A store that compares lists by stored representation keeps -0 apart and grants it.'
+  condition:
+    match:
+      expr: 'R.attr.aNumberList != [0.0]'
+- id: 'comparison/equals/number-list-against-negative-zero-list'
+  tier: adversarial
+  intent: 'A number list compared equal with [-0.0] (aNumberList == [-0.0]).'
+  trap: 'c1 holds [0] and equals [-0.0] under CEL. A store that keeps the sign of zero returns only the row holding [-0.0].'
+  condition:
+    match:
+      expr: 'R.attr.aNumberList == [-0.0]'
+- id: 'comparison/not-equals/whole-list-literal-through-to-one-chain'
+  tier: adversarial
+  intent: 'A list read through the mainCategory chain compared with a whole list literal by !=.'
+  trap: 'a1 and a6 hold exactly ["finance"], so != is false for them; a translation that drops the literal and tests "has any element" allows them.'
+  condition:
+    match:
+      expr: 'R.attr.mainCategory.subNames != ["finance"]'
+- id: 'comparison/equals/whole-list-literal-through-to-one-chain'
+  tier: adversarial
+  intent: 'The == form of the same comparison.'
+  trap: 'a1 and a6 equal the literal; a translation that treats the list as a scalar string answers false for every row.'
+  condition:
+    match:
+      expr: 'R.attr.mainCategory.subNames == ["finance"]'
+- id: 'comparison/not-equals/explicit-null-against-concatenation'
+  tier: adversarial
+  intent: 'An explicit-null attribute (coOwner) != a string concatenation over another attribute.'
+  trap: 'Where coOwner is a null value and owner is present, CEL null != "set" is true; a plain SQL <> is UNKNOWN and denies the row (under-grant).'
+  condition:
+    match:
+      expr: 'R.attr.coOwner != ("" + R.attr.owner)'
+- id: 'comparison/equals/number-list-against-scalar'
+  tier: adversarial
+  intent: 'A list attribute compared with a scalar (aNumberList == 1.0).'
+  trap: 'MongoDB query operators match an array by any element, so {aNumberList: {$eq: 1}} selects a list holding 1. CEL compares the list whole: false. Over-granted b4.'
+  condition:
+    match:
+      expr: 'R.attr.aNumberList == 1.0'
+  degenerate:
+    oracle: empty
+    reason: 'CEL compares a list with a number as unequal on every seed. A store that matches an array by any element grants b4.'
+- id: 'comparison/not-equals/bool-list-against-scalar'
+  tier: adversarial
+  intent: 'A list attribute unequal to a scalar (aBoolList != true), which CEL answers true for every list.'
+  trap: '{aBoolList: {$ne: true}} excludes a list holding true.'
+  condition:
+    match:
+      expr: 'R.attr.aBoolList != true'
+  degenerate:
+    oracle: total
+    reason: 'A list, or an explicit null, is never equal to true, so CEL allows every seed. A store that matches an array by any element denies lists holding true.'
+- id: 'comparison/less-than/number-list-against-scalar'
+  tier: adversarial
+  intent: 'An ordering between a list attribute and a number (aNumberList < 3.0), a CEL no-such-overload error.'
+  trap: '{aNumberList: {$lt: 3}} matches a list with any element below 3, and its complement under negation matches too.'
+  condition:
+    match:
+      expr: 'R.attr.aNumberList < 3.0 || !(R.attr.aNumberList >= 10.0)'
+  degenerate:
+    oracle: empty
+    reason: 'Ordering a list against a number has no overload, so CEL denies every seed under both polarities.'
+- id: 'comparison/equals/projected-list-against-scalar'
+  tier: adversarial
+  intent: 'A to-many projection compared with a scalar (tagNames == "public"), false in CEL.'
+  trap: 'A relation projection lowered to $elemMatch matches any element named "public". Over-granted a1, a3, a5, a6, a8, b6.'
+  condition:
+    match:
+      expr: 'R.attr.tagNames == "public" || R.attr.tagNames < "a"'
+  degenerate:
+    oracle: empty
+    reason: 'A list never equals a string and ordering a list is an error, so CEL denies every seed. Matching any element grants the rows with a "public" tag.'
+- id: 'comparison/equals/bool-equals-equality-result'
+  tier: adversarial
+  intent: 'A bool attribute compared with the result of another comparison (aBool == (aString == aOptionalString)).'
+  trap: 'Rendered without parentheses, MySQL and SQLite read a_bool = a_string = a_optional_string as (a_bool = a_string) = a_optional_string and PostgreSQL rejects a < b = c. Found by Ephyra fuzzing (activerecord, MySQL over-grant).'
+  condition:
+    match:
+      expr: 'R.attr.aBool == (R.attr.aString == R.attr.aOptionalString)'

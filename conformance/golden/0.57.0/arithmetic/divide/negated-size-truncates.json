@@ -1,0 +1,112 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a3",
+    "a6",
+    "a8",
+    "b1",
+    "b2",
+    "b3",
+    "b4",
+    "b5",
+    "c1",
+    "d1",
+    "d2",
+    "e1",
+    "f1",
+    "g1",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "i2",
+    "i3",
+    "i4",
+    "i5",
+    "i6",
+    "i7",
+    "i8",
+    "j2",
+    "j3",
+    "j4",
+    "k1",
+    "k2",
+    "k3",
+    "l3",
+    "l4",
+    "m1",
+    "m2",
+    "n1",
+    "o1",
+    "o3",
+    "o4"
+  ],
+  "degenerateReason": null,
+  "id": "arithmetic/divide/negated-size-truncates",
+  "intent": "A negated equality on size() divided by a whole constant (!(size(R.attr.aString) / 2 == 2)).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "expression": {
+                          "operands": [
+                            {
+                              "variable": "request.resource.attr.aString"
+                            }
+                          ],
+                          "operator": "size"
+                        }
+                      },
+                      {
+                        "value": 2
+                      }
+                    ],
+                    "operator": "div"
+                  }
+                },
+                {
+                  "value": 2
+                }
+              ],
+              "operator": "eq"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "arithmetic/divide/negated-size-truncates",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(size(R.attr.aString) / 2 == 2)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "size() is a CEL int, so / truncates: a 5-character string gives 2 and the negation denies it. Double division gives 2.5 and grants it."
+}

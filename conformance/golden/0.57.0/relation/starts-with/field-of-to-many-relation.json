@@ -1,0 +1,45 @@
+{
+  "allowed": [],
+  "degenerateReason": "categories is a list, so selecting .name is an error and CEL denies every seed. Reading it as any element grants every row with a category.",
+  "id": "relation/starts-with/field-of-to-many-relation",
+  "intent": "startsWith on a field selected from a to-many relation.",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.categories.name"
+          },
+          {
+            "value": "b"
+          }
+        ],
+        "operator": "startsWith"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "relation/starts-with/field-of-to-many-relation",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.categories.name.startsWith(\"b\")"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Same as the membership case: an error in CEL, \"any element\" grants every row with a category."
+}

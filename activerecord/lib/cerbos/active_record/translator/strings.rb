@@ -30,6 +30,8 @@ module Cerbos
           return value.tr("a-z", "A-Z") if value.is_a?(::String)
 
           folded = ("a".."z").reduce(value) { |text, letter| ArelSupport.function("REPLACE", [text, letter, letter.upcase]) }
+          # MySQL gives REPLACE the column's case-folding collation.
+          folded = ArelSupport.exact_mysql(folded) if dialect.mysql?
           record_cel_type(folded, :string)
         end
 

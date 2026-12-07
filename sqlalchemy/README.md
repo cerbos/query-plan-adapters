@@ -531,6 +531,7 @@ the planner leaves it unevaluated, and the plan carries no instant to measure fr
 | `+`, `-`, `*`, `/` by a constant | translated | — |
 | `/` by a column | refused, unless the numerator is that column or a constant zero (a zero divisor then gives NaN, which has no sign) | an override |
 | `%` | refused: CEL defines it only over integers, and attribute numbers are doubles | an override |
+| Arithmetic over `size()` | `+`, `-` with whole constants or another `size()`; anything else refused: CEL's int arithmetic truncates `/`, errors on overflow and has no overload against a double attribute | — |
 | `string()` over a text or boolean column | translated (a boolean through a `CASE` that spells `'true'`/`'false'`) | — |
 | `string()` over a numeric column | refused: CEL prints Go's shortest `%g` form (`1e+06`, `-0`) | an override matching your database |
 | `int()`, `double()` | refused | an override matching your database |
@@ -572,13 +573,13 @@ recorded in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 93 / 114 |
-| adversarial | 454 / 621 |
+| extended | 94 / 120 |
+| adversarial | 495 / 710 |
 
-Every case that does not pass is either refused with `UnsupportedPlanError` (81 cases) or is
+Every case that does not pass is either refused with `UnsupportedPlanError` (227 cases) or is
 skipped because its golden file records a planner divergence, which no adapter can pass and the
-harness does not compare. Under 0.58.0 those are three extended cases and four adversarial cases:
-`arithmetic/add/int-literal-plus-constant` and
+harness does not compare. Under 0.58.0 those are three extended cases and eleven adversarial
+cases, among them `arithmetic/add/int-literal-plus-constant` and
 `arithmetic/add/int-literal-negated` (the planner drops the int type of the literal in
 `R.attr.x + 1`, while `check()` has no double + int overload and denies every row, so write `1.0`),
 three

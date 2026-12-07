@@ -1,10 +1,12 @@
 import { PlanKind } from "@cerbos/core";
+import type { PlanExpressionOperand, Value } from "@cerbos/core";
 
 import { UnsupportedQueryPlanError } from "./errors";
 import { unrollKnownValueMaps } from "./collections";
-import { buildFilterFromExpression, rejectNullConstructors } from "./filter";
+import { buildFilterFromExpression, rejectInexactIntLiterals, rejectNullConstructors } from "./filter";
 import { inferRelations } from "./inference";
-import { foldConstantConstructors } from "./operands";
+import { foldConstantConstructors, isExpressionOperand, isValueOperand } from "./operands";
+import { isString } from "./narrowing";
 import { rewritePlan } from "./rewrite";
 import type {
   BuildFilterOptions,
@@ -41,6 +43,18 @@ export { PlanKind };
 
 export { UnsupportedQueryPlanError };
 
+const holdsNul = (value: Value): boolean =>
+  Array.isArray(value) ? value.some(holdsNul) : isString(value) && value.includes("\u0000");
+
+/** PostgreSQL's text types cannot hold NUL, so a parameter carrying one fails the whole query there. */
+const rejectNulStrings = (operand: PlanExpressionOperand): void => {
+  if (isValueOperand(operand) && holdsNul(operand.value)) {
+    throw new UnsupportedQueryPlanError("A string literal holding NUL is not supported: PostgreSQL text cannot store it, so the query fails there");
+  }
+
+  if (isExpressionOperand(operand)) operand.operands.forEach(rejectNulStrings);
+};
+
 export function queryPlanToDrizzle({
   queryPlan,
   mapper: declaredMapper = {},
@@ -61,6 +75,9 @@ export function queryPlanToDrizzle({
       return { kind: PlanKind.ALWAYS_DENIED };
     case PlanKind.CONDITIONAL:
       rejectNullConstructors(queryPlan.condition, options);
+      rejectInexactIntLiterals(queryPlan.condition);
+
+      rejectNulStrings(queryPlan.condition);
 
       return {
         kind: PlanKind.CONDITIONAL,

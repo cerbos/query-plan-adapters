@@ -95,7 +95,7 @@ RSpec.describe "adapter contract" do
 
   describe "the plans it reads" do
     let(:condition) { expr("eq", var("request.resource.attr.aString"), val("x")) }
-    let(:expected) { {"aString" => {"$eq" => "x"}} }
+    let(:expected) { {"aString" => {"$eq" => "x", "$not" => {"$type" => "array"}}} }
     let(:mapper) { {"request.resource.attr.aString" => {field: "aString"}} }
 
     it "reads a PlanResources response with the plan under `filter`, and one without" do
@@ -148,7 +148,7 @@ RSpec.describe "adapter contract" do
   describe "the mapper" do
     it "maps a field" do
       mapper = {"request.resource.attr.title" => {field: "doc.title"}}
-      expect(filter(expr("eq", var("request.resource.attr.title"), val("a")), mapper)).to eq({"doc.title" => {"$eq" => "a"}})
+      expect(filter(expr("eq", var("request.resource.attr.title"), val("a")), mapper)).to eq({"doc.title" => {"$eq" => "a", "$not" => {"$type" => "array"}}})
     end
 
     # Before cerbos/query-plan-adapters#492 an unmapped reference was used verbatim as a document
@@ -180,13 +180,13 @@ RSpec.describe "adapter contract" do
       # The opt-in, for a caller whose documents really are shaped like the plan path.
       it "keeps the plan path when an entry naming no field declares it" do
         expect(filter(negated, {"request.resource.attr.status" => {}}))
-          .to eq({"request.resource.attr.status" => {"$ne" => "x"}})
+          .to eq({"$or" => [{"request.resource.attr.status" => {"$type" => "array"}}, {"request.resource.attr.status" => {"$ne" => "x"}}]})
       end
     end
 
     it "accepts a callable in place of a Hash, with string or symbol keys" do
       callable = ->(reference) { {"field" => reference.delete_prefix("request.resource.attr.")} }
-      expect(filter(expr("eq", var("request.resource.attr.title"), val("a")), callable)).to eq({"title" => {"$eq" => "a"}})
+      expect(filter(expr("eq", var("request.resource.attr.title"), val("a")), callable)).to eq({"title" => {"$eq" => "a", "$not" => {"$type" => "array"}}})
     end
 
     # A misspelt `nullable` silently ignored would drop a guard, which is an over-grant.
@@ -239,7 +239,7 @@ RSpec.describe "adapter contract" do
     let(:mapper) { {"request.resource.attr.x" => {field: "x"}} }
 
     it "matches null under :explicit and refuses it under :omitted" do
-      expect(filter(null_eq, mapper)).to eq({"$and" => [{"x" => {"$exists" => true}}, {"x" => {"$eq" => nil}}]})
+      expect(filter(null_eq, mapper)).to eq({"$and" => [{"x" => {"$exists" => true}}, {"x" => {"$eq" => nil, "$not" => {"$type" => "array"}}}]})
       expect { filter(null_eq, mapper, null_attribute_representation: :omitted) }
         .to raise_error(Cerbos::MongoDB::UnsupportedError, /missing-attribute error/)
     end
@@ -265,11 +265,11 @@ RSpec.describe "adapter contract" do
     it "lets a nullable field keep a stored null out of every comparison" do
       mapper = {"request.resource.attr.x" => {field: "x", nullable: true}}
       expect(filter(expr("ne", var("request.resource.attr.x"), val("a")), mapper))
-        .to eq({"$and" => [{"x" => {"$ne" => nil}}, {"x" => {"$ne" => "a"}}]})
+        .to eq({"$and" => [{"x" => {"$ne" => nil}}, {"$or" => [{"x" => {"$type" => "array"}}, {"x" => {"$ne" => "a"}}]}]})
       # A negation CEL is certain to evaluate keeps the guard outside its $nor, so a stored null
       # is denied under both polarities.
       expect(filter(expr("not", expr("eq", var("request.resource.attr.x"), val("a"))), mapper))
-        .to eq({"$and" => [{"x" => {"$ne" => nil}}, {"$nor" => [{"$and" => [{"x" => {"$ne" => nil}}, {"x" => {"$eq" => "a"}}]}]}]})
+        .to eq({"$and" => [{"x" => {"$ne" => nil}}, {"$nor" => [{"$and" => [{"x" => {"$ne" => nil}}, {"x" => {"$eq" => "a", "$not" => {"$type" => "array"}}}]}]}]})
     end
   end
 
@@ -362,9 +362,10 @@ RSpec.describe "adapter contract" do
 
     it "leaves the :explicit translation of an undeclared entry as it was" do
       mapper = {"request.resource.attr.x" => {field: "x"}}
-      expect(filter(expr("ne", var("request.resource.attr.x"), val("a")), mapper)).to eq({"x" => {"$ne" => "a"}})
+      unequal = {"$or" => [{"x" => {"$type" => "array"}}, {"x" => {"$ne" => "a"}}]}
+      expect(filter(expr("ne", var("request.resource.attr.x"), val("a")), mapper)).to eq(unequal)
       expect(filter(expr("ne", var("request.resource.attr.x"), val("a")), mapper, null_attribute_representation: :omitted))
-        .to eq({"$and" => [{"x" => {"$ne" => nil}}, {"x" => {"$ne" => "a"}}]})
+        .to eq({"$and" => [{"x" => {"$ne" => nil}}, unequal]})
     end
   end
 end

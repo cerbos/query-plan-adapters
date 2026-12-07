@@ -1,0 +1,50 @@
+{
+  "allowed": [
+    "a1",
+    "a6"
+  ],
+  "degenerateReason": null,
+  "id": "comparison/equals/whole-list-literal-through-to-one-chain",
+  "intent": "The == form of the same comparison.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.mainCategory.subNames"
+          },
+          {
+            "value": [
+              "finance"
+            ]
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "comparison/equals/whole-list-literal-through-to-one-chain",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.mainCategory.subNames == [\"finance\"]"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "a1 and a6 equal the literal; a translation that treats the list as a scalar string answers false for every row."
+}

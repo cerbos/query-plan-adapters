@@ -80,6 +80,17 @@ const nullProjectionGuard = (
 
   const colExpr = buildColumnExpression(mapping, reference);
 
+  // An absent to-one hop is a missing attribute too, which NOT EXISTS(… IS NULL) reads as present.
+  if (effective.every((relation) => relation.type === "one")) {
+    return wrapWithRelations(relations, sql`${colExpr} is not null`, reference, options);
+  }
+
+  if (effective.some((relation) => relation.type === "one")) {
+    throw new UnsupportedQueryPlanError(
+      `Cannot guard the projection ${reference}: it reads a to-one relation through a to-many one`,
+    );
+  }
+
   return not(
     wrapWithRelations(relations, sql`${colExpr} is null`, reference, options),
   );
@@ -171,6 +182,13 @@ const buildMappedIntersection = (
     (relation) => !scope.skipRelations.has(relation),
   );
 
+  const elementGuard = nullProjectionGuard(
+    projection.relations,
+    projection.mapping,
+    reference,
+    { ...options, skipRelations: scope.skipRelations },
+  );
+
   return conjoin(
     wrapWithRelations([scope.primaryRelation], projectedFilter, reference),
     projectionBeyondPrimary.length === 0
@@ -180,7 +198,7 @@ const buildMappedIntersection = (
           reference,
           options,
         )
-      : undefined,
+      : elementGuard && not(wrapWithRelations([scope.primaryRelation], not(elementGuard), reference)),
   );
 };
 

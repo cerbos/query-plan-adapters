@@ -46,7 +46,11 @@
     "l3",
     "l4",
     "m1",
-    "n1"
+    "n1",
+    "o1",
+    "o2",
+    "o3",
+    "o4"
   ],
   "degenerateReason": null,
   "id": "collection/filter/negated-literal-in-filtered-list",

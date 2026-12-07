@@ -417,6 +417,7 @@ export interface AdversarialSchema {
     aNumber: AnyColumn;
     aDouble: AnyColumn;
     aOptionalString: AnyColumn;
+    objAString: AnyColumn;
     createdBy: AnyColumn;
     scope: AnyColumn;
     createdAt: AnyColumn;
@@ -617,6 +618,7 @@ export function sqliteSchema() {
     aNumber: integer("a_number"),
     aDouble: real("a_double"),
     aOptionalString: text("a_optional_string"),
+    objAString: text("obj_a_string"),
     createdBy: text("created_by").notNull(),
     scope: text("scope"),
     createdAt: text("created_at"),
@@ -693,6 +695,7 @@ export function postgresSchema() {
     aNumber: pgInteger("a_number"),
     aDouble: doublePrecision("a_double"),
     aOptionalString: pgText("a_optional_string"),
+    objAString: pgText("obj_a_string"),
     createdBy: pgText("created_by").notNull(),
     scope: pgText("scope"),
     createdAt: timestamp("created_at", {
@@ -796,6 +799,7 @@ export function mysqlSchema() {
     aNumber: mysqlInt("a_number"),
     aDouble: double("a_double"),
     aOptionalString: varchar("a_optional_string", { length: 255 }),
+    objAString: varchar("obj_a_string", { length: 255 }),
     createdBy: varchar("created_by", { length: 64 }).notNull(),
     scope: varchar("scope", { length: 255 }),
     createdAt: datetime("created_at", { mode: "string", fsp: 6 }),
@@ -969,6 +973,11 @@ export function buildMapper(
       column: schema.resources.aString,
       nullAttributeRepresentation: "omitted",
     },
+    // A column no seed writes: obj never carries aString.
+    "request.resource.attr.obj.aString": {
+      column: schema.resources.objAString,
+      nullAttributeRepresentation: "omitted",
+    },
     // The corpus's one REAL to-one chain (the `relation/*` cases). `type: "one"` (inferred from
     // the unique `resourceId`) is what tells the adapter this hop can be ABSENT, which is what the negated shapes discriminate: an absent
     // parent sends no attribute, so CEL raises a missing-path error and the PDP denies, while an
@@ -1073,7 +1082,9 @@ export function buildMapper(
     // off the root. subNames flattens the tail's name column for plain `in` membership.
     "request.resource.attr.mainCategory": {
       relation: {
-        ...join({ table: schema.categories }, "many", schema.categories, schema.resources.id, schema.categories.resourceId),
+        ...(mode === "inferred"
+          ? { table: schema.categories, type: "one" as const }
+          : join({ table: schema.categories }, "one", schema.categories, schema.resources.id, schema.categories.resourceId)),
         fields: {
           name: schema.categories.name,
           subCategories: { relation: subCategoriesRelation },

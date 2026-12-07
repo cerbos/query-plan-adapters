@@ -78,6 +78,12 @@ final class PlanValues {
         return o == null ? "null" : o.getClass().getSimpleName();
     }
 
+    static boolean isTemporal(Class<?> type) {
+        return java.time.temporal.Temporal.class.isAssignableFrom(type)
+                || java.util.Date.class.isAssignableFrom(type)
+                || java.util.Calendar.class.isAssignableFrom(type);
+    }
+
     /** 2<sup>53</sup>: every long up to this magnitude is exact as a double. */
     private static final long MAX_EXACT_DOUBLE_LONG = 1L << 53;
 

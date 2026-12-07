@@ -5,7 +5,9 @@
     "a6",
     "a7",
     "b4",
-    "c1"
+    "c1",
+    "o1",
+    "o4"
   ],
   "degenerateReason": null,
   "id": "collection/index/negated-first-element-of-number-list",

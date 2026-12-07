@@ -1,0 +1,66 @@
+{
+  "allowed": [],
+  "degenerateReason": "No seed satisfies it, so CEL denies every seed. An adapter that cannot compute the path must refuse.",
+  "id": "hierarchy/overlaps/computed-path",
+  "intent": "hierarchy() over a computed value: hierarchy(string(parent.inner.aNumber)).overlaps(hierarchy(aString)).",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.parent.inner.aNumber"
+                      }
+                    ],
+                    "operator": "string"
+                  }
+                }
+              ],
+              "operator": "hierarchy"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aString"
+                }
+              ],
+              "operator": "hierarchy"
+            }
+          }
+        ],
+        "operator": "overlaps"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "hierarchy/overlaps/computed-path",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "hierarchy(string(R.attr.parent.inner.aNumber)).overlaps(hierarchy(R.attr.aString))"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "extended",
+  "trap": "An adapter that cannot compute the path must refuse with its refusal type, not report the plan as malformed."
+}

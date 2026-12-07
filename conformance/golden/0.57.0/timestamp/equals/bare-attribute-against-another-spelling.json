@@ -1,0 +1,45 @@
+{
+  "allowed": [],
+  "degenerateReason": "Without timestamp() CEL compares the strings, and no createdAt is spelled with milliseconds, so CEL denies every seed. Comparing instants grants a4.",
+  "id": "timestamp/equals/bare-attribute-against-another-spelling",
+  "intent": "A timestamp attribute compared, without timestamp(), with another spelling of a4's instant.",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.createdAt"
+          },
+          {
+            "value": "2024-06-01T00:00:00.000Z"
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "timestamp/equals/bare-attribute-against-another-spelling",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.createdAt == \"2024-06-01T00:00:00.000Z\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Without timestamp() CEL compares strings, so \"...00Z\" != \"...00.000Z\"; a native timestamp column compares instants and grants a4."
+}

@@ -1,0 +1,65 @@
+{
+  "allowed": [],
+  "degenerateReason": "A list never equals a string and ordering a list is an error, so CEL denies every seed. Matching any element grants the rows with a \"public\" tag.",
+  "id": "comparison/equals/projected-list-against-scalar",
+  "intent": "A to-many projection compared with a scalar (tagNames == \"public\"), false in CEL.",
+  "oracle": "empty",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.tagNames"
+                },
+                {
+                  "value": "public"
+                }
+              ],
+              "operator": "eq"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.tagNames"
+                },
+                {
+                  "value": "a"
+                }
+              ],
+              "operator": "lt"
+            }
+          }
+        ],
+        "operator": "or"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "comparison/equals/projected-list-against-scalar",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.tagNames == \"public\" || R.attr.tagNames < \"a\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A relation projection lowered to $elemMatch matches any element named \"public\". Over-granted a1, a3, a5, a6, a8, b6."
+}

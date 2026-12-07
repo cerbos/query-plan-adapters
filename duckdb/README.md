@@ -209,10 +209,10 @@ in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 109 / 114 |
-| adversarial | 534 / 621 |
+| extended | 110 / 120 |
+| adversarial | 601 / 710 |
 
-Every case that does not pass is either refused with `UnsupportedPlanError` (78 cases) or is skipped
+Every case that does not pass is either refused with `UnsupportedPlanError` (105 cases) or is skipped
 because its golden file records a planner divergence (3 extended and 11 adversarial cases), which no
 adapter can pass. [`conformance-ledger.json`](conformance-ledger.json) lists each refused case with
 the mechanism that rules it out. The largest group is `int()` and `double()`: DuckDB's `CAST` reads

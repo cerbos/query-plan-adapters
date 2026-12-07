@@ -309,6 +309,16 @@ final class PlanWalker {
                     + "the same document");
         }
         String field = scope.field(variable);
+        if (options.nestedPaths().contains(field) || options.collectionFields().contains(field)) {
+            throw unsupported("has(" + variable + ") over the collection " + field
+                    + ": Elasticsearch does not index an empty array, so a present empty list "
+                    + "and a missing field are the same document");
+        }
+        if (scope instanceof Scope.Root && !polarity.holds() && selectsBelowAnAttribute(variable)) {
+            throw unsupported("!has(" + variable + ") below another attribute: a missing parent is "
+                    + "an error CEL denies, and the DSL cannot require an object whose fields are "
+                    + "all null to be present");
+        }
         if (scope instanceof Scope.Root) {
             for (String mapped : options.fieldMap().values()) {
                 if (mapped.startsWith(field + ".")) {
@@ -331,6 +341,13 @@ final class PlanWalker {
             return Map.of("bool", Map.of("must_not", present));
         }
         return present.size() == 1 ? present.get(0) : Queries.boolShould(present);
+    }
+
+    private static boolean selectsBelowAnAttribute(String variable) {
+        for (String root : List.of("request.resource.attr.", "request.principal.attr.")) {
+            if (variable.startsWith(root)) return variable.indexOf('.', root.length()) >= 0;
+        }
+        return false;
     }
 
     private static void requireUnary(String operator, List<Operand> operands) {

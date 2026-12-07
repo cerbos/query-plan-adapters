@@ -8,6 +8,7 @@ import {
   assertStringField,
   buildComparisonFilter,
   buildFieldFilter,
+  buildImpossibleFilter,
   buildMembershipFilter,
   rejectConstantFalse,
 } from "./fields";
@@ -25,6 +26,7 @@ import {
 } from "./mapping";
 import type {
   ResolvedFieldReference,
+  ResolvedOperand,
   ResolvedValue,
   TranslationContext,
 } from "./mapping";
@@ -129,6 +131,8 @@ export function handleRelationalOperator(
   const oneColumn = isColumnOperand(leftOperand) !== isColumnOperand(rightOperand);
   const left = resolveOperand(leftOperand, context, oneColumn);
   const right = resolveOperand(rightOperand, context, oneColumn);
+  assertComparableColumn(leftOperand, left, right, context);
+  assertComparableColumn(rightOperand, right, left, context);
 
   if (isResolvedValue(left)) {
     if (isResolvedFieldReference(right)) {
@@ -327,7 +331,10 @@ function tryHandleUpperAsciiComparison(
     }
   }
 
-  const filter = buildFieldFilter(fieldRef, "in", spellings);
+  const filter =
+    spellings.length === 0
+      ? buildImpossibleFilter(fieldRef)
+      : buildFieldFilter(fieldRef, "in", spellings);
 
   return operator === "eq" ? filter : { NOT: filter };
 }
@@ -361,6 +368,44 @@ function assertNoRawTemporalAgainstTimestamp(
           "attribute in timestamp()"
       );
     }
+  }
+}
+
+/**
+ * Refuses an operand CEL does not compare as the column a filter would read: a whole list or a
+ * to-one relation against another value, which CEL compares as a list or map, and a bare
+ * `dateTime` column against a string, which CEL compares with the string the PDP received.
+ */
+function assertComparableColumn(
+  operand: PlanExpressionOperand,
+  resolved: ResolvedOperand,
+  other: ResolvedOperand,
+  context: TranslationContext
+): void {
+  if (!isNamedOperand(operand) || !isResolvedFieldReference(resolved)) return;
+
+  const constant = isResolvedValue(other) ? other.value : undefined;
+
+  if (
+    (namesToOneRelation(context.mapper, operand.name) && constant !== null) ||
+    (resolved.relations?.[resolved.relations.length - 1]?.type === "many" &&
+      !Array.isArray(constant))
+  ) {
+    throw new UnsupportedQueryPlanError(
+      `Cannot compare ${operand.name} as a column: CEL compares the whole list or map it holds`
+    );
+  }
+
+  if (
+    resolved.valueType === "dateTime" &&
+    !resolved.timestampWrapped &&
+    isResolvedValue(other) &&
+    isString(other.value)
+  ) {
+    throw new UnsupportedQueryPlanError(
+      `Cannot compare ${operand.name} with a string: CEL compares the RFC 3339 string the PDP ` +
+        "received, whose spelling the dateTime column does not keep"
+    );
   }
 }
 
@@ -525,6 +570,13 @@ function handleSizeComparison(
 
   if (!isNumber(count) || !Number.isFinite(count)) {
     throw new UnsupportedQueryPlanError("size comparison requires a numeric value");
+  }
+
+  if (Number.isInteger(count) && Math.abs(count) >= 2 ** 53) {
+    throw new UnsupportedQueryPlanError(
+      `size() compared with ${count}: the plan carries every number as a double, which cannot ` +
+        "hold the int literal exactly from 2^53"
+    );
   }
 
   const predicate = countPredicate(operator, count);
@@ -1051,7 +1103,16 @@ export function handleInOperator(
   if (isNamedOperand(member) && isValueOperand(collection)) {
     if (!Array.isArray(collection.value)) throw scalarMembership();
 
-    return buildMembershipFilter(context, resolveFieldReference(member.name, context), collection.value);
+    const fieldRef = resolveFieldReference(member.name, context);
+
+    if (fieldRef.relations?.[fieldRef.relations.length - 1]?.type === "many") {
+      throw new UnsupportedQueryPlanError(
+        `Cannot test ${member.name} for membership as a column: CEL compares the whole list ` +
+          "with each element"
+      );
+    }
+
+    return buildMembershipFilter(context, fieldRef, collection.value);
   }
 
   if (isValueOperand(member) && isNamedOperand(collection)) {

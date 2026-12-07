@@ -11,6 +11,7 @@ import {
   EVALUATION_ERROR,
   asBoolean,
   compareValues,
+  containsInexactInteger,
   convertToDouble,
   convertToInt,
   convertToString,
@@ -126,6 +127,18 @@ interface Env {
 interface Compiled {
   type: StaticType;
   run: (env: Env) => CelValue;
+  /** A literal holding a whole number at or past 2^53, which may round a different int. */
+  inexactInt?: true;
+}
+
+/** An int operand beside a literal the plan may have rounded from a different int. */
+function refuseInexactBesideInt(operator: string, operands: Compiled[]): void {
+  if (operands.some(({ type }) => type === "int") && operands.some(({ inexactInt }) => inexactInt)) {
+    throw new UnsupportedOperatorError(
+      operator,
+      `${operator} meets an int with a whole literal at or past 2^53, which the plan carries as a double that may round a different int the policy wrote`,
+    );
+  }
 }
 
 interface Context {
@@ -213,11 +226,11 @@ function refuseNestedPresence(operands: PlanExpressionOperand[], ctx: Context): 
 }
 
 function compileValue(value: CelValue): Compiled {
-  if (isNumber(value)) {
-    return constant(Number.isInteger(value) ? "ambiguous" : "double", value);
-  }
+  const compiled = isNumber(value)
+    ? constant(Number.isInteger(value) ? "ambiguous" : "double", value)
+    : constant("other", value);
 
-  return constant("other", value);
+  return containsInexactInteger(value) ? { ...compiled, inexactInt: true } : compiled;
 }
 
 function compileVariable(name: string, ctx: Context): Compiled {
@@ -448,6 +461,7 @@ const strict =
   ): Compiler =>
   (operands, ctx) => {
     const compiled = compileAll(operands, count, ctx);
+    refuseInexactBesideInt(ctx.parent, compiled);
 
     return {
       type,
@@ -668,6 +682,7 @@ const arithmetic =
   (operator: ArithmeticOperator): Compiler =>
   (operands, ctx) => {
     const [left, right] = pair(compileAll(operands, 2, ctx));
+    refuseInexactBesideInt(operator, [left, right]);
     const temporal = temporalType(operator, left.type, right.type);
 
     if (temporal !== undefined && (operator === "add" || operator === "sub")) {

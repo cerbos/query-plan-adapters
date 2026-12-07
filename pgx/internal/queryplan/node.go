@@ -23,6 +23,7 @@ package queryplan
 
 import (
 	"fmt"
+	"math"
 
 	enginev1 "github.com/cerbos/cerbos/api/genpb/cerbos/engine/v1"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -82,7 +83,11 @@ func decodeOperand(op *enginev1.PlanResourcesFilter_Expression_Operand) (*node, 
 			// An unset Value would decode to Go nil and silently become an IS NULL test.
 			return nil, fmt.Errorf("value operand carries no value in query plan")
 		}
-		return valueNode(decodeValue(t.Value)), nil
+		v := decodeValue(t.Value)
+		if f, ok := inexactInt(v); ok {
+			return nil, fmt.Errorf("the plan carries the integer literal %v as a double, which holds integers exactly only below 2^53", f)
+		}
+		return valueNode(v), nil
 
 	default:
 		return nil, fmt.Errorf("unrecognised operand shape %T in query plan", t)
@@ -140,6 +145,29 @@ func decodeValue(v *structpb.Value) any {
 	default:
 		return nil
 	}
+}
+
+// inexactInt finds a whole number in v from 2^53 to 2^63, the range where a CEL int literal reaches
+// the plan rounded to a double.
+func inexactInt(v any) (float64, bool) {
+	switch t := v.(type) {
+	case float64:
+		a := math.Abs(t)
+		return t, a >= 1<<53 && a <= 1<<63 && a == math.Trunc(a)
+	case []any:
+		for _, item := range t {
+			if f, ok := inexactInt(item); ok {
+				return f, true
+			}
+		}
+	case map[string]any:
+		for _, item := range t {
+			if f, ok := inexactInt(item); ok {
+				return f, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // valueNode returns a value node carrying v.

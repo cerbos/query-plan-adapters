@@ -144,7 +144,9 @@ queryPlanToDrizzle({
 ```
 
 A nested relation's source is its parent's table, and a path segment not in `fields` reads the
-related table's column, or relation, of that name. An inferred to-one whose target column carries no
+related table's column, or relation, of that name. A field of a to-many relation is read only inside the
+`exists()` or `all()` that iterates it: outside one, CEL reads it from a list, which is an error, and
+the adapter throws. An inferred to-one whose target column carries no
 unique constraint, a composite key, an unknown name, several candidate foreign keys, a
 `defineRelations()` relation `through` a junction table and one filtered on its source side each
 throw: declare those in full.
@@ -277,7 +279,8 @@ fractional digits, or an instant before year 1. SQLite rejects an offset beyond 
 accepts, so such a row is excluded too. On SQLite a timestamp can be compared only with a
 `timestamp()` constant or another SQLite text timestamp; anywhere else it throws.
 
-`timestamp()` over an untyped string throws.
+`timestamp()` over an untyped string throws. On a PostgreSQL or MySQL column, an attribute compared
+without `timestamp()` throws: CEL compares it as a string, and the column holds only the instant.
 
 A constant shift moves to the constant side: `timestamp(x) + duration("24h") < timestamp(T)` is
 `timestamp(x) < timestamp(T - 24h)`, and `timestamp(x).timeSince() > duration("24h")` is
@@ -497,8 +500,8 @@ case in the tier; planner-divergence cases are skipped, not run, and count as no
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 110 / 114 |
-| adversarial | 507 / 621 |
+| extended | 112 / 120 |
+| adversarial | 552 / 710 |
 
 Every case that runs and does not pass is refused with `UnsupportedQueryPlanError`; none returns
 wrong rows on 0.58.0. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its

@@ -12,7 +12,7 @@ import type { ResolvedFieldReference, TranslationContext } from "./mapping";
 import { CERBOS_TO_PRISMA_OPERATOR, assertDefined } from "./plan";
 import { wrapInRelations } from "./relations";
 import { UnsupportedQueryPlanError } from "./errors";
-import { isBoolean, isNumber, isObject, lookup, typeofValue } from "./narrowing";
+import { isBoolean, isNumber, isObject, isString, lookup, typeofValue } from "./narrowing";
 
 /**
  * Prisma has no model-agnostic always-false `where` shape — empty logical arrays are ignored —
@@ -92,11 +92,43 @@ function firstStringPastPrefix(prefix: string): string | undefined {
   return undefined;
 }
 
-/** A filter no row satisfies, spelled on a column the model is known to have. */
+/**
+ * `x in []`, as a comparison that reads the column: Prisma renders `in: []` as a constant false,
+ * so a NULL row, which CEL denies with a missing-attribute error, would pass its negation.
+ */
+function buildContradiction(fieldRef: ResolvedFieldReference): PrismaFilter {
+  const fieldName = getLeafField(fieldRef.path);
+
+  const outside = (low: Value, high: Value) => ({
+    AND: [{ [fieldName]: { lt: low } }, { [fieldName]: { gt: high } }],
+  });
+
+  switch (fieldRef.valueType) {
+    case "string":
+      return { [fieldName]: { lt: "" } };
+    case "number":
+      return outside(0, 0);
+    case "dateTime":
+      return outside(new Date(0).toISOString(), new Date(0).toISOString());
+    case "boolean":
+      return { AND: [{ [fieldName]: true }, { [fieldName]: false }] };
+    default:
+      if (fieldRef.relations?.length) return { OR: [] };
+      throw new UnsupportedQueryPlanError(
+        "Cannot translate membership in an empty list for a field with no declared valueType: " +
+          "Prisma renders it as a constant false, which reads no column"
+      );
+  }
+}
+
+/**
+ * A filter no row satisfies, spelled on a string column so that a NULL stays UNKNOWN under
+ * negation: Prisma renders `in: []` as a constant false that reads no column.
+ */
 export function buildImpossibleFilter(
   fieldRef: ResolvedFieldReference
 ): PrismaFilter {
-  return buildFieldFilter(fieldRef, "in", []);
+  return buildFieldFilter(fieldRef, "lt", "");
 }
 
 function buildDirectOrInLeaf(
@@ -113,6 +145,29 @@ function buildDirectOrInLeaf(
   }
 
   return { [fieldName]: { in: values } };
+}
+
+/**
+ * `field IN values`, with each fractional member spelled as an equality bracket: Prisma binds a
+ * filter value to the column's type, so on an Int column `in: [2.5]` matches 2.
+ */
+function buildMembershipLeaf(fieldRef: ResolvedFieldReference, values: Value[]): PrismaFilter {
+  if (values.length === 0) return buildContradiction(fieldRef);
+
+  const fractional = values.filter(
+    (value): value is number => isNumber(value) && !Number.isInteger(value)
+  );
+
+  if (fractional.length === 0) return buildDirectOrInLeaf(fieldRef, values);
+  const fieldName = getLeafField(fieldRef.path);
+  const rest = values.filter((value) => !(isNumber(value) && !Number.isInteger(value)));
+
+  const leaves = [
+    ...(rest.length > 0 ? [buildDirectOrInLeaf(fieldRef, rest)] : []),
+    ...fractional.map((value) => fractionalBracket(fieldName, "eq", value)!),
+  ];
+
+  return leaves.length === 1 ? leaves[0]! : { OR: leaves };
 }
 
 /**
@@ -163,6 +218,13 @@ function assertScalarValue(
     );
   }
 
+  if (isString(value) && value.includes("\0")) {
+    throw new UnsupportedQueryPlanError(
+      `${operator} against a string holding a NUL character: PostgreSQL rejects it in a text ` +
+        "parameter and fails the whole query"
+    );
+  }
+
   if (fieldRef.int32 && isNumber(value) && (value > INT32_MAX || value < INT32_MIN)) {
     throw new UnsupportedQueryPlanError(
       `${operator} against ${value}, outside the 32-bit range of an Int column: PostgreSQL rejects the bound parameter`
@@ -209,7 +271,7 @@ export function buildMembershipFilter(
     // dropped by `{ in: [...] }` under BOTH polarities, while CEL compares a null VALUE against
     // each element and gets a definite false, so its negation is TRUE. With a null element the
     // `[null]` disjunct below already settles it.
-    const leaf = buildDirectOrInLeaf(fieldRef, nonNullValues);
+    const leaf = buildMembershipLeaf(fieldRef, nonNullValues);
     filters.push(
       carriesNull || !isExplicitNullReference(fieldRef)
         ? wrapInRelations(fieldRef.relations, leaf)

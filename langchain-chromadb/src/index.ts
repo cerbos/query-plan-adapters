@@ -9,6 +9,7 @@ import {
 } from "@cerbos/core";
 import type { Where } from "chromadb";
 
+import { containsInexactInteger } from "./cel";
 import { UnsupportedOperatorError } from "./errors";
 import { compilePostFilter } from "./postFilter";
 import type { PostFilter, PostFilterFields } from "./postFilter";
@@ -102,6 +103,7 @@ export function queryPlanToChromaDB({
     case PlanKind.CONDITIONAL: {
       const resolveField = fieldResolver(fieldNameMapper);
       const condition = rewriteSetFunctions(queryPlan.condition);
+      refuseInexactBesideIntegerKey(condition, resolveField);
 
       if (!allowPostFilter) {
         return {
@@ -116,6 +118,32 @@ export function queryPlanToChromaDB({
     default:
       throw Error("Invalid query plan.");
   }
+}
+
+/**
+ * A key declared `numericType: "integer"` compared with a whole literal at or past 2^53. The plan
+ * carries the literal as a double that may round a different int the policy wrote, so neither the
+ * `Where` nor the post-filter, which reads the key as a double, can answer it exactly.
+ */
+function refuseInexactBesideIntegerKey(operand: PlanExpressionOperand, resolveField: FieldResolver): void {
+  if (!isExpression(operand)) return;
+
+  const variable = operand.operands.find(isVariable);
+  const value = operand.operands.find(isValue);
+
+  if (
+    variable !== undefined &&
+    value !== undefined &&
+    resolveField(variable.name).numericType === "integer" &&
+    containsInexactInteger(value.value)
+  ) {
+    throw new UnsupportedOperatorError(
+      operand.operator,
+      `${operand.operator} compares ${variable.name}, declared numericType: "integer", with a whole literal at or past 2^53, which the plan carries as a double that may round a different int the policy wrote`,
+    );
+  }
+
+  for (const child of operand.operands) refuseInexactBesideIntegerKey(child, resolveField);
 }
 
 // -- the post-filter split -------------------------------------------------------------------------
@@ -286,7 +314,8 @@ function emit(field: string, operator: string, value: Value): Where {
 
   if (Array.isArray(validated)) {
     // Chroma rejects a `$in`/`$nin` list whose values are not all one type, so a mixed CEL list
-    // (`x in ["5", 2]`) is split into one list per scalar type. That is exact rather than a
+    // (`x in ["5", 2]`) is split into one list per scalar type, and a whole number past int64 (sent
+    // as a float) is split from those inside it. That is exact rather than a
     // coercion because Chroma's comparisons are type-exact, as CEL's heterogeneous equality is:
     // `"5"` never matches a stored 5, and `$nin: ["5"]` holds for every stored number. So
     // membership is the disjunction of the per-type memberships, and `nin` their conjunction.
@@ -338,9 +367,40 @@ function fractional(field: string, operator: string, value: number): Where {
 
 /** `{ field: { operator: value } }`. */
 function clause(field: string, operator: string, value: ChromaLiteral | ChromaLiteral[]): Where {
+  if ((Array.isArray(value) ? value : [value]).some(isUnsigned64)) {
+    throw new UnsupportedOperatorError(
+      operator,
+      `${operator} compares ${field} with a whole number past the int64 maximum, which the client writes as an integer and Chroma rejects`,
+    );
+  }
+
   // SAFETY: a computed operator key widens past Chroma's operator union; every caller passes an
   // operator from COMPARISONS or $contains/$not_contains, with the operand type that operator takes.
   return { [field]: { [operator]: value } } as Where;
+}
+
+/**
+ * The integer the client writes for `value`, or undefined where it writes a fraction or an exponent.
+ * It writes the shortest round-trip digits, so -2^63 goes out as -9223372036854776000, past int64.
+ */
+function wireInteger(value: ChromaLiteral): bigint | undefined {
+  return isNumber(value) && Number.isInteger(value) && Math.abs(value) < 1e21 ? BigInt(String(value)) : undefined;
+}
+
+/** A literal Chroma reads as a uint64 past int64, which it rejects in a where clause. */
+function isUnsigned64(value: ChromaLiteral): boolean {
+  const integer = wireInteger(value);
+
+  return integer !== undefined && integer >= 2n ** 63n && integer < 2n ** 64n;
+}
+
+/** The type Chroma parses `value` as: a number written as an int64 integer is one, any other a float. */
+function wireType(value: ChromaLiteral): string {
+  if (!isNumber(value)) return typeofValue(value);
+
+  const integer = wireInteger(value);
+
+  return integer !== undefined && integer >= -(2n ** 63n) && integer < 2n ** 63n ? "integer" : "float";
 }
 
 /** A literal list partitioned by scalar type, each partition in first-appearance order. */
@@ -348,10 +408,11 @@ function splitByType(values: ChromaLiteral[]): ChromaLiteral[][] {
   const groups = new Map<string, ChromaLiteral[]>();
 
   for (const value of values) {
-    const group = groups.get(typeofValue(value));
+    const type = wireType(value);
+    const group = groups.get(type);
 
     if (group) group.push(value);
-    else groups.set(typeofValue(value), [value]);
+    else groups.set(type, [value]);
   }
 
   return [...groups.values()];
@@ -584,7 +645,7 @@ function inequalityWithoutNe(
   if (field.numericType === "integer") {
     if (isNumber(value) && Number.isInteger(value)) {
       return {
-        $or: [{ [key]: { $lt: value } }, { [key]: { $gt: value } }],
+        $or: [clause(key, "$lt", value), clause(key, "$gt", value)],
       };
     }
 

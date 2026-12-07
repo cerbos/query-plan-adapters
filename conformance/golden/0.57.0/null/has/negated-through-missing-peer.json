@@ -1,0 +1,49 @@
+{
+  "allowed": [],
+  "degenerateReason": "Every peer carries aBool and a row without a peer errors, so CEL denies every seed. A must_not exists on a flattened field grants every row without a peer.",
+  "id": "null/has/negated-through-missing-peer",
+  "intent": "!has(peer.aBool): absence of a field one hop across a to-one relation that some rows lack (peer).",
+  "oracle": "empty",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.peer.aBool"
+                }
+              ],
+              "operator": "has"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "null/has/negated-through-missing-peer",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!has(R.attr.peer.aBool)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Reading through the missing peer is an error CEL denies; a must_not exists on the flattened field grants every row without a peer."
+}

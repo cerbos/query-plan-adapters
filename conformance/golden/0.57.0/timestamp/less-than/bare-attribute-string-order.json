@@ -1,0 +1,51 @@
+{
+  "allowed": [
+    "a1",
+    "a5",
+    "a7",
+    "b3",
+    "h4"
+  ],
+  "degenerateReason": null,
+  "id": "timestamp/less-than/bare-attribute-string-order",
+  "intent": "An ordering of a timestamp attribute against a string literal, without timestamp().",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.createdAt"
+          },
+          {
+            "value": "2024-06-01T00:00:00.5Z"
+          }
+        ],
+        "operator": "lt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "timestamp/less-than/bare-attribute-string-order",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.createdAt < \"2024-06-01T00:00:00.5Z\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "String order puts \"2024-06-01T00:00:00Z\" after \"2024-06-01T00:00:00.5Z\" (\"Z\" > \".\"), so a4 is denied; instant order allows it."
+}

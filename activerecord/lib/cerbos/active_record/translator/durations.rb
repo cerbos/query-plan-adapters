@@ -86,9 +86,9 @@ module Cerbos
           in [Values::Duration, Values::TimeSince]
             compare(operator, right.timestamp, shifted(now, -left.seconds))
           in [Values::ShiftedTimestamp, ::Time]
-            compare(operator, left.timestamp, shifted(right, -left.seconds))
+            within_timestamp_range(left, compare(operator, left.timestamp, shifted(right, -left.seconds)))
           in [::Time, Values::ShiftedTimestamp]
-            compare(operator, shifted(left, -right.seconds), right.timestamp)
+            within_timestamp_range(right, compare(operator, shifted(left, -right.seconds), right.timestamp))
           else
             raise UnsupportedOperatorError,
               "#{operator} between #{describe(left)} and #{describe(right)}: a duration compares " \
@@ -97,8 +97,39 @@ module Cerbos
           end
         end
 
+        CEL_MIN_TIMESTAMP = ::Time.utc(1, 1, 1)
+        CEL_MAX_TIMESTAMP = ::Time.at(::Time.utc(10_000, 1, 1).to_r - Rational(1, 10**9)).utc
+
+        # CEL errors when `ts + d` leaves years 1 to 9999, which denies the row under either
+        # polarity, so the comparison is NULL for an instant the shift carries out.
+        def within_timestamp_range(shifted_timestamp, result)
+          seconds = shifted_timestamp.seconds
+          return result if seconds.zero?
+
+          column = shifted_timestamp.timestamp
+          bound =
+            if seconds.positive?
+              ::Time.at((CEL_MAX_TIMESTAMP.to_r - seconds).floor(6)).utc
+            else
+              ::Time.at((CEL_MIN_TIMESTAMP.to_r - seconds).ceil(6)).utc
+            end
+          return result unless (1..9999).cover?(bound.year)
+
+          inside = Arel::Nodes.const_get(seconds.positive? ? :LessThanOrEqual : :GreaterThanOrEqual)
+            .new(column, ArelSupport.quote(bound))
+          ArelSupport.case_node([[inside, result]])
+        end
+
+        # A store holds years 1 to 9999 only, and SQLite compares the text of a five-digit year
+        # below every four-digit one.
         def shifted(instant, seconds)
-          ::Time.at(instant.to_r + seconds).utc
+          moved = ::Time.at(instant.to_r + seconds).utc
+          unless (1..9999).cover?(moved.year)
+            raise UnsupportedOperatorError,
+              "A timestamp compared across a duration moves the literal to #{moved.iso8601}, " \
+              "outside years 1 to 9999 that a store holds"
+          end
+          moved
         end
 
         # The translation's clock, at the microsecond precision a bound Time keeps.

@@ -781,7 +781,11 @@ const emptyListComparison = (
 
   const empty = operator === "eq";
 
+  // The membership below is evaluated only per element, where CEL evaluates the other list
+  // whatever the first holds: that list has to be a constant.
   if (setOperation.operator === "except") {
+    if (!isValue(second)) return undefined;
+
     return empty
       ? everyElementIn("all", first, second, false)
       : everyElementIn("exists", first, second, true);
@@ -791,6 +795,8 @@ const emptyListComparison = (
     // Range over the list the document holds; membership in the constant one is a plain `$in`.
     const [collection, other] =
       isVariable(second) && !isVariable(first) ? [second, first] : [first, second];
+
+    if (!isValue(other)) return undefined;
 
     return empty
       ? everyElementIn("all", collection, other, true)
@@ -1024,7 +1030,7 @@ const translateComparison = (
       buildAggregationExpression(rightOperand, mapper),
     );
 
-    return withEvaluationGuards({ $expr: expr }, [comparisonExpression], mapper);
+    return withEvaluationGuards({ $expr: expr }, [comparisonExpression], mapper, true);
   }
 
   const variableOperand = bothOperands.find(isVariable);
@@ -1040,6 +1046,12 @@ const translateComparison = (
 
   const effectiveOperator =
     variableOperand === leftOperand ? operator : MIRRORED_COMPARISON[operator];
+
+  const notScalar = nonScalarComparison(ctx, variableOperand.name, effectiveOperator === "ne");
+
+  if (notScalar) {
+    return notScalar;
+  }
 
   // CEL has no ordering between types, so `aNumber < "5"` is an error that denies, where
   // Mongoose would cast `"5"` to the declared Number and compare. A negation reaches here as the
@@ -1087,19 +1099,82 @@ const translateComparison = (
     );
   }
 
-  return emitValueComparison(
+  return scalarOnly(
     ctx,
     variableOperand.name,
-    {
-      [COMPARISON_OPERATORS[effectiveOperator]]: applyValueParser(
-        variableOperand.name,
-        valueOperand.value,
-        mapper,
-      ),
-    },
-    valueOperand.value,
-    `\`${effectiveOperator}\` against a null operand`,
+    effectiveOperator === "ne",
+    emitValueComparison(
+      ctx,
+      variableOperand.name,
+      {
+        [COMPARISON_OPERATORS[effectiveOperator]]: applyValueParser(
+          variableOperand.name,
+          valueOperand.value,
+          mapper,
+        ),
+      },
+      valueOperand.value,
+      `\`${effectiveOperator}\` against a null operand`,
+    ),
   );
+};
+
+/**
+ * A CEL comparison of an attribute with a scalar, where the attribute is not one: a to-many
+ * relation, which MongoDB matches by any element and CEL compares whole, is refused, and a
+ * to-one relation is a map, unequal to every scalar and absent where it is not stored.
+ * Undefined for any other attribute.
+ */
+const nonScalarComparison = (
+  ctx: TranslateContext,
+  name: string,
+  unequal: boolean,
+): MongooseFilter | undefined => {
+  if (ctx.scope.kind !== "root") {
+    return undefined;
+  }
+
+  const { path, relation } = resolveFieldReference(name, ctx.mapper);
+
+  if (relation?.type === "many") {
+    throw new UnsupportedQueryPlanError(
+      `${name} is a to-many relation: CEL compares the whole list with a scalar, where MongoDB matches any element`,
+    );
+  }
+
+  if (relation?.type !== "one" || path.join(".") !== relation.name) {
+    return undefined;
+  }
+
+  return { [relation.name]: unequal ? { $ne: null } : { $in: [] } };
+};
+
+/**
+ * `filter`, a query operator on a root field with no declared scalar type, kept from matching an
+ * array by its elements: CEL compares a list whole, so it never equals a scalar, is never in a
+ * list of scalars, and has no ordering against one.
+ */
+const scalarOnly = (
+  ctx: TranslateContext,
+  name: string,
+  unequal: boolean,
+  filter: MongooseFilter,
+): MongooseFilter => {
+  const config = resolveMapperConfig(name, ctx.mapper);
+
+  if (ctx.scope.kind !== "root" || config?.valueType !== undefined || config?.valueParser !== undefined) {
+    return filter;
+  }
+
+  const { path, relation } = resolveFieldReference(name, ctx.mapper);
+
+  if (relation !== undefined) {
+    return filter;
+  }
+
+  return unequal
+    ? { $or: [{ [path.join(".")]: { $type: "array" } }, filter] }
+    : { $and: [{ [path.join(".")]: { $not: { $type: "array" } } }, filter] };
 };
 
 /**
@@ -1179,18 +1254,29 @@ const translateIn = (
       throw new UnsupportedQueryPlanError("in with a field on the left requires an array value");
     }
 
-    return emitValueComparison(
+    const notScalar = nonScalarComparison(ctx, leftOperand.name, false);
+
+    if (notScalar) {
+      return notScalar;
+    }
+
+    return scalarOnly(
       ctx,
       leftOperand.name,
-      {
-        $in: withoutUnequalConstants(
-          leftOperand.name,
-          rightOperand.value,
-          ctx.mapper,
-        ).map((value) => applyValueParser(leftOperand.name, value, ctx.mapper)),
-      },
-      rightOperand.value,
-      "a null element in an `in` list",
+      false,
+      emitValueComparison(
+        ctx,
+        leftOperand.name,
+        {
+          $in: withoutUnequalConstants(
+            leftOperand.name,
+            rightOperand.value,
+            ctx.mapper,
+          ).map((value) => applyValueParser(leftOperand.name, value, ctx.mapper)),
+        },
+        rightOperand.value,
+        "a null element in an `in` list",
+      ),
     );
   }
 
@@ -1742,6 +1828,15 @@ const translateMapIntersection = (
 
   if (!isVariable(projectionOperand)) {
     throw new UnsupportedQueryPlanError("Map projection must be a variable reference");
+  }
+
+  if (
+    projectionOperand.name !== variableOperand.name &&
+    !projectionOperand.name.startsWith(`${variableOperand.name}.`)
+  ) {
+    throw new UnsupportedQueryPlanError(
+      "A map() projection that does not read the element is not supported",
+    );
   }
 
   const scopedMapper = scopedMapperFor(

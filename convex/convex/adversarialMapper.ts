@@ -62,10 +62,19 @@ export const MAPPER: ConformanceMapper = {
     field: "obj.inner",
     nullable: true,
   },
+  "request.resource.attr.obj.aString": {
+    field: "obj.aString",
+    nullable: true,
+  },
   "request.resource.attr.tags": { field: "tags" },
   "request.resource.attr.categories": { field: "categories" },
+  "request.resource.attr.categories.name": { field: "categories.name" },
   "request.resource.attr.mainCategory": {
     field: "mainCategory",
+    nullable: true,
+  },
+  "request.resource.attr.mainCategory.name": {
+    field: "mainCategory.name",
     nullable: true,
   },
   "request.resource.attr.mainCategory.subCategories": {

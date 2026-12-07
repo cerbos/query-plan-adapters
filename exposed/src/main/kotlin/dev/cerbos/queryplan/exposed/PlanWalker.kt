@@ -94,10 +94,14 @@ internal class PlanWalker(private val translation: Translation) {
         if (needle !== PlanValues.NotConstant && haystack !== PlanValues.NotConstant) {
             return constantIn(needle, haystack)
         }
-        (
-            PlanRewrites.membershipInProjection(operands)
-                ?: PlanRewrites.membershipInConcatenation(operands, scope)
-            )?.let { return traverse(it, scope) }
+        PlanRewrites.membershipInProjection(operands)?.let { rewritten ->
+            // CEL raises on an erroring needle even when the projection is empty.
+            if (operands[0].nodeCase == Operand.NodeCase.VALUE) return traverse(rewritten, scope)
+            val same = PlanRewrites.expression("eq", operands[0], operands[0])
+            val determined = PlanRewrites.expression("or", same, PlanRewrites.expression("not", same))
+            return TriLogic.ternary(traverse(determined, scope), traverse(rewritten, scope), Op.FALSE)
+        }
+        PlanRewrites.membershipInConcatenation(operands, scope)?.let { return traverse(it, scope) }
         if (haystack === PlanValues.NotConstant && isComputedList(operands[1])) {
             val elements = operands[1].expression.operandsList
             return overComputedList(elements, elements.map { PlanRewrites.expression("eq", operands[0], it) }, true, scope)

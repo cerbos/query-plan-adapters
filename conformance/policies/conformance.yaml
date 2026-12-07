@@ -540,6 +540,96 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.parent.aNumber - 0.5 != 2.5
+    # arithmetic/modulo/by-size-of-empty-string
+    - actions:
+        - arithmetic/modulo/by-size-of-empty-string
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.aString) < 8 % size(R.attr.coOwner)
+    # arithmetic/divide/size-truncates
+    - actions:
+        - arithmetic/divide/size-truncates
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.aString) / 2 > 1
+    # arithmetic/multiply/size-int64-overflow
+    - actions:
+        - arithmetic/multiply/size-int64-overflow
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.aString) * 4611686018427387904 > 0
+    # arithmetic/add/int-plus-size
+    - actions:
+        - arithmetic/add/int-plus-size
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: int(R.attr.aNumber) + size(R.attr.tags) <= 16
+    # arithmetic/multiply/negated-size-times-double
+    - actions:
+        - arithmetic/multiply/negated-size-times-double
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(size(R.attr.aString) * R.attr.aDouble > 5.0)'
+    # arithmetic/divide/column-by-to-one-field
+    - actions:
+        - arithmetic/divide/column-by-to-one-field
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: (R.attr.aDouble / R.attr.parent.aNumber) <= R.attr.stepParent.aNumber
+    # arithmetic/divide/negated-size-truncates
+    - actions:
+        - arithmetic/divide/negated-size-truncates
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(size(R.attr.aString) / 2 == 2)'
+    # arithmetic/add/negated-size-plus-double-attribute
+    - actions:
+        - arithmetic/add/negated-size-plus-double-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(size(R.attr.aString) + R.attr.aNumber > 0)'
+    # arithmetic/add/size-plus-int-past-2-53
+    - actions:
+        - arithmetic/add/size-plus-int-past-2-53
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.aString) + 9007199254740993 == 9007199254740994
+    # arithmetic/multiply/int-overflow-past-int64
+    - actions:
+        - arithmetic/multiply/int-overflow-past-int64
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: int(R.attr.aNumber) * 4503599627370496 > 0
     # cast/double/malformed-string
     - actions:
         - cast/double/malformed-string
@@ -801,6 +891,42 @@ resourcePolicy:
       condition:
         match:
           expr: '!(timestamp(R.attr.createdBy) < timestamp("2025-01-01T00:00:00Z"))'
+    # cast/int/literal-past-double-precision
+    - actions:
+        - cast/int/literal-past-double-precision
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: int(R.attr.aDouble) == 9007199254740993
+    # cast/timestamp/non-timestamp-string-not-equal
+    - actions:
+        - cast/timestamp/non-timestamp-string-not-equal
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: timestamp(R.attr.aOptionalString) != timestamp("2036-06-06T06:06:06Z")
+    # cast/string/integer-column-past-a-million
+    - actions:
+        - cast/string/integer-column-past-a-million
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: string(R.attr.aNumber) == "2147483647"
+    # cast/string/integer-column-negative-zero
+    - actions:
+        - cast/string/integer-column-negative-zero
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: string(R.attr.aNumber) == "-0"
     # collection/all/conjunctive-body
     - actions:
         - collection/all/conjunctive-body
@@ -1875,6 +2001,213 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.aNumberList[1.0] == 3
+    # collection/map/negated-membership-projecting-absent-to-one-parent
+    - actions:
+        - collection/map/negated-membership-projecting-absent-to-one-parent
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!("x" in R.attr.tags.map(t, R.attr.parent.aString))'
+    # collection/filter/size-of-filter-on-outer-attribute
+    - actions:
+        - collection/filter/size-of-filter-on-outer-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.tags.filter(t, R.attr.aBool)) > 0
+    # collection/exists/list-constructor-holding-to-one-field
+    - actions:
+        - collection/exists/list-constructor-holding-to-one-field
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '["0.25", R.attr.peer.aString].exists(v1, R.attr.aDouble >= 3.0)'
+    # collection/index/positional-read-of-joined-list-inside-list-index
+    - actions:
+        - collection/index/positional-read-of-joined-list-inside-list-index
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aBoolList[1] == (size(R.attr.mainCategory.subNames[2]) == 1)
+    # collection/exists/body-reads-to-one-map-key
+    - actions:
+        - collection/exists/body-reads-to-one-map-key
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tags.exists(t, "aOptionalString" in R.attr.stepParent)
+    # collection/all/body-reads-only-outer-attribute
+    - actions:
+        - collection/all/body-reads-only-outer-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aBoolList.all(v, R.attr.aString == "x")
+    # collection/exists-one/body-reads-only-outer-attribute
+    - actions:
+        - collection/exists-one/body-reads-only-outer-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tags.exists_one(t, R.attr.aNumber > 1)
+    # collection/exists/nested-body-reads-only-outer-size
+    - actions:
+        - collection/exists/nested-body-reads-only-outer-size
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.categories.exists(c, c.subCategories.all(s, size(R.attr.categories) != 1))
+    # collection/map/negated-membership-missing-parent-needle
+    - actions:
+        - collection/map/negated-membership-missing-parent-needle
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.parent.inner.aString in R.attr.tags.map(t, t.id))'
+    # collection/all/nested-negated-matches-on-element
+    - actions:
+        - collection/all/nested-negated-matches-on-element
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.categories.exists(c, c.subCategories.all(s, !s.name.matches("a")))
+    # collection/filter/body-reads-absent-to-one-over-empty-list
+    - actions:
+        - collection/filter/body-reads-absent-to-one-over-empty-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.tags.filter(t, R.attr.parent.inner.aString < t.name)) == 0
+    # collection/filter/body-reads-null-attribute-over-empty-list
+    - actions:
+        - collection/filter/body-reads-null-attribute-over-empty-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.tags.filter(t, R.attr.scope >= "")) < 5
+    # collection/index/position-past-int32
+    - actions:
+        - collection/index/position-past-int32
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tagNames[2147483648] >= "a" || R.attr.aNumber == 5
+    # collection/except/variable-list-over-empty-list
+    - actions:
+        - collection/except/variable-list-over-empty-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tags.map(t, t.id).except([R.attr.parent.aString]) == []
+    # collection/map/negated-list-equality-missing-field
+    - actions:
+        - collection/map/negated-list-equality-missing-field
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.tags.map(t, t.name) == ["public", "private"])'
+    # collection/map/list-inequality-missing-field
+    - actions:
+        - collection/map/list-inequality-missing-field
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tags.map(t, t.name) != ["public"]
+    # collection/all/outer-attribute-membership-in-literal-list
+    - actions:
+        - collection/all/outer-attribute-membership-in-literal-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tags.all(t, R.attr.aString in ["one", "two"])
+    # collection/exists/outer-attribute-contains-element-field
+    - actions:
+        - collection/exists/outer-attribute-contains-element-field
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tags.exists(t, R.attr.aString.contains(t.name))
+    # collection/exists/nested-body-reads-outer-element
+    - actions:
+        - collection/exists/nested-body-reads-outer-element
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.categories.exists(c, c.subCategories.exists(s, c.name == "finance"))
+    # collection/exists/negated-nested-body-reads-outer-element
+    - actions:
+        - collection/exists/negated-nested-body-reads-outer-element
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!R.attr.categories.exists(c, c.subCategories.exists(s, c.name == "finance"))'
+    # collection/all/body-reads-to-one-relation-only
+    - actions:
+        - collection/all/body-reads-to-one-relation-only
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aNumberList.all(v, R.attr.parent.aString == "")
+    # collection/exists/disjunction-with-outer-column
+    - actions:
+        - collection/exists/disjunction-with-outer-column
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tags.exists(t, t.name == "public" || R.attr.aString == "one")
+    # collection/all/membership-in-ternary-list-body
+    - actions:
+        - collection/all/membership-in-ternary-list-body
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: 'R.attr.tagNames.all(t, "x" in (R.attr.aNumber <= 1 ? ["a", "x"] : []))'
     # comparison/equals/field-to-field
     - actions:
         - comparison/equals/field-to-field
@@ -2298,6 +2631,96 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.aOptionalString < R.attr.aString
+    # comparison/not-equals/number-list-against-zero-list
+    - actions:
+        - comparison/not-equals/number-list-against-zero-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aNumberList != [0.0]
+    # comparison/equals/number-list-against-negative-zero-list
+    - actions:
+        - comparison/equals/number-list-against-negative-zero-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aNumberList == [-0.0]
+    # comparison/not-equals/whole-list-literal-through-to-one-chain
+    - actions:
+        - comparison/not-equals/whole-list-literal-through-to-one-chain
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.mainCategory.subNames != ["finance"]
+    # comparison/equals/whole-list-literal-through-to-one-chain
+    - actions:
+        - comparison/equals/whole-list-literal-through-to-one-chain
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.mainCategory.subNames == ["finance"]
+    # comparison/not-equals/explicit-null-against-concatenation
+    - actions:
+        - comparison/not-equals/explicit-null-against-concatenation
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.coOwner != ("" + R.attr.owner)
+    # comparison/equals/number-list-against-scalar
+    - actions:
+        - comparison/equals/number-list-against-scalar
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aNumberList == 1.0
+    # comparison/not-equals/bool-list-against-scalar
+    - actions:
+        - comparison/not-equals/bool-list-against-scalar
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aBoolList != true
+    # comparison/less-than/number-list-against-scalar
+    - actions:
+        - comparison/less-than/number-list-against-scalar
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aNumberList < 3.0 || !(R.attr.aNumberList >= 10.0)
+    # comparison/equals/projected-list-against-scalar
+    - actions:
+        - comparison/equals/projected-list-against-scalar
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tagNames == "public" || R.attr.tagNames < "a"
+    # comparison/equals/bool-equals-equality-result
+    - actions:
+        - comparison/equals/bool-equals-equality-result
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aBool == (R.attr.aString == R.attr.aOptionalString)
     # composition/allow-and-deny/conditional-deny
     - actions:
         - composition/allow-and-deny/conditional-deny
@@ -2781,6 +3204,42 @@ resourcePolicy:
       condition:
         match:
           expr: '0 < (R.attr.aBool ? R.attr.aNumber : -1)'
+    # conditional/ternary/negated-in-relation-list-absent-hop
+    - actions:
+        - conditional/ternary/negated-in-relation-list-absent-hop
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!((R.attr.stepParent.aNumber > 0 ? 1.0 : 2.0) in R.attr.aNumberList)'
+    # conditional/ternary/negated-in-relation-list-omitted-condition
+    - actions:
+        - conditional/ternary/negated-in-relation-list-omitted-condition
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!((R.attr.aNumber > 0 ? 1.0 : 2.0) in R.attr.aNumberList)'
+    # conditional/ternary/branch-reads-absent-to-one
+    - actions:
+        - conditional/ternary/branch-reads-absent-to-one
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '((R.attr.parent.aString != null) ? "" : R.attr.parent.inner.aOptionalString) != "!"'
+    # conditional/ternary/missing-attribute-under-and-in-condition
+    - actions:
+        - conditional/ternary/missing-attribute-under-and-in-condition
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '((R.attr.scope == "a" && R.attr.aBool) ? 1 : 2) == 2'
     # hierarchy/ancestor-of/constant-path
     - actions:
         - hierarchy/ancestor-of/constant-path
@@ -2961,6 +3420,42 @@ resourcePolicy:
       condition:
         match:
           expr: '!hierarchy(R.attr.scope, ":").ancestorOf(hierarchy("dept:eng", "."))'
+    # hierarchy/ancestor-of/explicit-null-field-negated
+    - actions:
+        - hierarchy/ancestor-of/explicit-null-field-negated
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!hierarchy(R.attr.owner).ancestorOf(hierarchy("a.b"))'
+    # hierarchy/overlaps/computed-path
+    - actions:
+        - hierarchy/overlaps/computed-path
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: hierarchy(string(R.attr.parent.inner.aNumber)).overlaps(hierarchy(R.attr.aString))
+    # hierarchy/ancestor-of/delimiter-from-field
+    - actions:
+        - hierarchy/ancestor-of/delimiter-from-field
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: hierarchy(R.attr.obj.inner).ancestorOf(hierarchy("dept.eng", R.attr.scope))
+    # hierarchy/overlaps/negated-timestamp-string
+    - actions:
+        - hierarchy/overlaps/negated-timestamp-string
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!hierarchy("publ", ".").overlaps(hierarchy(R.attr.createdBy))'
     # identifier/equals/concatenation
     - actions:
         - identifier/equals/concatenation
@@ -3414,6 +3909,96 @@ resourcePolicy:
       condition:
         match:
           expr: 'R.attr.aString in {"one": 1}'
+    # membership/in/concatenation-with-missing-to-one-list
+    - actions:
+        - membership/in/concatenation-with-missing-to-one-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.scope in (R.attr.mainCategory.subNames + ["dept.eng"])
+    # membership/in/number-list-in-scalar-list
+    - actions:
+        - membership/in/number-list-in-scalar-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aNumberList in [1.0, 2.0]
+    # membership/in/int-attribute-in-fractional-list
+    - actions:
+        - membership/in/int-attribute-in-fractional-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aNumber in [2.5, 5.0]
+    # membership/in/negative-fractions-only
+    - actions:
+        - membership/in/negative-fractions-only
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aNumber in [-0.5, 2.5]
+    # membership/in/to-one-int-in-fractional-list
+    - actions:
+        - membership/in/to-one-int-in-fractional-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.parent.aNumber in [2.5, 5.0]
+    # membership/in/negated-function-needle-over-relation
+    - actions:
+        - membership/in/negated-function-needle-over-relation
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.aOptionalString.upperAscii() in R.attr.tagNames)'
+    # membership/in/function-needle-over-relation-with-null-member
+    - actions:
+        - membership/in/function-needle-over-relation-with-null-member
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aOptionalString.upperAscii() in R.attr.tagNames
+    # membership/in/negated-function-of-missing-to-one-over-relation
+    - actions:
+        - membership/in/negated-function-of-missing-to-one-over-relation
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.parent.aOptionalString.upperAscii() in R.attr.mainCategory.subNames)'
+    # membership/in/comparison-result-in-bool-list
+    - actions:
+        - membership/in/comparison-result-in-bool-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: (R.attr.aNumber > 2) in R.attr.aBoolList
+    # membership/in/missing-needle-in-ternary-empty-arm
+    - actions:
+        - membership/in/missing-needle-in-ternary-empty-arm
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.aOptionalString in (R.attr.aNumber > 2 ? [] : ["x"]))'
     # null/all/negated-null-element
     - actions:
         - null/all/negated-null-element
@@ -3914,6 +4499,78 @@ resourcePolicy:
       condition:
         match:
           expr: null != R.attr.owner
+    # null/has/nested-object-under-absent-parent-negated
+    - actions:
+        - null/has/nested-object-under-absent-parent-negated
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!has(R.attr.parent.inner)'
+    # null/has/negated-nested-collection
+    - actions:
+        - null/has/negated-nested-collection
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!has(R.attr.tags)'
+    # null/has/negated-flat-list-empty
+    - actions:
+        - null/has/negated-flat-list-empty
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!has(R.attr.tagNames)'
+    # null/has/flat-list-empty
+    - actions:
+        - null/has/flat-list-empty
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: has(R.attr.tagNames)
+    # null/has/negated-through-missing-peer
+    - actions:
+        - null/has/negated-through-missing-peer
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!has(R.attr.peer.aBool)'
+    # null/has/unknown-key-beneath-map
+    - actions:
+        - null/has/unknown-key-beneath-map
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: has(R.attr.obj.aString)
+    # null/equals/to-one-relation-against-null
+    - actions:
+        - null/equals/to-one-relation-against-null
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.parent == null || R.attr.parent.inner == null || R.attr.peer in ["x", null]
+    # null/not-equals/to-one-relation-against-string
+    - actions:
+        - null/not-equals/to-one-relation-against-string
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.stepParent != "x"
     # principal/all/empty-list
     - actions:
         - principal/all/empty-list
@@ -4166,6 +4823,15 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.aOptionalString in P.attr.manyTeams.map(t, t + R.attr.aString)
+    # principal/exists-one/string-method-beside-resource-attribute
+    - actions:
+        - principal/exists-one/string-method-beside-resource-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: P.attr.manyTeams.exists_one(v, v.contains("a:b") || R.attr.aBool)
     # regex/matches/anchored-prefix
     - actions:
         - regex/matches/anchored-prefix
@@ -5336,6 +6002,69 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.parent.aString != R.attr.stepParent.aString
+    # relation/in/field-of-to-many-relation
+    - actions:
+        - relation/in/field-of-to-many-relation
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '"business" in R.attr.categories.name'
+    # relation/starts-with/field-of-to-many-relation
+    - actions:
+        - relation/starts-with/field-of-to-many-relation
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.categories.name.startsWith("b")
+    # relation/equals/negated-to-one-chain-field
+    - actions:
+        - relation/equals/negated-to-one-chain-field
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.mainCategory.name == "business")'
+    # relation/greater-than/negated-ordering-through-to-one-chain
+    - actions:
+        - relation/greater-than/negated-ordering-through-to-one-chain
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.mainCategory.name > "")'
+    # relation/less-than/to-one-string-below-undeclared-column
+    - actions:
+        - relation/less-than/to-one-string-below-undeclared-column
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.parent.aString < R.attr.createdBy
+    # relation/less-than/two-to-one-strings
+    - actions:
+        - relation/less-than/two-to-one-strings
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.parent.aString < R.attr.peer.aString
+    # relation/not-equals/to-many-field-by-to-one-path-in-expression
+    - actions:
+        - relation/not-equals/to-many-field-by-to-one-path-in-expression
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.mainCategory.name != R.attr.aString || hierarchy(R.attr.mainCategory.name).overlaps(hierarchy("1e3"))
     # size/equals/collection-two
     - actions:
         - size/equals/collection-two
@@ -5750,6 +6479,33 @@ resourcePolicy:
       condition:
         match:
           expr: '!(size(R.attr.aOptionalString) != dyn(1.5)) || R.attr.aNumber > 10'
+    # size/greater-than/concatenated-list-with-literal
+    - actions:
+        - size/greater-than/concatenated-list-with-literal
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.tagNames + ["a"]) > 1
+    # size/greater-than/only-null-elements
+    - actions:
+        - size/greater-than/only-null-elements
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.aNumberList) > 0
+    # size/greater-than/timestamp-attribute-length
+    - actions:
+        - size/greater-than/timestamp-attribute-length
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.createdAt) > 0
     # string/concatenate/dollar-prefixed-literal
     - actions:
         - string/concatenate/dollar-prefixed-literal
@@ -6074,6 +6830,60 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.aString.upperAscii() == "One" || R.attr.aNumber == 2
+    # string/concatenate/two-to-one-hops
+    - actions:
+        - string/concatenate/two-to-one-hops
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.parent.aString + R.attr.peer.aString == "Oneone"
+    # string/concatenate/negated-two-to-one-hops
+    - actions:
+        - string/concatenate/negated-two-to-one-hops
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.parent.aString + R.attr.peer.aString == "Oneone")'
+    # string/concatenate/negated-to-one-relation-plus-literal
+    - actions:
+        - string/concatenate/negated-to-one-relation-plus-literal
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.aString == (R.attr.parent.aString + "x"))'
+    # string/equals/nul-literal
+    - actions:
+        - string/equals/nul-literal
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aString == "a\u0000x"
+    # string/equals/nul-in-literal-list
+    - actions:
+        - string/equals/nul-in-literal-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aString in ["One\u0000", "one"]
+    # string/upper-ascii/negated-unreachable-literal
+    - actions:
+        - string/upper-ascii/negated-unreachable-literal
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.scope.upperAscii() == "\\s")'
     # timestamp/equals/field-to-field-without-conversion
     - actions:
         - timestamp/equals/field-to-field-without-conversion
@@ -6344,6 +7154,51 @@ resourcePolicy:
       condition:
         match:
           expr: timestamp(R.attr.createdAt) < timestamp("2020-03-15T10:30:00.123456001Z")
+    # timestamp/equals/bare-attribute-against-another-spelling
+    - actions:
+        - timestamp/equals/bare-attribute-against-another-spelling
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.createdAt == "2024-06-01T00:00:00.000Z"
+    # timestamp/less-than/bare-attribute-string-order
+    - actions:
+        - timestamp/less-than/bare-attribute-string-order
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.createdAt < "2024-06-01T00:00:00.5Z"
+    # timestamp/less-than/negated-shift-past-year-9999
+    - actions:
+        - timestamp/less-than/negated-shift-past-year-9999
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(timestamp(R.attr.updatedAt) + duration("48h") < timestamp("2000-01-01T00:00:00Z"))'
+    # timestamp/greater-than/shifted-past-year-9999
+    - actions:
+        - timestamp/greater-than/shifted-past-year-9999
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: (timestamp(R.attr.createdAt) - duration("8760h")) > timestamp("9999-06-30T00:00:00Z")
+    # timestamp/not-equals/shift-past-nanosecond-range
+    - actions:
+        - timestamp/not-equals/shift-past-nanosecond-range
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: timestamp(R.attr.createdAt) + duration("2562047h") != timestamp("2036-06-06T06:06:06Z")
     # type-mismatch/add/negated-boolean-plus-number
     - actions:
         - type-mismatch/add/negated-boolean-plus-number

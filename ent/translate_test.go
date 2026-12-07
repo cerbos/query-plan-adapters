@@ -490,11 +490,11 @@ func TestDialectSpellings(t *testing.T) {
 		{
 			// CEL reads a whole string; MySQL spells the text target `char`.
 			name: "string() cast",
-			cond: expr("eq", expr("string", variable("request.resource.attr.count")), val(t, "2")),
+			cond: expr("eq", expr("string", variable("request.resource.attr.createdAt")), val(t, "2")),
 			want: map[string]string{
-				dialect.SQLite:   "CAST(`resource`.`count` AS text)",
-				dialect.Postgres: `CAST("resource"."count" AS text)`,
-				dialect.MySQL:    "CAST(`resource`.`count` AS char character set utf8mb4) COLLATE utf8mb4_0900_bin",
+				dialect.SQLite:   "CAST(`resource`.`created_at` AS text)",
+				dialect.Postgres: `CAST("resource"."created_at" AS text)`,
+				dialect.MySQL:    "CAST(`resource`.`created_at` AS char character set utf8mb4) COLLATE utf8mb4_0900_bin",
 			},
 		},
 		{

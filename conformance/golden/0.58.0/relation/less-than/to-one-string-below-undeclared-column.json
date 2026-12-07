@@ -1,0 +1,49 @@
+{
+  "allowed": [
+    "a1",
+    "a4",
+    "a7"
+  ],
+  "degenerateReason": null,
+  "id": "relation/less-than/to-one-string-below-undeclared-column",
+  "intent": "An ordering between a declared string read through a to-one hop and an undeclared column (parent.aString < createdBy).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.parent.aString"
+          },
+          {
+            "variable": "request.resource.attr.createdBy"
+          }
+        ],
+        "operator": "lt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "relation/less-than/to-one-string-below-undeclared-column",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.parent.aString < R.attr.createdBy"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Under a linguistic collation \"Secret\" sorts below a lower-case createdBy that it follows by code point, so b6 is admitted unless the hop side is collated by code point; an adapter that collates only bare columns misses the scalar subquery."
+}

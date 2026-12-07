@@ -1,0 +1,68 @@
+{
+  "allowed": [
+    "a1",
+    "a9"
+  ],
+  "degenerateReason": null,
+  "id": "collection/exists/body-reads-to-one-map-key",
+  "intent": "A macro body that reads only an outer to-one relation as a map: tags.exists(t, \"aOptionalString\" in stepParent).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.tags"
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "value": "aOptionalString"
+                      },
+                      {
+                        "variable": "request.resource.attr.stepParent"
+                      }
+                    ],
+                    "operator": "in"
+                  }
+                },
+                {
+                  "variable": "t"
+                }
+              ],
+              "operator": "lambda"
+            }
+          }
+        ],
+        "operator": "exists"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/exists/body-reads-to-one-map-key",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.tags.exists(t, \"aOptionalString\" in R.attr.stepParent)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The body never reads the element, so it holds for every element or none; scoping it inside the element, or dropping it, gets rows with tags wrong."
+}

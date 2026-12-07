@@ -10,7 +10,7 @@ import {
 } from "./mapper";
 import { UnsupportedQueryPlanError } from "./errors";
 import { LAMBDA_BINDING_OPERATORS } from "./lambda";
-import { collectVariableNames, isExpression, isVariable } from "./operands";
+import { collectVariableNames, isExpression, isVariable, strictVariableNames } from "./operands";
 import { isMongoDocument, type MongoValue } from "./expression";
 
 /** `["a", "b"]`, `v` → `{ a: { b: v } }`; an empty path is `v` itself. */
@@ -68,11 +68,15 @@ export const withNullableGuards = (
   filter: MongooseFilter,
   operands: PlanExpressionOperand[],
   mapper: ScopedMapper,
+  branchesGuarded = false,
+  bodiesGuarded = false,
 ): MongooseFilter => {
   const guardedNames = [
     ...new Set(
       operands
-        .flatMap(namesOutsideLogic)
+        .flatMap((operand) =>
+          branchesGuarded ? strictVariableNames(operand, true, bodiesGuarded) : namesOutsideLogic(operand),
+        )
         .filter((name) => isNullableReference(name, mapper)),
     ),
   ];
@@ -127,11 +131,12 @@ export const withNullableGuards = (
 const buildRequiredParentsFilter = (
   operand: PlanExpressionOperand,
   mapper: ScopedMapper,
+  bodiesGuarded: boolean,
 ): MongooseFilter | undefined => {
   const arrayParents = new Set<string>();
   const toOnePaths = new Set<string>();
 
-  for (const name of collectVariableNames(operand)) {
+  for (const name of strictVariableNames(operand, false, bodiesGuarded)) {
     const relation = relationOfReference(name, mapper);
 
     if (relation?.requiresParent !== undefined) {
@@ -265,8 +270,12 @@ export const withEvaluationGuards = (
   filter: MongooseFilter,
   operands: PlanExpressionOperand[],
   mapper: ScopedMapper,
+  bodiesGuarded = false,
 ): MongooseFilter => {
-  const guardedFilter = withNullableGuards(filter, operands, mapper);
+  // A ternary branch's variables are guarded only where it is selected (`branchGuards`). With
+  // `bodiesGuarded`, `filter` is one aggregation expression, whose macro bodies are already null
+  // where they raise, so a variable read only in a body is not required outside it.
+  const guardedFilter = withNullableGuards(filter, operands, mapper, true, bodiesGuarded);
 
   const guards = operands.flatMap((operand) =>
     buildEvaluationGuards(operand, mapper),
@@ -276,7 +285,7 @@ export const withEvaluationGuards = (
   // here with the rest: a filter-level conjunct applies to whatever `filter` already is, so
   // both the plain comparison and the `$nor` a negation wraps it in inherit it (#315, #316).
   const requiredParents = operands.flatMap((operand) => {
-    const parents = buildRequiredParentsFilter(operand, mapper);
+    const parents = buildRequiredParentsFilter(operand, mapper, bodiesGuarded);
 
     return parents === undefined ? [] : [parents];
   });

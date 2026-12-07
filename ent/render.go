@@ -6,6 +6,7 @@ package cerbosent
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"entgo.io/ent/dialect"
@@ -123,6 +124,9 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		if t.V == nil {
 			b.WriteString("NULL")
 			return nil
+		}
+		if s, ok := t.V.(string); ok && strings.ContainsRune(s, 0) {
+			return errPostgresNUL
 		}
 		bindValue(b, t.V)
 		return nil
@@ -285,6 +289,10 @@ func writeColumn(b *sql.Builder, c queryplan.Column) {
 	}
 }
 
+// errPostgresNUL refuses a string literal holding NUL on every dialect, for one behaviour across
+// stores: PostgreSQL rejects it as a parameter and so would fail the whole query.
+var errPostgresNUL = errors.New("a string constant holding a NUL character is not supported: PostgreSQL text cannot hold one")
+
 // errUntypedComparison refuses a comparison between two attributes neither of which declares a
 // ValueType. The store compares them under the columns' own collation: on MySQL every comparison,
 // as utf8mb4_0900_ai_ci folds case and accents, and on PostgreSQL an ordering, as a linguistic
@@ -313,6 +321,8 @@ func isText(e queryplan.Expr) bool {
 		return ok
 	case queryplan.Column:
 		return t.Type == queryplan.ValueString
+	case queryplan.Subquery:
+		return t.Kind == queryplan.SubqueryScalar && isText(t.Select)
 	case queryplan.Concat:
 		return true
 	case queryplan.Cast:

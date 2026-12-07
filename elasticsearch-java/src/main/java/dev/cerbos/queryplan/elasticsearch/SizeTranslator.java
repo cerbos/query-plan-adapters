@@ -75,8 +75,12 @@ final class SizeTranslator {
                     + variable + ") is refused unless '" + field
                     + "' is declared in nestedPaths or collectionFields, or its scalar type in scalarTypes");
         }
+        if (type == ScalarType.TIMESTAMP) {
+            throw unsupported("size(" + variable + ") over a TIMESTAMP field: CEL receives the "
+                    + "string and measures it, and a date field no longer holds the string");
+        }
         if (type != ScalarType.STRING) {
-            // CEL has no size() over a number, boolean or timestamp: an error, which denies.
+            // CEL has no size() over a number or boolean: an error, which denies.
             return Queries.matchNone();
         }
         return switch (accepted) {
@@ -233,6 +237,10 @@ final class SizeTranslator {
         }
         if (value == null || !Double.isFinite(value)) {
             throw unsupported("size comparison requires a finite numeric value");
+        }
+        if (value == Math.rint(value) && Math.abs(value) >= 0x1p53) {
+            throw unsupported("size() compared with " + value + ", a whole number at or past 2^53: "
+                    + "the plan carries it as a double, so the integer the policy wrote is lost");
         }
         return new SizeComparison(sizeExpression, normalizedOperator, value);
     }

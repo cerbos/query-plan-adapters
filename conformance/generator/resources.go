@@ -35,6 +35,8 @@ var storeCapabilities = map[string]bool{
 	"null-list": true,
 	// A string holding a NUL. PostgreSQL text cannot store one (#675).
 	"nul-in-string": true,
+	// A list holding only null elements, kept apart from []. Elasticsearch indexes no null element.
+	"null-element": true,
 }
 
 // Dataset is the corpus as the PDP sees it: the principal verbatim, and one check() resource

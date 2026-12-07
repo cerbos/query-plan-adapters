@@ -1,7 +1,8 @@
 {
   "allowed": [
     "a1",
-    "a4"
+    "a4",
+    "o3"
   ],
   "degenerateReason": null,
   "id": "timestamp/greater-or-equal/stored-millisecond-spelling",

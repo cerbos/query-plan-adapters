@@ -25,8 +25,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -67,7 +69,7 @@ class ElasticsearchAdversarialConformanceTest {
     private record Seed(String id, Boolean aBool, String aString, Integer aNumber,
                         String aOptionalString, List<Double> aNumberList, List<Boolean> aBoolList,
                         List<Tag> tags, List<String> subCategoryNames, String parentSeedId,
-                        String peerSeedId, String stepParentSeedId) {}
+                        String peerSeedId, String stepParentSeedId, List<String> requires) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     private record SeedsFile(List<Seed> seeds) {}
@@ -79,7 +81,11 @@ class ElasticsearchAdversarialConformanceTest {
     @JsonIgnoreProperties(ignoreUnknown = true)
     private record DerivedFile(Map<String, DerivedEntry> derived) {}
 
-    private static final List<Seed> SEEDS = readJson("seeds.json", SeedsFile.class).seeds();
+    /** The seeds the index holds: a seed requiring a capability the ledger lacks is not loaded. */
+    private static final List<Seed> SEEDS = readJson("seeds.json", SeedsFile.class).seeds().stream()
+            .filter(s -> s.requires() == null || s.requires().stream().noneMatch(Corpus.LACKS::contains))
+            .toList();
+    private static final Set<String> HELD = SEEDS.stream().map(Seed::id).collect(Collectors.toSet());
     private static final Map<String, DerivedEntry> DERIVED =
             readJson("derived-fields.json", DerivedFile.class).derived();
 
@@ -166,7 +172,7 @@ class ElasticsearchAdversarialConformanceTest {
         int[] tally = TALLY.computeIfAbsent(tag + " " + golden.tier(), key -> new int[2]);
         tally[1]++;
         Assumptions.assumeFalse(golden.skipped(tag), "planner divergence");
-        List<String> allowed = golden.allowed().stream().sorted().toList();
+        List<String> allowed = golden.allowed().stream().filter(HELD::contains).sorted().toList();
         if (Corpus.fuzzing()) {
             Corpus.FuzzVerdict verdict = Corpus.fuzzVerdict(golden.pdp(), golden.id(), allowed, () -> ids(golden),
                     UnsupportedPlanShapeException.class::isInstance);
@@ -272,7 +278,8 @@ class ElasticsearchAdversarialConformanceTest {
         properties.put("updatedAt", Map.of("type", "date", "format", "strict_date_optional_time_nanos"));
         properties.put("createdAt", Map.of("type", "date", "format", "strict_date_optional_time_nanos"));
         properties.put("scope", Map.of("type", "keyword"));
-        properties.put("obj", Map.of("properties", Map.of("inner", Map.of("type", "keyword"))));
+        properties.put("obj", Map.of("properties", Map.of(
+                "inner", Map.of("type", "keyword"), "aString", Map.of("type", "keyword"))));
         properties.put("tags", Map.of("type", "nested", "properties", tagProperties));
         properties.put("categories", Map.of("type", "nested", "properties", categoryProperties));
         properties.put("mainCategory", Map.of("properties", mainCategoryProperties));

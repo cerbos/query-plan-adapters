@@ -15,6 +15,7 @@ import { indexedMembership, resolveIndexedMembership } from "./indexed";
 import { buildHasIntersectionFilter } from "./intersection";
 import { buildHasFilter } from "./presence";
 import {
+  assertNotPastToMany,
   buildColumnExpression,
   columnForOperand,
   getMappingEntry,
@@ -50,9 +51,11 @@ import {
 } from "./predicates";
 import type { StringMatchOperator } from "./predicates";
 import { compileRegex } from "./regex";
-import { relationAlias, wrapCombinedRelations, wrapRelationChain } from "./relations";
+import { shiftRanges } from "./rewrite";
+import { relationAlias, wrapCombinedRelations, wrapRelationChain, wrapWithRelations } from "./relations";
 import type { BaseMapperEntry, BuildFilterOptions, ResolvedMapper } from "./types";
-import { resolveScalarOperand } from "./values";
+import { ARITHMETIC_OPERATORS } from "./arithmetic";
+import { isCelIntExpression, resolveScalarOperand } from "./values";
 import { isBoolean, isFunction, isNumber, isString, pair, typeofValue } from "./narrowing";
 
 /**
@@ -94,6 +97,7 @@ const buildStringMatchFilter = (
   // match semantics, so keep routing those through applyComparison.
   if (isNameOperand(receiverOperand) && isValueOperand(needleOperand)) {
     const resolved = resolveFieldReference(receiverOperand.name, mapper);
+    assertNotPastToMany(resolved, receiverOperand.name, options.skipRelations);
     const mapping = resolved.mapping;
 
     if (
@@ -303,6 +307,29 @@ const guardConstructorElements = (
 ): SQL => {
   const errors = members.flatMap((member): SQL[] => {
     if (isValueOperand(member)) return [];
+
+    if (isNameOperand(member)) {
+      const resolved = resolveFieldReference(member.name, mapper);
+      const hops = resolved.relations.filter((relation) => !options.skipRelations?.has(relation));
+
+      if (hops.length > 0) {
+        if (
+          !hops.every((relation) => relation.type === "one") ||
+          !(isMappingConfig(resolved.mapping) || isColumn(resolved.mapping))
+        ) {
+          throw new UnsupportedQueryPlanError(
+            `A list constructor holding ${member.name}, read through a to-many relation or a transform, is not supported`,
+          );
+        }
+
+        const present =
+          mappingNullRepresentation(resolved.mapping) === "explicit"
+            ? sql`1 = 1`
+            : sql`${buildColumnExpression(resolved.mapping, member.name)} is not null`;
+
+        return [not(wrapWithRelations(resolved.relations, present, member.name, options))];
+      }
+    }
 
     if (
       isNameOperand(member) &&
@@ -547,6 +574,7 @@ const buildMembershipFilter = (
   }
 
   const unresolved = resolveFieldReference(fieldOperand.name, mapper);
+  assertNotPastToMany(unresolved, fieldOperand.name, options.skipRelations);
 
   // `in` over a scalar column is a CEL no-overload error.
   if (operands[1] === fieldOperand && isScalarColumnReference(fieldOperand.name, mapper)) {
@@ -593,6 +621,7 @@ const buildMatchesFilter = (
   }
 
   const resolved = resolveFieldReference(receiverOperand.name, mapper);
+  assertNotPastToMany(resolved, receiverOperand.name, options.skipRelations);
   const { mapping } = resolved;
 
   if (
@@ -730,6 +759,16 @@ export const buildFilterFromExpression = (
   options: BuildFilterOptions,
   negated = false,
 ): SQL => {
+  const shiftRange = shiftRanges.get(expression);
+
+  if (shiftRange !== undefined) {
+    shiftRanges.delete(expression);
+    const comparison = buildFilterFromExpression(expression, mapper, options, negated);
+    shiftRanges.set(expression, shiftRange);
+
+    return and(comparison, buildFilterFromExpression(shiftRange, mapper, options))!;
+  }
+
   // Bare variable in boolean position (e.g. `R.attr.aBool` as an and/or/not operand).
   // Routed through wrapRelationChain, not wrapWithRelations: a bare boolean read through a
   // to-one hop must require that hop, or `!R.attr.parent.aBool` returns every parentless row
@@ -741,6 +780,7 @@ export const buildFilterFromExpression = (
     }
 
     const resolved = resolveFieldReference(expression.name, mapper);
+    assertNotPastToMany(resolved, expression.name, options.skipRelations);
     const filter = applyComparison(resolved.mapping, "eq", true, options);
 
     return withPolarity(
@@ -959,4 +999,32 @@ export const rejectNullConstructors = (
       rejectNullConstructors(child, options, nested),
     );
   }
+};
+
+const INT_CONTEXT_OPERATORS = new Set([...Object.keys(ARITHMETIC_OPERATORS), "eq", "ne", "lt", "le", "gt", "ge", "in"]);
+
+const inexactInt = (value: Value): boolean =>
+  Array.isArray(value)
+    ? value.some(inexactInt)
+    : isNumber(value) && Number.isInteger(value) && Math.abs(value) >= 2 ** 53;
+
+/**
+ * Throws on a whole number from 2^53 beside a CEL int: the plan carries every number as a double,
+ * so the int literal the policy wrote is lost.
+ */
+export const rejectInexactIntLiterals = (operand: PlanExpressionOperand): void => {
+  if (!isExpressionOperand(operand)) return;
+  const { operator, operands } = operand;
+
+  if (
+    INT_CONTEXT_OPERATORS.has(operator) &&
+    operands.some((child) => !isValueOperand(child) && isCelIntExpression(child)) &&
+    operands.some((child) => isValueOperand(child) && inexactInt(child.value))
+  ) {
+    throw new UnsupportedQueryPlanError(
+      `Cannot translate '${operator}' of an int with a whole number from 2^53: the plan carries numbers as doubles, so the int the policy wrote is not known`,
+    );
+  }
+
+  operands.forEach(rejectInexactIntLiterals);
 };

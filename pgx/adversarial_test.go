@@ -64,6 +64,7 @@ CREATE TABLE adversarial_resource (
 	a_number           bigint,
 	a_double           double precision,
 	a_optional_string  text,
+	obj_a_string       text,
 	created_by         text             NOT NULL,
 	scope              text,
 	created_at         timestamptz,
@@ -214,6 +215,10 @@ func buildMapper() cerbospgx.Mapper {
 	// peer is a foreign key from the resource table to itself; stepParent a second relation into
 	// the parent table, held on the resource row. Their string hops are declared, so a comparison
 	// between two of them is byte-exact under any collation.
+	mainCategoryRel := &cerbospgx.Relation{
+		Table:        categoryTable,
+		SourceColumn: "id", TargetColumn: "resource_id",
+	}
 	peerRel := &cerbospgx.Relation{
 		Table:        resourceTable,
 		SourceColumn: "peer_id", TargetColumn: "id",
@@ -258,11 +263,18 @@ func buildMapper() cerbospgx.Mapper {
 		// obj.inner is not a real nested column — it mirrors aString, the same trick the
 		// other harnesses use for the `obj.inner` cases.
 		"request.resource.attr.obj.inner": {Column: "a_string", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
+		// A key no row carries.
+		"request.resource.attr.obj.aString": {Column: "obj_a_string", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
 
 		"request.resource.attr.tags":     {Relation: tags},
 		"request.resource.attr.tagNames": {Relation: &tagNames},
 
 		"request.resource.attr.categories": {Relation: categories},
+		// A field of the list itself, which CEL cannot read: mapped to the relation, which the
+		// adapter refuses in scalar position.
+		"request.resource.attr.categories.name": {Relation: categories},
+		// One category per resource, holding every subcategory, is mainCategory.
+		"request.resource.attr.mainCategory.name": {ScalarRelation: mainCategoryRel, Column: "name", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
 
 		// The two homogeneous scalar lists, one element per row of a related table, the way
 		// tagNames is stored. Declaring the element's type is what lets a literal of another
@@ -287,6 +299,7 @@ func buildMapper() cerbospgx.Mapper {
 		// row's non-NULL columns. Declared so a macro over it (`collection/exists/map-keys`) meets
 		// the translator's own refusal rather than a harness defect.
 		"request.resource.attr.parent":                       {ScalarRelation: parentRel},
+		"request.resource.attr.parent.inner":                 {ScalarRelation: innerRel},
 		"request.resource.attr.parent.aBool":                 {ScalarRelation: parentRel, Column: "a_bool", ValueType: cerbospgx.ValueBool, NullConvention: cerbospgx.NullConventionOmitted},
 		"request.resource.attr.parent.aString":               {ScalarRelation: parentRel, Column: "a_string", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
 		"request.resource.attr.parent.aNumber":               {ScalarRelation: parentRel, Column: "a_number", NullConvention: cerbospgx.NullConventionOmitted},
@@ -299,7 +312,7 @@ func buildMapper() cerbospgx.Mapper {
 		"request.resource.attr.peer":                       {ScalarRelation: peerRel},
 		"request.resource.attr.peer.aBool":                 {ScalarRelation: peerRel, Column: "a_bool", ValueType: cerbospgx.ValueBool, NullConvention: cerbospgx.NullConventionOmitted},
 		"request.resource.attr.peer.aString":               {ScalarRelation: peerRel, Column: "a_string", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
-		"request.resource.attr.peer.aNumber":               {ScalarRelation: peerRel, Column: "a_number", NullConvention: cerbospgx.NullConventionOmitted},
+		"request.resource.attr.peer.aNumber":               {ScalarRelation: peerRel, Column: "a_number", ValueType: cerbospgx.ValueNumber, NullConvention: cerbospgx.NullConventionOmitted},
 		"request.resource.attr.peer.aOptionalString":       {ScalarRelation: peerRel, Column: "a_optional_string", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
 		"request.resource.attr.stepParent":                 {ScalarRelation: stepParentRel},
 		"request.resource.attr.stepParent.aBool":           {ScalarRelation: stepParentRel, Column: "a_bool", ValueType: cerbospgx.ValueBool, NullConvention: cerbospgx.NullConventionOmitted},

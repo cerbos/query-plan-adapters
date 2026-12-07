@@ -369,6 +369,8 @@ _SUB_CATEGORY = pl.Struct({"name": pl.String, "labels": pl.List(_LABEL)})
 _CATEGORY = pl.Struct({"name": pl.String, "subCategories": pl.List(_SUB_CATEGORY)})
 _TAG = pl.Struct({"id": pl.String, "name": pl.String})
 _TIMESTAMP = pl.Datetime("ns", "UTC")
+# Microseconds reach year 9999, which seed o3 holds; nanoseconds stop at 2262.
+_TIMESTAMP_US = pl.Datetime("us", "UTC")
 
 SCHEMA = pl.Schema(
     {
@@ -381,7 +383,7 @@ SCHEMA = pl.Schema(
         "createdBy": pl.String,
         "scope": pl.String,
         "createdAt": _TIMESTAMP,
-        "updatedAt": _TIMESTAMP,
+        "updatedAt": _TIMESTAMP_US,
         "tags": pl.List(_TAG),
         "categories": pl.List(_CATEGORY),
         "parent": pl.Struct({**dict(_LEVEL.to_schema()), "inner": _LEVEL}),
@@ -399,6 +401,14 @@ def _nanos(value: str | None) -> int | None:
     stamp, _, fraction = value.rstrip("Z").partition(".")
     seconds = int(datetime.fromisoformat(stamp).replace(tzinfo=UTC).timestamp())
     return seconds * 10**9 + int((fraction + "000000000")[:9])
+
+
+def _micros(value: str | None) -> int | None:
+    nanos = _nanos(value)
+    if nanos is None:
+        return None
+    assert nanos % 1000 == 0, value
+    return nanos // 1000
 
 
 def build_frame(
@@ -435,7 +445,7 @@ def build_frame(
                 "createdBy": extra["createdBy"],
                 "scope": extra["scope"],
                 "createdAt": _nanos(extra["createdAt"]),
-                "updatedAt": _nanos(extra["updatedAt"]),
+                "updatedAt": _micros(extra["updatedAt"]),
                 "tags": seed["tags"],
                 "categories": [
                     {
@@ -465,7 +475,9 @@ def build_frame(
         for name, dtype in SCHEMA.items()
     }
     frame = pl.DataFrame(rows, schema=raw, strict=False)
-    return frame.with_columns(pl.col("createdAt", "updatedAt").cast(_TIMESTAMP))
+    return frame.with_columns(
+        pl.col("createdAt").cast(_TIMESTAMP), pl.col("updatedAt").cast(_TIMESTAMP_US)
+    )
 
 
 _MAIN_CATEGORY = pl.col("categories").list.first()

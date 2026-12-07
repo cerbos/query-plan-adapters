@@ -145,7 +145,12 @@ module Cerbos
 
         def scalar_membership(needle, values)
           members = values.is_a?(Array) ? values : [values]
-          return false if members.empty?
+          if members.empty?
+            return false unless SqlSupport.sql_node?(needle) && !explicit_null?(needle)
+
+            # A missing attribute is an error even against an empty list.
+            return unknown_if_any([SqlSupport.is_null(needle)], false)
+          end
 
           # A list or map element never equals a scalar column, so it cannot match. A constant
           # needle is folded against it like any other element, below.

@@ -8,6 +8,14 @@
       "status": "unsupported",
       "reason": "int() inside arithmetic is lowered only over an Integer, Long or Double column: 'request.resource.attr.aString' is String."
     },
+    "arithmetic/add/int-plus-size": {
+      "status": "unsupported",
+      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
+    },
+    "arithmetic/add/size-plus-int-past-2-53": {
+      "status": "unsupported",
+      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
+    },
     "arithmetic/divide/field-by-field": {
       "status": "unsupported",
       "reason": "A column divisor that may hold a signed zero: CEL divides a non-zero dividend by -0.0 into -Infinity and by 0.0 into +Infinity, and SQL cannot read the sign of a stored zero (-0.0 = 0.0 holds), so a comparison the two infinities decide differently is refused."
@@ -24,6 +32,10 @@
       "status": "unsupported",
       "reason": "Arithmetic operands are typed from int(), size(), attributes and literals; a ternary inside an arithmetic comparison is not, so the int division by it is refused."
     },
+    "arithmetic/divide/negated-size-truncates": {
+      "status": "unsupported",
+      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
+    },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
       "reason": "`in` is lowered only with a mapped attribute as its needle; a computed list needle has no SQL value to test against the list."
@@ -31,6 +43,10 @@
     "arithmetic/divide/nested-division-divisor": {
       "status": "unsupported",
       "reason": "The divisor aDouble / aNumber is zero with the sign of aDouble's zero, and CEL's quotient is an infinity of that sign; SQL cannot read the sign of a stored zero (-0.0 = 0.0 holds), so a comparison the two infinities decide differently is refused."
+    },
+    "arithmetic/divide/size-truncates": {
+      "status": "unsupported",
+      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
     },
     "arithmetic/divide/zero-divisor-in-list-literal": {
       "status": "unsupported",
@@ -40,6 +56,10 @@
       "status": "unsupported",
       "reason": "A map built from a computed element has no SQL value to compare with a literal."
     },
+    "arithmetic/modulo/by-size-of-empty-string": {
+      "status": "unsupported",
+      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
+    },
     "arithmetic/modulo/size-of-string": {
       "status": "unsupported",
       "reason": "size() inside arithmetic has no lowering here: % is translated only over int() of a numeric column."
@@ -48,6 +68,10 @@
       "status": "unsupported",
       "reason": "A division that may be 0/0 composed into further arithmetic: CEL carries the NaN through the multiplication and addition, while SQL has no NaN and the NULLIF zero guard yields NULL, so the shape is refused."
     },
+    "arithmetic/multiply/size-int64-overflow": {
+      "status": "unsupported",
+      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
+    },
     "cast/double/malformed-string": {
       "status": "unsupported",
       "reason": "SQL CAST reads a numeric prefix where CEL requires the whole string and raises otherwise, so double() over a string column is refused rather than lowered to CAST."
@@ -55,6 +79,10 @@
     "cast/double/negated-malformed-string": {
       "status": "unsupported",
       "reason": "The Criteria API has no portable CEL numeric parsing expression that preserves conversion errors under negation."
+    },
+    "cast/int/literal-past-double-precision": {
+      "status": "unsupported",
+      "reason": "Int() compared with 9.007199254740992E15 is not supported: the bound is not an exactly representable integer."
     },
     "cast/int/string-beyond-double-precision": {
       "status": "unsupported",
@@ -72,6 +100,10 @@
       "status": "unsupported",
       "reason": "string() of a double compared with \"-0\": SQL cannot read the sign of a stored zero (-0.0 = 0.0 holds, and the stores print it without the sign), so the rendering CEL gives -0.0 cannot be told from 0.0."
     },
+    "cast/string/integer-column-negative-zero": {
+      "status": "unsupported",
+      "reason": "String() of a number compared with \"-0\": SQL cannot tell the zero, NaN or infinity CEL renders that way from its neighbours."
+    },
     "cast/string/negated-from-integral-ternary": {
       "status": "unsupported",
       "reason": "Same refusal as cast/string/from-integral-ternary, under negation: string() over a ternary of int literals has no JPA form."
@@ -84,9 +116,17 @@
       "status": "unsupported",
       "reason": "createdBy is stored as a String; timestamp comparisons require an absolute-instant Java column type, rather than lexicographic string ordering or database-specific parsing."
     },
+    "cast/timestamp/non-timestamp-string-not-equal": {
+      "status": "unsupported",
+      "reason": "Timestamp() comparison requires a column mapped to java.time.Instant or java.time.OffsetDateTime, but 'request.resource.attr.aOptionalString' maps to String. Other temporal representations (LocalDateTime, java.util.Date, String) are ambiguous about the absolute instant they store; remap the column or register an OperatorFunction override for 'ne'."
+    },
     "collection/add/literal-list-plus-attribute-list": {
       "status": "unsupported",
       "reason": "A list built from a computed element has no SQL value to compare with a literal."
+    },
+    "collection/except/variable-list-over-empty-list": {
+      "status": "unsupported",
+      "reason": "Except is not supported here: Cerbos except(list, list) computes a list difference, which translates only as size(a.except(b)) with b a literal list or a one-element [expr], or compared with a list of at most one element. Rewrite the policy with a collection macro instead — e.g. R.attr.tags.except([\"x\"]) in boolean position has no meaning, and R.attr.tags.exists(t, !(t in [\"x\"])) is what a non-empty difference means."
     },
     "collection/filter/size-of-ternary-over-filtered-literals": {
       "status": "unsupported",
@@ -103,13 +143,29 @@
       ],
       "reason": "hasOnly lowers to isSubset, which translates only a mapped collection against a literal list, not a map() projection."
     },
+    "collection/index/positional-read-of-joined-list-inside-list-index": {
+      "status": "unsupported",
+      "reason": "Unexpected eq() expression in leaf operand of eq."
+    },
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "Cerbos's intersect() keeps duplicates from whichever list is shorter, so its size depends on comparing the two lengths row by row; the adapter translates intersect() only compared with an empty list (as hasIntersection) and refuses size(intersect(...))."
     },
+    "comparison/equals/bool-equals-equality-result": {
+      "status": "unsupported",
+      "reason": "Unexpected eq() expression in leaf operand of eq."
+    },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",
       "reason": "Both lists are built from a computed element (`aDouble / 0.0`), and JPA Criteria has no list value to compare, so a `list()` operand of `==` is refused."
+    },
+    "comparison/equals/number-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "R.attr.aNumberList is mapped as a relation, which has no scalar column to compare with a scalar, so the comparison is refused."
+    },
+    "comparison/equals/projected-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "R.attr.tagNames is mapped as a relation, which has no scalar column to compare with a scalar, so the comparison is refused."
     },
     "comparison/less-than/astral-string-against-high-bmp": {
       "status": "unsupported",
@@ -119,6 +175,14 @@
       "status": "unsupported",
       "reason": "Same refusal as comparison/less-than/astral-string-against-high-bmp, under negation: a UTF-16 code unit ordering puts the surrogate pair before U+FFFD, so the literal is refused."
     },
+    "comparison/less-than/number-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "R.attr.aNumberList is mapped as a relation, which has no scalar column to compare with a scalar, so the comparison is refused."
+    },
+    "comparison/not-equals/bool-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "R.attr.aBoolList is mapped as a relation, which has no scalar column to compare with a scalar, so the comparison is refused."
+    },
     "conditional/ternary/error-disjunction-in-list-with-null-branch": {
       "status": "unsupported",
       "reason": "`in` is lowered only with a mapped attribute as its needle; a computed needle (or()) has no SQL value to test against the list."
@@ -126,6 +190,14 @@
     "conditional/ternary/string-match-receiver": {
       "status": "unsupported",
       "reason": "A ternary is distributed into its branches only as an operand of ==, !=, <, <=, > or >=; as the receiver of contains() it is refused."
+    },
+    "hierarchy/ancestor-of/delimiter-from-field": {
+      "status": "unsupported",
+      "reason": "Hierarchy delimiter must be a value."
+    },
+    "hierarchy/overlaps/computed-path": {
+      "status": "unsupported",
+      "reason": "Hierarchy requires a value, field, or list operand."
     },
     "hierarchy/overlaps/field-to-field": {
       "status": "unsupported",
@@ -151,6 +223,50 @@
       "status": "unsupported",
       "reason": "`||` as an operand of `==`: JPA Criteria compares expressions, and the adapter does not lower a predicate as a comparison operand."
     },
+    "membership/in/comparison-result-in-bool-list": {
+      "status": "unsupported",
+      "reason": "Unsupported in operand combination: EXPRESSION gt() / VARIABLE 'request.resource.attr.aBoolList'."
+    },
+    "membership/in/concatenation-with-missing-to-one-list": {
+      "status": "unsupported",
+      "reason": "Unsupported in operand combination: VARIABLE 'request.resource.attr.scope' / EXPRESSION add()."
+    },
+    "membership/in/function-needle-over-relation-with-null-member": {
+      "status": "unsupported",
+      "reason": "Unsupported in operand combination: EXPRESSION upperAscii() / VARIABLE 'request.resource.attr.tagNames'."
+    },
+    "membership/in/negated-function-needle-over-relation": {
+      "status": "unsupported",
+      "reason": "Unsupported in operand combination: EXPRESSION upperAscii() / VARIABLE 'request.resource.attr.tagNames'."
+    },
+    "membership/in/negated-function-of-missing-to-one-over-relation": {
+      "status": "unsupported",
+      "reason": "Unsupported in operand combination: EXPRESSION upperAscii() / VARIABLE 'request.resource.attr.mainCategory.subNames'."
+    },
+    "membership/in/number-list-in-scalar-list": {
+      "status": "unsupported",
+      "reason": "A list attribute as the member of in is not supported: CEL compares the whole list with each element."
+    },
+    "null/equals/to-one-relation-against-null": {
+      "status": "unsupported",
+      "reason": "The corpus mapping declares no R.attr.parent, so translation refuses the unmapped attribute."
+    },
+    "null/has/flat-list-empty": {
+      "status": "unsupported",
+      "reason": "Has(request.resource.attr.tagNames) tests a relation: a presence test over one has no JPA Criteria form that matches what the caller sends for it."
+    },
+    "null/has/negated-flat-list-empty": {
+      "status": "unsupported",
+      "reason": "Has(request.resource.attr.tagNames) tests a relation: a presence test over one has no JPA Criteria form that matches what the caller sends for it."
+    },
+    "null/has/negated-nested-collection": {
+      "status": "unsupported",
+      "reason": "Has(request.resource.attr.tags) tests a relation: a presence test over one has no JPA Criteria form that matches what the caller sends for it."
+    },
+    "null/has/unknown-key-beneath-map": {
+      "status": "unsupported",
+      "reason": "The corpus mapping declares no R.attr.obj.aString, so translation refuses the unmapped attribute."
+    },
     "null/in/error-or-boolean-in-list-with-null": {
       "status": "unsupported",
       "reason": "`in` is lowered only with a mapped attribute as its needle; a computed needle (or()) has no SQL value to test against the list."
@@ -174,6 +290,10 @@
     "null/in/ternary-with-error-branch-in-list-with-null": {
       "status": "unsupported",
       "reason": "`in` is lowered only with a mapped attribute as its needle; a computed needle (size()) has no SQL value to test against the list."
+    },
+    "null/not-equals/to-one-relation-against-string": {
+      "status": "unsupported",
+      "reason": "The corpus mapping declares no R.attr.stepParent, so translation refuses the unmapped attribute."
     },
     "principal/all/left-unresolved-in-ternary-branch": {
       "status": "unsupported",
@@ -231,9 +351,37 @@
       "status": "unsupported",
       "reason": "JPA Criteria has no RE2 predicate, so matches() lowers to LIKE only where LIKE can spell the pattern exactly; \\b has no LIKE spelling and is refused (register an OperatorFunction for matches to use a database regex)."
     },
+    "relation/equals/negated-to-one-chain-field": {
+      "status": "unsupported",
+      "reason": "The corpus mapping declares no R.attr.mainCategory.name, so translation refuses the unmapped attribute."
+    },
+    "relation/greater-than/negated-ordering-through-to-one-chain": {
+      "status": "unsupported",
+      "reason": "The corpus mapping declares no R.attr.mainCategory.name, so translation refuses the unmapped attribute."
+    },
+    "relation/in/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "The corpus mapping declares no R.attr.categories.name, so translation refuses the unmapped attribute."
+    },
+    "relation/not-equals/to-many-field-by-to-one-path-in-expression": {
+      "status": "unsupported",
+      "reason": "The corpus mapping declares no R.attr.mainCategory.name, so translation refuses the unmapped attribute."
+    },
+    "relation/starts-with/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "The corpus mapping declares no R.attr.categories.name, so translation refuses the unmapped attribute."
+    },
+    "size/greater-than/concatenated-list-with-literal": {
+      "status": "unsupported",
+      "reason": "Unsupported size() expression: size() argument must be a collection attribute or filter(...), got EXPRESSION add()."
+    },
     "size/greater-than/map-projection": {
       "status": "unsupported",
       "reason": "size() takes a collection attribute or a filter(); a map() projection is refused, since its body is evaluated per element and one erroring element (b6's unnamed tag) makes the count an error."
+    },
+    "size/greater-than/timestamp-attribute-length": {
+      "status": "unsupported",
+      "reason": "Size() of a timestamp column is not supported: CEL measures the string the PDP received, which the column does not keep."
     },
     "string/concatenate/negated-null-principal-attribute": {
       "status": "unsupported",
@@ -243,6 +391,18 @@
       "status": "unsupported",
       "reason": "A needle holding a NUL character is refused on every store: PostgreSQL text cannot hold one, so binding it errors, and MySQL's LIKE stops reading the pattern at it."
     },
+    "string/equals/nul-in-literal-list": {
+      "status": "unsupported",
+      "reason": "A string constant holding a NUL character is not supported: PostgreSQL text cannot hold one."
+    },
+    "string/equals/nul-literal": {
+      "status": "unsupported",
+      "reason": "A string constant holding a NUL character is not supported: PostgreSQL text cannot hold one."
+    },
+    "timestamp/equals/bare-attribute-against-another-spelling": {
+      "status": "unsupported",
+      "reason": "A timestamp column compared with a string is not supported: without timestamp() CEL compares the strings the PDP received."
+    },
     "timestamp/equals/bare-attribute-against-timestamp-literal": {
       "status": "unsupported",
       "reason": "A bare attribute compared with timestamp() is refused: CEL sees the attribute as its RFC 3339 string, which never equals a timestamp, and a JPA timestamp path compares instants."
@@ -250,6 +410,14 @@
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "Bare temporal comparison cannot preserve CEL string equality; use timestamp() explicitly"
+    },
+    "timestamp/greater-than/shifted-past-year-9999": {
+      "status": "unsupported",
+      "reason": "Timestamp() + duration() compared with a timestamp whose solved bound leaves CEL's timestamp range (years 1 to 9999)."
+    },
+    "timestamp/less-than/bare-attribute-string-order": {
+      "status": "unsupported",
+      "reason": "A timestamp column compared with a string is not supported: without timestamp() CEL compares the strings the PDP received."
     },
     "timestamp/not-equals/bare-attribute-against-timestamp-literal": {
       "status": "unsupported",

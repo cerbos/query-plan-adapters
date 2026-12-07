@@ -1,0 +1,49 @@
+{
+  "allowed": [],
+  "degenerateReason": "Every seed sends tagNames, so the negation denies every seed. A store that does not index an empty list grants those rows.",
+  "id": "null/has/negated-flat-list-empty",
+  "intent": "!has(tagNames): absence of a flat list attribute; rows with an empty list still have it.",
+  "oracle": "empty",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.tagNames"
+                }
+              ],
+              "operator": "has"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "null/has/negated-flat-list-empty",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!has(R.attr.tagNames)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A store that does not index an empty array reads the empty list as a missing field and grants those rows."
+}

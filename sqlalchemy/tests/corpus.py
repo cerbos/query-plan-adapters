@@ -43,7 +43,9 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    cast,
     literal,
+    null,
     select,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -575,6 +577,7 @@ ATTRIBUTE_NULL_REPRESENTATION = {
     "request.resource.attr.aString": "omitted",
     "request.resource.attr.aNumber": "omitted",
     "request.resource.attr.obj.inner": "omitted",
+    "request.resource.attr.obj.aString": "omitted",
     "request.resource.attr.aOptionalString": "omitted",
     "request.resource.attr.aDouble": "omitted",
     "request.resource.attr.scope": "omitted",
@@ -601,6 +604,29 @@ ATTRIBUTE_NULL_REPRESENTATION = {
     "request.resource.attr.owner": "explicit",
     "request.resource.attr.coOwner": "explicit",
 }
+
+
+class _ToOneRow:
+    """A to-one relation (`parent`, `stepParent`, `peer`) read whole: a map, stored as a row.
+
+    A macro or `in` over it ranges over the keys of a map, and SQL cannot read which
+    of a row's columns are non-NULL as those keys, so the overrides refuse it.
+    """
+
+    def __repr__(self) -> str:  # pragma: no cover - diagnostics only
+        return "_ToOneRow(parent)"
+
+
+PARENT = _ToOneRow()
+STEP_PARENT = _ToOneRow()
+PEER = _ToOneRow()
+
+
+class _FieldOfList:
+    """`categories.name`: a field of a list, which CEL rejects; nothing lowers it."""
+
+
+CATEGORY_FIELD = _FieldOfList()
 
 
 _PEER = aliased(AdvResource, name="peer")
@@ -631,11 +657,16 @@ _PEER_ATTRS = {
 #: What a caller writes when the model's columns and relationships carry the attribute
 #: names: only what inference cannot read. Everything else in a plan, lambda variables
 #: included, resolves through AdvResource's mapping.
+# `obj` holds no `aString` on any row: a column no row carries.
+NO_ROW_CARRIES = cast(null(), _STRING)
+
 ATTR_MAP = {
     # Attributes that alias another column, or have no column of their own name.
     "request.resource.attr.owner": AdvResource.a_optional_string,
     "request.resource.attr.coOwner": AdvResource.scope,
     "request.resource.attr.obj.inner": AdvResource.a_string,
+    "request.resource.attr.obj.aString": NO_ROW_CARRIES,
+    "request.resource.attr.peer": PEER,
     # A list of strings: the relationship, then the member column.
     "request.resource.attr.tagNames": related(AdvResource.tags, AdvTag.name),
     "request.resource.attr.mainCategory.subNames": related(
@@ -700,20 +731,6 @@ MAIN_SUBNAMES = Relation(
 )
 
 
-class _ToOneRow:
-    """The to-one `parent` read whole: a map-valued attribute, stored as a row.
-
-    A macro or `in` over it ranges over the keys of a map, and SQL cannot read which
-    of a row's columns are non-NULL as those keys, so the overrides refuse it.
-    """
-
-    def __repr__(self) -> str:  # pragma: no cover - diagnostics only
-        return "_ToOneRow(parent)"
-
-
-PARENT = _ToOneRow()
-
-
 def _parent_scalar(column):
     """One scalar of the to-one `parent`, as a correlated scalar subquery."""
     # A missing parent gives NULL, which stays excluded under negation too, so no
@@ -769,6 +786,7 @@ DECLARED_ATTR_MAP = {
     "request.resource.attr.updatedAt": AdvResource.updated_at,
     # Not a real nested column; aliases aString for comparison/equals/nested-map-member.
     "request.resource.attr.obj.inner": AdvResource.a_string,
+    "request.resource.attr.obj.aString": NO_ROW_CARRIES,
     # The real to-one chain (`relation/*` cases), as correlated scalar subqueries.
     # Read whole, the parent is a map; a macro over its keys is refused.
     "request.resource.attr.parent": PARENT,
@@ -785,6 +803,8 @@ DECLARED_ATTR_MAP = {
         AdvInner.a_optional_string
     ),
     **_PEER_ATTRS,
+    "request.resource.attr.stepParent": STEP_PARENT,
+    "request.resource.attr.peer": PEER,
     "request.resource.attr.stepParent.aBool": _step_parent_scalar(AdvParent.a_bool),
     "request.resource.attr.stepParent.aString": _step_parent_scalar(AdvParent.a_string),
     "request.resource.attr.stepParent.aNumber": _step_parent_scalar(AdvParent.a_number),
@@ -801,6 +821,7 @@ DECLARED_ATTR_MAP = {
     "t.id": AdvTag.tag_id,
     "t.name": AdvTag.name,
     "request.resource.attr.categories": CATEGORIES,
+    "request.resource.attr.categories.name": CATEGORY_FIELD,
     "c": CATEGORIES,
     # Only relation/or/two-hops-or-collection-exists reads the category's own name.
     "c.name": AdvCategory.name,
@@ -815,6 +836,9 @@ DECLARED_ATTR_MAP = {
     "k": literal(None, String),
     "request.resource.attr.mainCategory.subCategories": MAIN_SUB,
     "request.resource.attr.mainCategory.subNames": MAIN_SUBNAMES,
+    "request.resource.attr.mainCategory.name": related(
+        AdvResource.main_category, AdvCategory.name
+    ),
 }
 
 

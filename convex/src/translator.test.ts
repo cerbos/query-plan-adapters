@@ -553,6 +553,9 @@ describe("omitted: an undeclared entry is nullable", () => {
       ]),
     );
 
+    const bigintAsString = (_key: string, value: ConvexValue) =>
+      isBigint(value) ? `${value}n` : value;
+
     const pushedDown = (result: QueryPlanToConvexResult) => {
       const half = engineHalf(result);
 
@@ -567,8 +570,8 @@ describe("omitted: an undeclared entry is nullable", () => {
 
         return (
           declaredResult.path !== result.path ||
-          JSON.stringify(pushedDown(declaredResult)) !==
-            JSON.stringify(pushedDown(result))
+          JSON.stringify(pushedDown(declaredResult), bigintAsString) !==
+            JSON.stringify(pushedDown(result), bigintAsString)
         );
       })
       .map(({ id }) => id);
@@ -634,6 +637,15 @@ describe("an ordering against a value of another type, on a non-nullable field",
     return value === undefined ? "undefined" : "object";
   };
 
+  // Convex orders float64 by IEEE-754 totalOrder, so -0 sorts below 0 and NaN above Infinity.
+  const totalOrder = (n: number): bigint => {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, n);
+    const bits = view.getBigInt64(0);
+
+    return bits < 0n ? bits ^ 0x7fffffffffffffffn : bits;
+  };
+
   const convexCompare = (a: Recorded, b: Recorded): number => {
     const byType =
       CONVEX_TYPE_ORDER.indexOf(convexType(a)) -
@@ -645,8 +657,18 @@ describe("an ordering against a value of another type, on a non-nullable field",
       return a.byteLength - b.byteLength;
     }
 
-    if ((isNumber(a) || isBigint(a)) && (isNumber(b) || isBigint(b))) {
-      return a < b ? -1 : a > b ? 1 : 0;
+    if (isNumber(a) && isNumber(b)) return totalOrder(a) < totalOrder(b) ? -1 : totalOrder(a) > totalOrder(b) ? 1 : 0;
+
+    if (isBigint(a) && isBigint(b)) return a < b ? -1 : a > b ? 1 : 0;
+
+    if (Array.isArray(a) && Array.isArray(b)) {
+      for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        const byElement = convexCompare(a[i], b[i]);
+
+        if (byElement !== 0) return byElement;
+      }
+
+      return a.length - b.length;
     }
 
     if ((isString(a) && isString(b)) || (isBoolean(a) && isBoolean(b))) {
@@ -747,7 +769,7 @@ describe("an ordering against a value of another type, on a non-nullable field",
   });
 
   // Every field value a document could hold for an attribute CEL reads as a scalar.
-  const VALUES = [null, -1, 2, 5, true, false, "", "5", "m", "zzz"];
+  const VALUES = [null, -1, 0, -0, 2, 5, true, false, "", "5", "m", "zzz"];
   const FIELDS = ["aNumber", "aBool", "aString", "owner"];
 
   test("each pushed ordering: Convex's answer is CEL's for a field of every type", () => {
@@ -817,7 +839,7 @@ describe("an ordering against a value of another type, on a non-nullable field",
       const emitted = recordFilter(id, filter);
 
       return FIELDS.flatMap((field) =>
-        [...VALUES, 0n, 2n, 5n].flatMap((value) => {
+        [...VALUES, NaN, 0n, 2n, 5n].flatMap((value) => {
           const doc = { aNumber: 3, aBool: true, aString: "s", owner: "o", [field]: value } satisfies GenericDocument;
           const cel = evaluate(condition, { doc, mapper: NON_NULLABLE, bindings: {}, nullIsMissing: false }) === true;
           const convex = convexEvaluate(emitted, doc) === true;
@@ -830,6 +852,79 @@ describe("an ordering against a value of another type, on a non-nullable field",
     });
 
     expect(disagreements).toEqual([]);
+  });
+
+  test("an integral literal beyond int64 reaches Convex as a float64 only", () => {
+    const result = queryPlanToConvex({
+      queryPlan: plan({
+        operator: "in",
+        operands: [{ name: "request.resource.attr.aNumber" }, { value: [-9.5e18, 2] }],
+      }),
+      mapper: NON_NULLABLE,
+      allowPostFilter: true,
+      nullAttributeRepresentation: "explicit",
+    });
+
+    const literals = (node: Recorded): Recorded[] =>
+      isRecordedNode(node) ? node.args.flatMap(literals) : [node];
+
+    const outOfRange = literals(recordFilter("in", engineHalf(result)!)).filter(
+      (value) => isBigint(value) && (value < -(2n ** 63n) || value >= 2n ** 63n),
+    );
+
+    expect(outOfRange).toEqual([]);
+  });
+
+  // KIND 3. Corpus gap: `double(R.attr.aOptionalString) > 0.0` over seeds holding Go float spellings
+  // JavaScript's Number() does not read. The allowed set is Cerbos 0.58.0's check(). Delete when
+  // those seeds land.
+  test("Corpus gap. double() reads a string as Go's strconv.ParseFloat does", () => {
+    const allowed = ["1_000", "inf", "Infinity", "+Inf", "0x1p4", "0X1P-2", "0x1.8p1", "0x_1p0", ".5", "5.", "1E5", "1_0.5", "1.5_0", "1e1_0", "0_1", "infinity", "iNf", "00012", "0x1p4_0"];
+    const denied = ["-INF", "nan", "NaN", "0x10", "1e400", "_1", "1__0", "1_", " 1", "+nan"];
+
+    const result = queryPlanToConvex({
+      queryPlan: plan({
+        operator: "gt",
+        operands: [
+          { operator: "double", operands: [{ name: "request.resource.attr.aOptionalString" }] },
+          { value: 0 },
+        ],
+      }),
+      mapper: MAPPER,
+      allowPostFilter: true,
+      nullAttributeRepresentation: "explicit",
+    });
+
+    const granted = (s: string) =>
+      result.kind === PlanKind.CONDITIONAL && result.path !== "db" && result.postFilter({ aOptionalString: s });
+
+    expect([...allowed, ...denied].filter(granted)).toEqual(allowed);
+  });
+
+  // KIND 3. Corpus gap: the corpus covers `size() + 2^53` and `int() == 2^53 + 1`
+  // (arithmetic/add/size-plus-int-past-2-53, cast/int/literal-past-double-precision); `%` and `in`
+  // beside an int have no case.
+  test("Corpus gap. An int literal at or past 2^53 beside a certain int is refused", () => {
+    const size: Value = { operator: "size", operands: [{ name: "request.resource.attr.aString" }] };
+
+    const conditions: Value[] = [
+      { operator: "eq", operands: [{ operator: "add", operands: [size, { value: 2 ** 53 }] }, { value: 2 ** 53 + 2 }] },
+      { operator: "eq", operands: [size, { value: -(2 ** 53) }] },
+      { operator: "eq", operands: [{ operator: "mod", operands: [{ value: 2 ** 63 }, size] }, { value: 0 }] },
+      { operator: "in", operands: [size, { value: [1, 2 ** 60] }] },
+    ];
+
+    const refused = conditions.filter((condition) => {
+      try {
+        queryPlanToConvex({ queryPlan: plan(condition), mapper: MAPPER, allowPostFilter: true, nullAttributeRepresentation: "explicit" });
+
+        return false;
+      } catch (error) {
+        return error instanceof UnsupportedQueryPlanError;
+      }
+    });
+
+    expect(refused).toHaveLength(conditions.length);
   });
 });
 

@@ -1786,6 +1786,99 @@
         "tags": []
       },
       "id": "n1"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aDouble": 48.3,
+        "aNumber": 48,
+        "aNumberList": [
+          -0.0
+        ],
+        "aOptionalString": "set",
+        "aString": "negzero",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "negzero"
+        },
+        "owner": "set",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "o1"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aDouble": 9007199254740992,
+        "aNumber": 49,
+        "aNumberList": [],
+        "aOptionalString": "set",
+        "aString": "pow53",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "pow53"
+        },
+        "owner": "set",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "o2"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aDouble": 50.3,
+        "aNumber": 50,
+        "aNumberList": [],
+        "aOptionalString": "set",
+        "aString": "maxtime",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "maxtime"
+        },
+        "owner": "set",
+        "tagNames": [],
+        "tags": [],
+        "updatedAt": "9999-12-31T23:59:59Z"
+      },
+      "id": "o3"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aDouble": 51.3,
+        "aNumber": 51,
+        "aNumberList": [
+          null
+        ],
+        "aOptionalString": "set",
+        "aString": "nullonly",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "nullonly"
+        },
+        "owner": "set",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "o4"
     }
   ]
 }

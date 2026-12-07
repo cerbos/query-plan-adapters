@@ -8,6 +8,26 @@
 
 - **Breaking:** the `@cerbos/core` peer range is `^0.33.0`; 0.32 is dropped. No CI job ran 0.32, and every current `@cerbos/http` and `@cerbos/grpc` release depends on `@cerbos/core` 0.33, a copy the adapter must share.
 
+- Fixed an over-grant in the post-filter: timestamp arithmetic that leaves years 1 to 9999
+  (`timestamp(x) + duration("2562047h")`) is now an error, as in CEL, instead of a timestamp that
+  compares unequal to everything under `!=` or a negation.
+
+- The post-filter's `double()` of a string now reads what CEL reads (Go's `strconv.ParseFloat`):
+  `NaN`, `Inf` and `Infinity` in any case, hexadecimal floats (`0x1p-2`) and digit-separating
+  underscores (`1_000`). It used to treat these as errors and deny the record. `double()` of a
+  NaN or infinite double now returns it unchanged.
+
+- A whole-number literal between 2^63 and 2^64 (`x > 1e19`) is refused with
+  `UnsupportedOperatorError`, or left to the post-filter, instead of reaching Chroma, which
+  rejects it and fails the whole query. An `in` list holding a whole number Chroma reads as a
+  float beside ones it reads as integers (`x in [0, 1e21]`) is split in two, since Chroma rejects
+  a mixed list.
+
+- **Breaking:** a whole-number literal at or past 2^53 in magnitude is refused beside an int
+  (`int()`, `size()`, int arithmetic) or a key declared `numericType: "integer"`. The plan carries
+  every number as a double, so `int(x) != 9007199254740993` arrives as `!= 9007199254740992`, and
+  a value of exactly 2^53 would be granted where CEL denies it.
+
 ## v0.3.0
 
 - Translates `hasAll`, `hasAny`, `hasOnly` and `hasExactly` (CEL list functions from Cerbos

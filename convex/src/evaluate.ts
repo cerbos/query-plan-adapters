@@ -755,7 +755,32 @@ const validateStringConversion = ({ operands }: PlanExpression): void => {
   }
 };
 
-const validateModulo = ({ operands }: PlanExpression): void => {
+const isImpreciseInt = (value: PlanExpressionValue["value"]): boolean =>
+  isNumber(value) && Number.isInteger(value) && Math.abs(value) >= 2 ** 53;
+
+/**
+ * The plan ships every number as a double, so past 2^53 it cannot say which int the policy wrote:
+ * `9007199254740993` arrives as 2^53. Beside a certain int the literal is an int, and refused.
+ */
+const validateIntLiteralPrecision = ({ operands }: PlanExpression): void => {
+  const imprecise = operands.some(
+    (operand) =>
+      isValue(operand) &&
+      (isImpreciseInt(operand.value) || (Array.isArray(operand.value) && operand.value.some(isImpreciseInt))),
+  );
+
+  if (imprecise && operands.some(isIntExpression)) {
+    throw new UnsupportedQueryPlanError(
+      "an int literal at or past 2^53 beside an int: the plan carries it as a double, which " +
+        "cannot say which int the policy wrote",
+    );
+  }
+};
+
+const validateModulo = (expression: PlanExpression): void => {
+  validateIntLiteralPrecision(expression);
+  const { operands } = expression;
+
   if (!operands.every((op) => isVariable(op) || isIntOperand(op))) {
     throw new UnsupportedQueryPlanError(
       "modulo requires int operands, and the plan does not carry the numeric type of this one: " +
@@ -789,7 +814,10 @@ const hasUntypedNumericType = (operand: PlanExpressionOperand): boolean => {
     : true;
 };
 
-const validateIntArithmetic = ({ operands }: PlanExpression): void => {
+const validateIntArithmetic = (expression: PlanExpression): void => {
+  validateIntLiteralPrecision(expression);
+  const { operands } = expression;
+
   if (operands.some(isIntExpression) && operands.some(hasUntypedNumericType)) {
     throw new UnsupportedQueryPlanError(
       "arithmetic between a certain int and an operand whose int or double type the plan does " +
@@ -902,12 +930,12 @@ const OPERATORS = {
     },
   },
 
-  eq: { evaluate: comparison },
-  ne: { evaluate: comparison },
-  lt: { evaluate: comparison },
-  le: { evaluate: comparison },
-  gt: { evaluate: comparison },
-  ge: { evaluate: comparison },
+  eq: { evaluate: comparison, validate: validateIntLiteralPrecision },
+  ne: { evaluate: comparison, validate: validateIntLiteralPrecision },
+  lt: { evaluate: comparison, validate: validateIntLiteralPrecision },
+  le: { evaluate: comparison, validate: validateIntLiteralPrecision },
+  gt: { evaluate: comparison, validate: validateIntLiteralPrecision },
+  ge: { evaluate: comparison, validate: validateIntLiteralPrecision },
 
   in: {
     evaluate: (call) => {
@@ -928,6 +956,7 @@ const OPERATORS = {
 
       return EVALUATION_ERROR;
     },
+    validate: validateIntLiteralPrecision,
   },
 
   contains: {
