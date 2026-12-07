@@ -681,10 +681,32 @@ def _upper_ascii(value: Any, _: Any) -> Any:
         raise UnsupportedPlanError(
             "upperAscii() needs a string attribute or literal as its receiver"
         )
-    result: Any = value
-    for ch in _ASCII_LOWER:
-        result = func.replace(result, ch, ch.upper(), type_=String)
-    return type_coerce(result, _UpperAsciiString(value))
+    return type_coerce(_AsciiUpper(value), _UpperAsciiString(value))
+
+
+class _AsciiUpper(FunctionElement):
+    """``a``-``z`` replaced by ``A``-``Z``, every other character kept.
+
+    SQLite before 3.46 overflows its parser stack on 26 nested ``REPLACE`` calls under a
+    subquery, so SQLite uses its ASCII-only ``upper()``. An ICU build folds more than
+    ASCII there, which the probe turns into NULL.
+    """
+
+    name = "cerbos_ascii_upper"
+    type = String()
+    inherit_cache = True
+
+
+@compiles(_AsciiUpper)
+def _ascii_upper(element, compiler, **kw):
+    (value,) = element.clauses.clauses
+    return compiler.process(_replace_ascii_letters(value, _ASCII_LOWER), **kw)
+
+
+@compiles(_AsciiUpper, "sqlite")
+def _sqlite_ascii_upper(element, compiler, **kw):
+    value = compiler.process(element.clauses, **kw)
+    return f"CASE WHEN upper('\u00e9') = '\u00e9' THEN upper({value}) END"
 
 
 def _replace_ascii_letters(value: Any, letters: str) -> Any:

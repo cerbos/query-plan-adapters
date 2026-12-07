@@ -573,13 +573,13 @@ recorded in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 93 / 114 |
-| adversarial | 454 / 621 |
+| extended | 94 / 120 |
+| adversarial | 495 / 710 |
 
-Every case that does not pass is either refused with `UnsupportedPlanError` (81 cases) or is
+Every case that does not pass is either refused with `UnsupportedPlanError` (227 cases) or is
 skipped because its golden file records a planner divergence, which no adapter can pass and the
-harness does not compare. Under 0.58.0 those are three extended cases and four adversarial cases:
-`arithmetic/add/int-literal-plus-constant` and
+harness does not compare. Under 0.58.0 those are three extended cases and eleven adversarial
+cases, among them `arithmetic/add/int-literal-plus-constant` and
 `arithmetic/add/int-literal-negated` (the planner drops the int type of the literal in
 `R.attr.x + 1`, while `check()` has no double + int overload and denies every row, so write `1.0`),
 three

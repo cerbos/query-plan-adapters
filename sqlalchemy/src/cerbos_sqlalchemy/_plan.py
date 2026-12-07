@@ -253,6 +253,28 @@ def _reads_variable(operand: Operand, variable_name: str) -> bool:
     return False
 
 
+def _holds_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\0" in value
+    if isinstance(value, list):
+        return any(_holds_nul(member) for member in value)
+    if isinstance(value, dict):
+        return any(_holds_nul(k) or _holds_nul(v) for k, v in value.items())
+    return False
+
+
+def assert_no_nul_strings(operand: Operand) -> None:
+    """PostgreSQL text cannot hold a NUL character, so binding one fails the query."""
+    if isinstance(operand, Value) and _holds_nul(operand.value):
+        raise UnsupportedPlanError(
+            "a string constant holding a NUL character: PostgreSQL text cannot hold "
+            "one, so binding it fails the query"
+        )
+    if isinstance(operand, Expr):
+        for child in operand.operands:
+            assert_no_nul_strings(child)
+
+
 def assert_no_same_collection_correlation(
     operand: Operand, enclosing: tuple[tuple[str, str], ...] = ()
 ) -> None:

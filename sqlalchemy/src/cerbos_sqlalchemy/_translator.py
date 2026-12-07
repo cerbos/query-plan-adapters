@@ -6,6 +6,7 @@
 This module routes operands to operators. Operator semantics live in ``_operators``.
 """
 
+import math
 from collections.abc import Callable
 from typing import Any, NoReturn
 
@@ -447,13 +448,18 @@ class Translator:
                 if isinstance(part, Value) and not isinstance(part.value, list):
                     raise UnsupportedPlanError("in requires a list on its right")
             guards = self._element_guards((needle,))
-            membership = or_(
-                *(
+            parts = [
+                _as_sql_boolean(
                     require_boolean(
                         self.predicate(Expr("in", (needle, part))), "'in' operand"
                     )
-                    for part in haystack.operands
                 )
+                for part in haystack.operands
+            ]
+            # A + B errors when either list does, which a true membership in the other
+            # must not hide.
+            membership = case(
+                (or_(*(is_null(part) for part in parts)), null()), else_=or_(*parts)
             )
             return case((and_(*guards), membership)) if guards else membership
         return None
@@ -918,6 +924,7 @@ class Translator:
         if folded is not None:
             return folded
 
+        _require_exact_int_literals(operator, operands)
         if operator in ("eq", "ne", "lt", "le", "gt", "ge"):
             lookup = self._map_literal_lookup(operator, operands)
             if lookup is not None:
@@ -961,9 +968,13 @@ class Translator:
         if len(operands) == 2 and has_nested_expression:
             left = self._resolve(operands[0])
             right = self._resolve(operands[1])
-            return _error_needle_unknown(
-                operator, operands, left, self._apply(operator, left, right)
+            plain = self._apply(operator, left, right)
+            explicit_null = self._explicit_null_beside_expression(
+                operator, operands, (left, right), plain
             )
+            if explicit_null is not None:
+                return explicit_null
+            return _error_needle_unknown(operator, operands, left, plain)
 
         if len(operands) != 2:
             raise UnsupportedPlanError(f"{operator} with {len(operands)} operands")
@@ -1026,6 +1037,36 @@ class Translator:
         if self._is_omitted_null(name):
             return is_not_null(column)
         return true()
+
+    def _explicit_null_beside_expression(
+        self,
+        operator: str,
+        operands: tuple[Operand, ...],
+        resolved: tuple[Any, Any],
+        plain: Any,
+    ) -> Any:
+        """``==``/``!=`` of an explicit-null attribute and an expression CEL never
+        evaluates to null: a NULL expression is an error, a NULL attribute is null."""
+        if operator not in ("eq", "ne"):
+            return None
+        for side in (0, 1):
+            variable, expression = operands[side], operands[1 - side]
+            column, value = resolved[side], resolved[1 - side]
+            if (
+                isinstance(variable, Variable)
+                and self._is_explicit_null(variable.name)
+                and isinstance(expression, Expr)
+                and (
+                    _never_null(expression)
+                    or expression.operator in ("add", "sub", "mult", "div", "mod")
+                )
+            ):
+                return case(
+                    (is_null(value), _unknown()),
+                    (is_null(column), true() if operator == "ne" else false()),
+                    else_=_as_sql_boolean(plain),
+                )
+        return None
 
     def _with_null_conventions(
         self,
@@ -1121,6 +1162,31 @@ def _int_typed(operand: Operand) -> bool:
         and any(_int_typed(o) for o in operand.operands)
         and all(_int_typed(o) or _small_whole(o) for o in operand.operands)
     )
+
+
+def _past_exact_int(value: Any) -> bool:
+    if isinstance(value, list):
+        return any(_past_exact_int(member) for member in value)
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and float(value).is_integer()
+        and abs(value) >= 2**53
+    )
+
+
+def _require_exact_int_literals(operator: str, operands: tuple[Operand, ...]) -> None:
+    """A whole literal past 2^53 may already have lost its value on the way into the plan."""
+    if operator not in _ORDERING_AND_EQUALITY and operator != "in":
+        return
+    if any(_int_typed(o) for o in operands) and any(
+        isinstance(o, Value) and _past_exact_int(o.value) for o in operands
+    ):
+        raise UnsupportedPlanError(
+            f"{operator} compares a CEL int with a whole literal past 2^53, which a "
+            "double cannot hold exactly"
+        )
 
 
 def _require_int_arithmetic_lowerable(

@@ -9,6 +9,12 @@
 - **Breaking:** arithmetic over `size()` was lowered as double arithmetic, while CEL's `size()` is an int: `!(size(R.attr.s) / 2 == 2)` granted rows of length 5 (CEL truncates to 2), `size(R.attr.s) * 1000000000000000000 > 0` granted rows past int64 (CEL errors), and `!(size(R.attr.s) + R.attr.n > 0)` granted rows where CEL has no int + double overload. Only `+` and `-` with whole constants or another `size()` still translate; the rest is refused with `UnsupportedPlanError`.
 - `relation_overrides()`: a macro body testing membership in a ternary of lists, such as `R.attr.tags.all(t, "x" in (R.attr.aBool ? ["x"] : []))`, raised `AttributeError`. Membership in a value position now translates as it does in a condition.
 - Division of a column by a to-one attribute (`R.attr.aDouble / R.attr.parent.aNumber`) raised `AttributeError` from SQLAlchemy's expression comparison. It is now refused with `UnsupportedPlanError`, as division by any other column is.
+- **Breaking:** inference read a field past a to-many relationship (`R.attr.categories.name`) as a correlated scalar over any one related row, so `"business" in R.attr.categories.name` granted rows CEL denies (a list has no fields). It is now refused with `UnsupportedPlanError`; map the attribute with `related()` to read the column as a list.
+- Membership in a list concatenation (`x in (R.attr.a + R.attr.b)`) matched in one operand while the other was missing, which CEL denies as an error. The membership is now UNKNOWN when either operand is.
+- `==` and `!=` between an attribute declared `explicit` and an expression such as `"" + R.attr.owner` denied rows whose attribute is null, where CEL compares `null` with the string. A NULL attribute now compares as `null`, and a NULL expression stays an error.
+- SQLite before 3.46: `upperAscii()` compared with a column inside a relation subquery overflowed the parser stack with its 26 nested `REPLACE` calls. SQLite now uses its ASCII-only `upper()`, guarded to NULL on a build whose `upper()` folds more than ASCII.
+- **Breaking:** a whole-number literal of 2^53 or more compared with a CEL int (`size()`, or `+`/`-` over one) is refused with `UnsupportedPlanError`: the plan carries it as a double, which may already have lost its value.
+- **Breaking:** a string constant holding a NUL character is refused with `UnsupportedPlanError` on every database: PostgreSQL text cannot hold one, so binding it failed the query.
 
 ## v0.7.1
 
