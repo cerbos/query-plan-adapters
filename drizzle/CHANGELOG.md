@@ -2,10 +2,14 @@
 
 ## Unreleased
 
+- Fixed an over-grant: a timestamp attribute shifted by a duration and compared with a literal (`!(timestamp(R.attr.updatedAt) + duration("48h") < timestamp("2000-01-01T00:00:00Z"))`) matched rows whose shift passes year 9999, which CEL raises on. The comparison now requires the shift to stay in range under either polarity.
+- Fixed an over-grant: CEL int arithmetic that leaves int64 (`int(R.attr.aNumber) * 4503599627370496 > 0`) is now NULL, as CEL raises, where SQL widened or wrapped it.
+- Fixed an under-grant: a whole-list comparison over indexed storage (`R.attr.aNumberList != [0.0]`) treated an explicit null list, or any non-list value, as unknown. CEL compares it unequal.
+- **Breaking:** refuses a string literal holding NUL on every store (PostgreSQL failed the query), `size()` of a `valueType: "timestamp"` attribute, and a to-one relation with no default `field` read as a value (it threw a plain `Error`).
 - **Breaking:** the `@cerbos/core` peer range is `^0.33.0`; 0.32 is dropped. No CI job ran 0.32, and every current `@cerbos/http` and `@cerbos/grpc` release depends on `@cerbos/core` 0.33, a copy the adapter must share.
 - **Breaking:** a field selected from a to-many relation outside the `exists()`/`all()` that iterates it (`"x" in R.attr.categories.name`, `R.attr.categories.name.startsWith("b")`, `R.attr.categories.name == "x"`) now throws `UnsupportedQueryPlanError`. CEL reads `.name` of a list as an error that denies every row, and the adapter read it as "any element": an over-grant.
 - **Breaking:** a list reached through a to-many relation compared with a list literal (`R.attr.mainCategory.subNames != ["finance"]`) now throws `UnsupportedQueryPlanError`. The literal was dropped and the comparison read as "has any element", so `!=` allowed rows whose list equals the literal.
-- **Breaking:** a `valueType: "timestamp"` attribute on a PostgreSQL or MySQL timestamp column compared with a value without `timestamp()` (`R.attr.createdAt == "2024-06-01T00:00:00.000Z"`) now throws `UnsupportedQueryPlanError`. CEL compares the attribute as a string, and the column compared instants, so another spelling of the same instant matched: an over-grant.
+- **Breaking:** a `valueType: "timestamp"` attribute compared with a value without `timestamp()` (`R.attr.createdAt == "2024-06-01T00:00:00.000Z"`) now throws `UnsupportedQueryPlanError`. CEL compares the attribute as a string, and the column compared instants, so another spelling of the same instant matched: an over-grant.
 - **Breaking:** a whole number at or past 2^53 compared with, or computed with, a CEL int (`int()`, `size()`, int arithmetic) now throws `UnsupportedQueryPlanError`. The plan carries every number as a double, so `size(R.attr.tags) + 9007199254740993 == 9007199254740994` compared with the rounded literal: an over-grant.
 - An attribute declared `nullAttributeRepresentation: "explicit"` compared by `==` or `!=` with an expression (`R.attr.coOwner != ("" + R.attr.owner)`) now answers a null value as CEL does. The row was denied.
 

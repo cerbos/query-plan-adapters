@@ -166,8 +166,8 @@ const resolveRelationField = (
     }
 
     if (!relation.field) {
-      throw new Error(
-        `Relation mapping for '${reference}' does not define a default field`,
+      throw new UnsupportedQueryPlanError(
+        `Relation mapping for '${reference}' does not define a default field, so the relation cannot be read as a value`,
       );
     }
 

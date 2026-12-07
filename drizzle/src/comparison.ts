@@ -533,17 +533,12 @@ const timestampColumnDigits = (column: AnyColumn): number | undefined => {
   return undefined;
 };
 
-/** A bare attribute typed "timestamp" over a PostgreSQL or MySQL timestamp column. */
+/** A bare attribute typed "timestamp": its column may not hold the spelling the caller sends. */
 const readsNativeInstant = (operand: PlanExpressionOperand, mapper: ResolvedMapper): boolean => {
   if (!isNameOperand(operand)) return false;
   const { mapping } = resolveFieldReference(operand.name, mapper);
 
-  return (
-    isMappingConfig(mapping) &&
-    mapping.valueType === "timestamp" &&
-    mapping.column !== undefined &&
-    timestampColumnDigits(mapping.column) !== undefined
-  );
+  return isMappingConfig(mapping) && mapping.valueType === "timestamp";
 };
 
 /** `timestamp(<field typed "timestamp">)` over a column, with how that column compares instants. */
@@ -961,7 +956,7 @@ export const buildComparisonFilter = (
     ![left, right].some((operand) => isValueOperand(operand) && operand.value === null)
   ) {
     throw new UnsupportedQueryPlanError(
-      "A timestamp attribute compared without timestamp() is a CEL string comparison, which a native timestamp column cannot reproduce: it compares instants, so two spellings of one instant are equal",
+      "A timestamp attribute compared without timestamp() is a CEL string comparison, which a timestamp column cannot reproduce: it keeps the instant, not the spelling the caller sends",
     );
   }
 
@@ -1100,6 +1095,9 @@ export const buildComparisonFilter = (
       const equality = indexedListEquality({
         ...indexed,
         values: listLiteral.value,
+        nullIsValue:
+          (mappingNullRepresentation(resolveFieldReference(listField.name, mapper).mapping) ??
+            options.nullRepresentation) === "explicit",
       });
 
       return withPolarity(equality, (operator === "ne") !== negated);

@@ -123,16 +123,18 @@ export function indexedListSize(column: AnyColumn, indexable: Indexable): SQL {
  * `R.attr.list == [v0, v1, …]` over declared ordered storage: CEL's list equality — the same
  * length, and each position equal under the typed element comparison `indexedEquality` makes. A
  * length mismatch is false before any element is read; with equal lengths every position is in
- * bounds, so each element comparison is definite. A NULL or non-array column stays UNKNOWN.
+ * bounds, so each element comparison is definite. A missing column stays UNKNOWN.
  */
 export function indexedListEquality({
   column,
   indexable,
   values,
+  nullIsValue,
 }: {
   column: AnyColumn;
   indexable: Indexable;
   values: readonly Value[];
+  nullIsValue: boolean;
 }): SQL {
   const scalars = values.map((value): Scalar => {
     if (
@@ -157,7 +159,10 @@ export function indexedListEquality({
   const sameLength = sql`${length} = ${scalars.length}`;
   const equal = elements.length === 0 ? sameLength : and(sameLength, ...elements)!;
 
-  return sql`(case when ${isArray} then ${equal} end)`;
+  // CEL's equality of a list with null or any other non-list is false, not an error.
+  return nullIsValue
+    ? sql`(case when ${column} is null then false when ${isArray} then ${equal} else false end)`
+    : sql`(case when ${column} is null then null when ${isArray} then ${equal} else false end)`;
 }
 
 /**

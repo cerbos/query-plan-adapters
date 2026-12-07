@@ -51,6 +51,7 @@ import {
 } from "./predicates";
 import type { StringMatchOperator } from "./predicates";
 import { compileRegex } from "./regex";
+import { shiftRanges } from "./rewrite";
 import { relationAlias, wrapCombinedRelations, wrapRelationChain, wrapWithRelations } from "./relations";
 import type { BaseMapperEntry, BuildFilterOptions, ResolvedMapper } from "./types";
 import { ARITHMETIC_OPERATORS } from "./arithmetic";
@@ -758,6 +759,16 @@ export const buildFilterFromExpression = (
   options: BuildFilterOptions,
   negated = false,
 ): SQL => {
+  const shiftRange = shiftRanges.get(expression);
+
+  if (shiftRange !== undefined) {
+    shiftRanges.delete(expression);
+    const comparison = buildFilterFromExpression(expression, mapper, options, negated);
+    shiftRanges.set(expression, shiftRange);
+
+    return and(comparison, buildFilterFromExpression(shiftRange, mapper, options))!;
+  }
+
   // Bare variable in boolean position (e.g. `R.attr.aBool` as an and/or/not operand).
   // Routed through wrapRelationChain, not wrapWithRelations: a bare boolean read through a
   // to-one hop must require that hop, or `!R.attr.parent.aBool` returns every parentless row

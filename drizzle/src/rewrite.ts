@@ -302,6 +302,16 @@ const timestampLiteralMilliseconds = (operand: PlanExpressionOperand): number | 
 const timestampLiteral = (milliseconds: number): PlanExpressionOperand =>
   call("timestamp", value(new Date(milliseconds).toISOString()));
 
+const FIRST_INSTANT = Date.parse("0001-01-01T00:00:00.000Z");
+
+const LAST_INSTANT = Date.parse("9999-12-31T23:59:59.999Z");
+
+/**
+ * A comparison moved off a shifted timestamp, with the range its timestamp must stay in: CEL raises
+ * on a shift past year 9999 or before year 1, which denies the row under either polarity.
+ */
+export const shiftRanges = new WeakMap<PlanExpressionOperand, PlanExpressionOperand>();
+
 const MIRRORED = { lt: "gt", le: "ge", gt: "lt", ge: "le", eq: "eq", ne: "ne" } satisfies Record<string, string>;
 
 /** `timestamp(x) + d`, `d + timestamp(x)` or `timestamp(x) - d`, as the timestamp and the shift. */
@@ -350,7 +360,18 @@ const rewriteShiftedTimestamp = (node: ExpressionOperand): PlanExpressionOperand
     const bound = timestampLiteralMilliseconds(other);
 
     if (shifted && bound !== undefined) {
-      return call(operator, shifted.timestamp, timestampLiteral(bound - shifted.shift));
+      const comparison = call(operator, shifted.timestamp, timestampLiteral(bound - shifted.shift));
+
+      if (shifted.shift !== 0) {
+        shiftRanges.set(
+          comparison,
+          shifted.shift > 0
+            ? call("le", shifted.timestamp, timestampLiteral(LAST_INSTANT - shifted.shift))
+            : call("ge", shifted.timestamp, timestampLiteral(FIRST_INSTANT - shifted.shift)),
+        );
+      }
+
+      return comparison;
     }
 
     if (isOperatorCall(side, "timeSince") && side.operands.length === 1) {
