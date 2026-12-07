@@ -10,6 +10,8 @@
   Polars 2.2+.
 - `"key" in m` over a struct column translates as `has(m.key)`, and `== null` / `!= null` on a
   `Datetime` column translate instead of raising `UnsupportedPlanError`.
+- `timestamp()` over a millisecond or microsecond `Datetime` column, and a timestamp literal outside
+  1677 to 2262, translate exactly instead of raising `UnsupportedPlanError`.
 
 ### Fixed
 
@@ -25,3 +27,5 @@
 - A timestamp shifted by a duration past what a nanosecond `Datetime` holds (after 2262 or before
   1677), such as `timestamp(R.attr.createdAt) + duration("2562047h")`, compares exactly instead of
   failing the query with Polars' `InvalidOperationError`.
+- **Breaking:** a field read from a list column outside a macro, such as
+  `R.attr.categories.name == "x"`, raises `UnsupportedPlanError` instead of `KeyError`.

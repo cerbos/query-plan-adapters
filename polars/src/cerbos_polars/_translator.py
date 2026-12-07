@@ -36,6 +36,7 @@ RESOURCE_ID = "request.resource.id"
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 _EXACT_INT = 2**53
+_NANOS_PER = {"ms": 10**6, "us": 10**3, "ns": 1}
 _CEL_TS_MIN = -62135596800 * 10**9
 _CEL_TS_MAX = 253402300799 * 10**9 + 999999999
 
@@ -144,6 +145,26 @@ def _epoch_nanos(op: Op) -> pl.Expr:
         return op.nanos
     assert op.expr is not None
     return op.expr.cast(pl.Datetime("ns", "UTC")).dt.epoch("ns").cast(pl.Int128)
+
+
+def _held_timestamp(nanos: pl.Expr, depth: int) -> Op:
+    """An instant as exact Int128 nanoseconds, and as a nanosecond Datetime where one holds it."""
+    held = (nanos >= _INT64_MIN) & (nanos <= _INT64_MAX)
+    expr = (
+        pl.when(held)
+        .then(nanos)
+        .otherwise(None)
+        .cast(pl.Int64)
+        .cast(pl.Datetime("ns", "UTC"))
+    )
+    return Op(
+        expr,
+        "timestamp",
+        pl.Datetime("ns", "UTC"),
+        depth=depth,
+        unit="ns",
+        nanos=nanos,
+    )
 
 
 def _strict(op: Op) -> Op:
@@ -317,6 +338,10 @@ class Translator:
         op = base
         parent_error: pl.Expr = pl.lit(False)
         for segment in names:
+            if op.kind == "list":
+                raise _refuse(
+                    f"{full}: {segment!r} is read from a list column outside a macro"
+                )
             if op.kind != "map":
                 raise KeyError(
                     f"{full}: {segment!r} is read from a {op.kind}, not a struct column"
@@ -489,6 +514,16 @@ class Translator:
                 .otherwise(_error(other))
             )
         dtype = then.dtype if then.kind != "null" else other.dtype
+        nanos = None
+        if kind == "timestamp" and (then.nanos is not None or other.nanos is not None):
+            nanos = (
+                pl.when(test.is_null())
+                .then(None)
+                .when(test)
+                .then(_epoch_nanos(then))
+                .otherwise(_epoch_nanos(other))
+            )
+            expr = _held_timestamp(nanos, 0).expr
         return Op(
             expr,
             kind,
@@ -499,6 +534,7 @@ class Translator:
             delimiter=then.delimiter,
             unit=then.unit or other.unit,
             intlike=then.intlike and other.intlike,
+            nanos=nanos,
         )
 
     def _op_dyn(self, node: Expr, env, depth) -> Op:
@@ -891,22 +927,7 @@ class Translator:
             .then(None)
             .otherwise(wide)
         )
-        held = (wide >= _INT64_MIN) & (wide <= _INT64_MAX)
-        expr = (
-            pl.when(held)
-            .then(checked)
-            .otherwise(None)
-            .cast(pl.Int64)
-            .cast(pl.Datetime("ns", "UTC"))
-        )
-        return Op(
-            expr,
-            "timestamp",
-            pl.Datetime("ns", "UTC"),
-            depth=_depth(ts, dur),
-            unit="ns",
-            nanos=checked,
-        )
+        return _held_timestamp(checked, _depth(ts, dur))
 
     def _duration_sum(self, a: Op, b: Op, sign: int) -> Op:
         assert a.expr is not None and b.expr is not None
@@ -1097,9 +1118,7 @@ class Translator:
                     unit="ns",
                 )
             if not _INT64_MIN <= nanos <= _INT64_MAX:
-                raise _refuse(
-                    f"timestamp({a.const!r}) is outside the range a nanosecond Polars Datetime holds"
-                )
+                return _held_timestamp(pl.lit(nanos, dtype=pl.Int128), 0)
             return Op(
                 pl.lit(nanos, dtype=pl.Int64).cast(pl.Datetime("ns", "UTC")),
                 "timestamp",
@@ -1114,15 +1133,17 @@ class Translator:
                 expr = expr.dt.replace_time_zone("UTC")
             else:
                 expr = expr.dt.convert_time_zone("UTC")
-            if a.dtype.time_unit != "ns":
-                raise _refuse(
-                    "timestamp() over a Datetime column needs nanosecond precision: CEL "
-                    "timestamps carry nanoseconds, and a coarser column cannot be compared "
-                    "exactly with them"
+            unit = a.dtype.time_unit
+            if unit == "ns":
+                return Op(
+                    expr,
+                    "timestamp",
+                    pl.Datetime("ns", "UTC"),
+                    depth=a.depth,
+                    unit="ns",
                 )
-            return Op(
-                expr, "timestamp", pl.Datetime("ns", "UTC"), depth=a.depth, unit="ns"
-            )
+            nanos = expr.dt.epoch(unit).cast(pl.Int128) * _NANOS_PER[unit]
+            return _held_timestamp(nanos, a.depth)
         if a.kind == "string":
             raise _refuse(
                 "timestamp() over a string column is not translated: store the attribute "
@@ -1163,9 +1184,7 @@ class Translator:
         if a.kind != "timestamp":
             raise _refuse(f"timeSince() of a {a.kind} is not translated")
         assert a.expr is not None
-        wide = pl.lit(self.settings.now_ns, dtype=pl.Int128) - a.expr.cast(
-            pl.Datetime("ns", "UTC")
-        ).dt.epoch("ns").cast(pl.Int128)
+        wide = pl.lit(self.settings.now_ns, dtype=pl.Int128) - _epoch_nanos(a)
         checked = (
             pl.when((wide < _INT64_MIN) | (wide > _INT64_MAX))
             .then(None)

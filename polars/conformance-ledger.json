@@ -1,6 +1,10 @@
 {
   "adapter": "polars",
   "cases": {
+    "arithmetic/add/size-plus-int-past-2-53": {
+      "status": "unsupported",
+      "reason": "An int beside a whole constant of 2^53 or more is refused: the plan carries numbers as doubles, which cannot hold the int literal the policy wrote."
+    },
     "arithmetic/add/ternary-selecting-double-beside-int": {
       "status": "unsupported",
       "reason": "A ternary whose branches are double and int has no single Polars type."
@@ -29,6 +33,10 @@
       "status": "unsupported",
       "reason": "Division by a literal zero: the plan's JSON writes -0.0 as -0, which the HTTP SDK reads as the integer 0, so the infinity's sign cannot be known."
     },
+    "arithmetic/multiply/size-int64-overflow": {
+      "status": "unsupported",
+      "reason": "An int beside a whole constant of 2^53 or more is refused: the plan carries numbers as doubles, which cannot hold the int literal the policy wrote."
+    },
     "cast/double/malformed-string": {
       "status": "unsupported",
       "reason": "double() of a string is not translated: Go's ParseFloat accepts spellings (hex floats, underscores, Inf and NaN words) Polars' parser does not read the same way."
@@ -36,6 +44,10 @@
     "cast/double/negated-malformed-string": {
       "status": "unsupported",
       "reason": "double() of a string is not translated: Go's ParseFloat accepts spellings (hex floats, underscores, Inf and NaN words) Polars' parser does not read the same way."
+    },
+    "cast/int/literal-past-double-precision": {
+      "status": "unsupported",
+      "reason": "An int beside a whole constant of 2^53 or more is refused: the plan carries numbers as doubles, which cannot hold the int literal the policy wrote."
     },
     "cast/int/string-beyond-double-precision": {
       "status": "unsupported",
@@ -61,6 +73,14 @@
       "status": "unsupported",
       "reason": "string() of a double is not translated: CEL formats it as Go does, which Polars' cast to string does not reproduce."
     },
+    "cast/string/integer-column-negative-zero": {
+      "status": "unsupported",
+      "reason": "string() of a double is not translated: CEL formats it as Go does, which Polars' cast to string does not reproduce."
+    },
+    "cast/string/integer-column-past-a-million": {
+      "status": "unsupported",
+      "reason": "string() of a double is not translated: CEL formats it as Go does, which Polars' cast to string does not reproduce."
+    },
     "cast/string/negated-from-integral-ternary": {
       "status": "unsupported",
       "reason": "string() of a double is not translated: CEL formats it as Go does, which Polars' cast to string does not reproduce."
@@ -72,6 +92,14 @@
     "cast/timestamp/negated-malformed-string": {
       "status": "unsupported",
       "reason": "timestamp() over a string column is not translated: store the attribute in a Datetime column."
+    },
+    "cast/timestamp/non-timestamp-string-not-equal": {
+      "status": "unsupported",
+      "reason": "timestamp() over a string column is not translated: store the attribute in a Datetime column."
+    },
+    "collection/all/membership-in-ternary-list-body": {
+      "status": "unsupported",
+      "reason": "A ternary over list or map literals is not translated."
     },
     "collection/all/nested-all-over-literal-list": {
       "status": "unsupported",
@@ -97,7 +125,15 @@
       "status": "unsupported",
       "reason": "exists over a map's keys is not translated."
     },
+    "collection/exists/negated-nested-body-reads-outer-element": {
+      "status": "unsupported",
+      "reason": "A lambda body reads the element of an enclosing lambda, and Polars' list.eval cannot reach an outer element from an inner one."
+    },
     "collection/exists/negated-nested-over-same-collection": {
+      "status": "unsupported",
+      "reason": "A lambda body reads the element of an enclosing lambda, and Polars' list.eval cannot reach an outer element from an inner one."
+    },
+    "collection/exists/nested-body-reads-outer-element": {
       "status": "unsupported",
       "reason": "A lambda body reads the element of an enclosing lambda, and Polars' list.eval cannot reach an outer element from an inner one."
     },
@@ -185,9 +221,17 @@
       "status": "unsupported",
       "reason": "A ternary over list or map literals is not translated."
     },
+    "hierarchy/ancestor-of/delimiter-from-field": {
+      "status": "unsupported",
+      "reason": "hierarchy() with a delimiter that is not a literal string is not translated."
+    },
     "hierarchy/ancestor-of/mismatched-delimiters-negated": {
       "status": "unsupported",
       "reason": "Hierarchies with different delimiters are not compared."
+    },
+    "hierarchy/overlaps/computed-path": {
+      "status": "unsupported",
+      "reason": "string() of a double is not translated: CEL formats it as Go does, which Polars' cast to string does not reproduce."
     },
     "hierarchy/overlaps/field-to-field": {
       "status": "unsupported",
@@ -200,6 +244,10 @@
     "hierarchy/overlaps/path-built-from-list-value-first": {
       "status": "unsupported",
       "reason": "hierarchy() of a list is not translated."
+    },
+    "membership/in/missing-needle-in-ternary-empty-arm": {
+      "status": "unsupported",
+      "reason": "A ternary over list or map literals is not translated."
     },
     "principal/all/left-unresolved-in-ternary-branch": {
       "status": "unsupported",
@@ -225,7 +273,27 @@
       "status": "unsupported",
       "reason": "matches() with a pattern that is not a literal is not translated."
     },
+    "relation/in/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "A field read from a list column outside a macro is a CEL error on every row; the adapter refuses it rather than guess the policy meant a macro."
+    },
+    "relation/starts-with/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "A field read from a list column outside a macro is a CEL error on every row; the adapter refuses it rather than guess the policy meant a macro."
+    },
+    "size/greater-than/timestamp-attribute-length": {
+      "status": "unsupported",
+      "reason": "size() of a Datetime column is not translated: CEL measures the RFC 3339 string the application sent, which the column no longer spells."
+    },
+    "timestamp/equals/bare-attribute-against-another-spelling": {
+      "status": "unsupported",
+      "reason": "A datetime column stands for an RFC 3339 string attribute, and CEL compares that string as written; wrap it in timestamp() to compare instants."
+    },
     "timestamp/equals/field-to-field-without-conversion": {
+      "status": "unsupported",
+      "reason": "A datetime column stands for an RFC 3339 string attribute, and CEL compares that string as written; wrap it in timestamp() to compare instants."
+    },
+    "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
       "reason": "A datetime column stands for an RFC 3339 string attribute, and CEL compares that string as written; wrap it in timestamp() to compare instants."
     },
