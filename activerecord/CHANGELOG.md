@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- Fixed an over-grant on MySQL and SQLite: a comparison or other predicate compared as a bool value (`R.attr.aBool == (R.attr.a == R.attr.b)`, `(R.attr.n > 2) in R.attr.flags`) is parenthesised, where `a = b = c` was read as `(a = b) = c`. PostgreSQL rejected the same SQL.
+- Fixed an over-grant: `int()` arithmetic that leaves int64 is CEL's overflow error, UNKNOWN under both polarities, where SQL computed it in doubles or widened it to a REAL. On PostgreSQL an integer column is computed in 64 bits, where `int(R.attr.n) * 3` failed the query past 32 bits. A whole constant of 2^53 or more beside an `int()` raises `Cerbos::ActiveRecord::UnsupportedOperatorError`: the plan carries it as a double, which cannot hold the int literal exactly.
+- Fixed an over-grant: `x in (cond ? [] : [...])` keeps a missing `x` an error in the empty arm, where it was FALSE and its negation granted the row.
+- Fixed an over-grant on SQLite: a timestamp compared across a duration whose literal side moves past year 9999 (`timestamp(R.attr.t) - duration("8760h") > timestamp("9999-06-30T00:00:00Z")`) raises `Cerbos::ActiveRecord::UnsupportedOperatorError`, where SQLite compared the text of a five-digit year below every stored one and MySQL failed the query.
+- A string literal holding a NUL character no longer fails the query on SQLite; on PostgreSQL, whose text cannot hold one, it raises `Cerbos::ActiveRecord::UnsupportedOperatorError` instead of an `ArgumentError`.
 - `int(...) % 0` no longer fails the whole query on PostgreSQL with a division by zero; it is UNKNOWN, as CEL's error denies the row under either polarity.
 
 ### Changed

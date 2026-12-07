@@ -142,7 +142,12 @@ module Cerbos
 
         def scalar_membership(needle, values)
           members = values.is_a?(Array) ? values : [values]
-          return false if members.empty?
+          if members.empty?
+            return false if !ArelSupport.arel_node?(needle) || explicit_null?(needle)
+
+            # A ternary's empty arm reaches here unfolded, and a missing needle is still an error.
+            return unknown_if_any([ArelSupport.is_null(needle)], false)
+          end
 
           # A list or map element never equals a scalar column, so it cannot match. A constant
           # needle is folded against it like any other element, below.
@@ -174,7 +179,7 @@ module Cerbos
             predicates = []
             unless present.empty?
               predicates << ArelSupport.indexable(Arel::Nodes::In.new(
-                ArelSupport.quote(needle), present.map { |value| ArelSupport.quote(value) }
+                ArelSupport.operand(needle), present.map { |value| ArelSupport.quote(value) }
               ))
             end
             return ArelSupport.or_node(predicates) if present.length == members.length

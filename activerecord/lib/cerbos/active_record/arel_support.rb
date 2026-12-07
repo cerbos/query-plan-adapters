@@ -30,11 +30,24 @@ module Cerbos
         return value if value.nil? || arel_node?(value)
 
         Timestamps.assert_bindable(value) if value.is_a?(::Time)
+        return nul_string(value) if value.is_a?(::String) && value.include?("\0") && !current_dialect&.mysql?
+
         quoted = Arel::Nodes.build_quoted(value)
         return quoted unless value.is_a?(::String) && current_dialect&.mysql?
 
         converted = Arel::Nodes::InfixOperation.new("USING", quoted, Arel.sql("utf8mb4"))
         exact_mysql(Arel::Nodes::NamedFunction.new("CONVERT", [converted]))
+      end
+
+      # SQLite ends a statement's text at a NUL, so the literal goes in as hex.
+      def nul_string(value)
+        unless current_dialect&.sqlite?
+          raise UnsupportedOperatorError,
+            "Cannot translate a string literal holding a NUL character: PostgreSQL text cannot hold one"
+        end
+
+        hex = Arel.sql("X'#{value.b.unpack1("H*")}'")
+        Arel::Nodes::NamedFunction.new("CAST", [Arel::Nodes::As.new(hex, Arel.sql("TEXT"))])
       end
 
       # The dialect of the translation in progress, so every string literal and string ordering
@@ -164,8 +177,20 @@ module Cerbos
         node_class = COMPARISON_NODES.fetch(operator) do
           raise UnsupportedOperatorError, "Unsupported comparison operator: #{operator}"
         end
-        node = node_class.new(*exact_operands(operator, quote(left), quote(right)))
+        node = node_class.new(*exact_operands(operator, operand(left), operand(right)))
         (operator == "eq") ? indexable(node) : node
+      end
+
+      # A predicate compared as a value: MySQL and SQLite read `a = b = c` as `(a = b) = c`, and
+      # PostgreSQL rejects `a < b = c`.
+      def operand(value)
+        node = quote(value)
+        case node
+        when Arel::Nodes::Quoted, Arel::Nodes::Grouping then node
+        when Arel::Nodes::Binary, Arel::Nodes::Unary, Arel::Nodes::And, Arel::Nodes::Or
+          Arel::Nodes::Grouping.new(node)
+        else node
+        end
       end
 
       def infix(operator, left, right)

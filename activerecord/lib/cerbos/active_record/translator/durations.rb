@@ -97,8 +97,16 @@ module Cerbos
           end
         end
 
+        # A store holds years 1 to 9999 only, and SQLite compares the text of a five-digit year
+        # below every four-digit one.
         def shifted(instant, seconds)
-          ::Time.at(instant.to_r + seconds).utc
+          moved = ::Time.at(instant.to_r + seconds).utc
+          unless (1..9999).cover?(moved.year)
+            raise UnsupportedOperatorError,
+              "A timestamp compared across a duration moves the literal to #{moved.iso8601}, " \
+              "outside years 1 to 9999 that a store holds"
+          end
+          moved
         end
 
         # The translation's clock, at the microsecond precision a bound Time keeps.
