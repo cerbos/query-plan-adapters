@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.5.0
+
 - Fixes filters pushed to Convex for a field the mapper declares non-nullable. Convex keeps `-0`
   apart from `0` and orders `NaN` above `Infinity`, where CEL equates the zeros and makes every
   ordering against `NaN` false, so a stored `-0` matched `x != 0` and `x < 0` and a stored `NaN`

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.7.0
+
 - Fixed an over-grant: a timestamp attribute shifted by a duration and compared with a literal (`!(timestamp(R.attr.updatedAt) + duration("48h") < timestamp("2000-01-01T00:00:00Z"))`) matched rows whose shift passes year 9999, which CEL raises on. The comparison now requires the shift to stay in range under either polarity.
 - Fixed an over-grant: CEL int arithmetic that leaves int64 (`int(R.attr.aNumber) * 4503599627370496 > 0`) is now NULL, as CEL raises, where SQL widened or wrapped it.
 - Fixed an under-grant: a whole-list comparison over indexed storage (`R.attr.aNumberList != [0.0]`) treated an explicit null list, or any non-list value, as unknown. CEL compares it unequal.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.8.0
+
 ### Fixed
 
 - A ternary branch testing a never-null expression against a list holding `null`, such as `c ? x : ((a || b) in [true, null])`, matched the `null` member against the SQL NULL that stands for a CEL error, so rows CEL denies were granted. The branch now drops the `null` member, as the same test does outside a ternary.

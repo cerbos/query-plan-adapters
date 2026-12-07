@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v5.0.0
+
 - Fixed an over-grant: `!has(R.attr.parent.inner)` returned documents with no `parent`, which the PDP denies because `has()` selects through the missing parent. The negation now requires the enclosing to-one relation.
 
 - Fixed under-grants: a variable read only in a ternary branch, or only in a macro body inside a comparison (`size(R.attr.tags.filter(t, R.attr.scope >= "")) < 5`), was required non-null or its to-one parent present for every document. It is now required only where the branch is selected, and a macro body over an empty list needs nothing.

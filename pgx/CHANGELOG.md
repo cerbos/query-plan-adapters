@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.3.0
+
 - **Breaking:** refuses int arithmetic beside an attribute (`size(R.attr.tags) + R.attr.aDouble`), a CEL no-overload error since every attribute number is a double; `size()` of a `ValueTimestamp` column; and a bare `ValueTimestamp` column compared with a string literal, which CEL compares by the spelling the attribute was sent with.
 - Fixed over-grants: `hierarchy()` of an explicit-null column is an error, an empty membership is UNKNOWN when the needle is NULL, the string functions count as never null, and a timestamp shifted by a duration past year 9999 errors under both polarities.
 - A non-constant `%` divisor of zero no longer fails the query: it is UNKNOWN, as CEL's modulus-by-zero error denies.

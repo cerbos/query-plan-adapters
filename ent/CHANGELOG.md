@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.4.0
+
 - **Breaking:** `string()` over a column with no declared `ValueType`, and a comparison between such a
   column and one declared `ValueBool` or `ValueNumber`, are refused. The store coerced them: CEL spells
   the number 2147483647 `2.147483647e+09`, and MySQL reads `"a2"` as 0, equal to a stored `false`.
