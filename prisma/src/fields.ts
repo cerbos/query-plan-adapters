@@ -12,7 +12,7 @@ import type { ResolvedFieldReference, TranslationContext } from "./mapping";
 import { CERBOS_TO_PRISMA_OPERATOR, assertDefined } from "./plan";
 import { wrapInRelations } from "./relations";
 import { UnsupportedQueryPlanError } from "./errors";
-import { isBoolean, isNumber, isObject, lookup, typeofValue } from "./narrowing";
+import { isBoolean, isNumber, isObject, isString, lookup, typeofValue } from "./narrowing";
 
 /**
  * Prisma has no model-agnostic always-false `where` shape — empty logical arrays are ignored —
@@ -93,6 +93,35 @@ function firstStringPastPrefix(prefix: string): string | undefined {
 }
 
 /**
+ * `x in []`, as a comparison that reads the column: Prisma renders `in: []` as a constant false,
+ * so a NULL row, which CEL denies with a missing-attribute error, would pass its negation.
+ */
+function buildContradiction(fieldRef: ResolvedFieldReference): PrismaFilter {
+  const fieldName = getLeafField(fieldRef.path);
+
+  const outside = (low: Value, high: Value) => ({
+    AND: [{ [fieldName]: { lt: low } }, { [fieldName]: { gt: high } }],
+  });
+
+  switch (fieldRef.valueType) {
+    case "string":
+      return { [fieldName]: { lt: "" } };
+    case "number":
+      return outside(0, 0);
+    case "dateTime":
+      return outside(new Date(0).toISOString(), new Date(0).toISOString());
+    case "boolean":
+      return { AND: [{ [fieldName]: true }, { [fieldName]: false }] };
+    default:
+      if (fieldRef.relations?.length) return { OR: [] };
+      throw new UnsupportedQueryPlanError(
+        "Cannot translate membership in an empty list for a field with no declared valueType: " +
+          "Prisma renders it as a constant false, which reads no column"
+      );
+  }
+}
+
+/**
  * A filter no row satisfies, spelled on a string column so that a NULL stays UNKNOWN under
  * negation: Prisma renders `in: []` as a constant false that reads no column.
  */
@@ -123,6 +152,8 @@ function buildDirectOrInLeaf(
  * filter value to the column's type, so on an Int column `in: [2.5]` matches 2.
  */
 function buildMembershipLeaf(fieldRef: ResolvedFieldReference, values: Value[]): PrismaFilter {
+  if (values.length === 0) return buildContradiction(fieldRef);
+
   const fractional = values.filter(
     (value): value is number => isNumber(value) && !Number.isInteger(value)
   );
@@ -184,6 +215,13 @@ function assertScalarValue(
   ) {
     throw new UnsupportedQueryPlanError(
       `${operator} value type does not match mapped ${fieldRef.valueType} field`
+    );
+  }
+
+  if (isString(value) && value.includes("\0")) {
+    throw new UnsupportedQueryPlanError(
+      `${operator} against a string holding a NUL character: PostgreSQL rejects it in a text ` +
+        "parameter and fails the whole query"
     );
   }
 

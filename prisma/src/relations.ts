@@ -154,9 +154,7 @@ function buildExpressionHopsExistFilter(
       // to-MANY relation is the collection being iterated rather than a hop, and keeps its
       // empty-collection semantics (`!tags.exists(...)` over zero tags is still TRUE).
       const hopFilter = buildHopsExistFilter(
-        last.type === "one" || readsBeneath(expr.name, relations.length, context)
-          ? relations
-          : relations.slice(0, -1)
+        last.type === "one" ? relations : relations.slice(0, -1)
       );
 
       if (hopFilter !== undefined) {
@@ -180,19 +178,6 @@ function buildExpressionHopsExistFilter(
   }
 
   return hops.length === 1 ? hops[0]! : { AND: hops };
-}
-
-/**
- * Whether `reference` dots past its last relation into a column of it (`mainCategory.name`), so
- * CEL reads that relation as one object and an absent one is a missing-path error, rather than
- * naming the relation's own projection (`tagNames`).
- */
-function readsBeneath(reference: string, depth: number, context: TranslationContext): boolean {
-  const parent = reference.slice(0, reference.lastIndexOf("."));
-
-  if (!parent.startsWith("request.resource.attr.")) return false;
-
-  return (resolveFieldReference(parent, context).relations?.length ?? 0) === depth;
 }
 
 /**

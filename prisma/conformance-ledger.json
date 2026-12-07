@@ -17,17 +17,33 @@
       "status": "unsupported",
       "reason": "Unsupported operator: int."
     },
+    "arithmetic/add/int-plus-size": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: int."
+    },
     "arithmetic/add/negated-int-beside-double-field": {
       "status": "unsupported",
       "reason": "Same refusal as `arithmetic/add/int-beside-double-field`, under negation."
+    },
+    "arithmetic/add/negated-size-plus-double-attribute": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: size."
     },
     "arithmetic/add/on-both-sides": {
       "status": "unsupported",
       "reason": "Arithmetic on both sides of a comparison cannot be solved to a plain column filter; Prisma filters cannot express column arithmetic"
     },
+    "arithmetic/add/size-plus-int-past-2-53": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: size."
+    },
     "arithmetic/add/ternary-selecting-double-beside-int": {
       "status": "unsupported",
       "reason": "A Prisma filter compares a column with a constant: arithmetic over a ternary of a double field and int() has no filter, and the adapter refuses the ternary's number arm as a condition."
+    },
+    "arithmetic/divide/column-by-to-one-field": {
+      "status": "unsupported",
+      "reason": "Div operator with field references requires a value on the other side of the comparison."
     },
     "arithmetic/divide/field-by-field": {
       "status": "unsupported",
@@ -57,6 +73,10 @@
       "status": "unsupported",
       "reason": "Same refusal as `arithmetic/divide/int-truncates`, under negation."
     },
+    "arithmetic/divide/negated-size-truncates": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: size."
+    },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
       "reason": "Unsupported operator: list."
@@ -65,6 +85,10 @@
       "status": "unsupported",
       "reason": "The prisma adapter refuses this planner shape at its existing lowering boundary: Unsupported operator: div."
     },
+    "arithmetic/divide/size-truncates": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: size."
+    },
     "arithmetic/divide/zero-divisor-in-list-literal": {
       "status": "unsupported",
       "reason": "Unsupported operator: list."
@@ -72,6 +96,10 @@
     "arithmetic/divide/zero-divisor-in-map-literal": {
       "status": "unsupported",
       "reason": "Unsupported operator: struct."
+    },
+    "arithmetic/modulo/by-size-of-empty-string": {
+      "status": "unsupported",
+      "reason": "Size comparison requires a numeric value operand."
     },
     "arithmetic/modulo/column-divisor-at-int32-max": {
       "status": "unsupported",
@@ -97,6 +125,10 @@
       "status": "unsupported",
       "reason": "Unsupported operator: mod."
     },
+    "arithmetic/multiply/int-overflow-past-int64": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: int."
+    },
     "arithmetic/multiply/nan-times-zero-plus-column": {
       "status": "unsupported",
       "reason": "Column arithmetic on every side: aNumber / aNumber * 0.0 + aDouble has no constant to solve against, and Prisma filters cannot compute over columns, nor reproduce the NaN that 0/0 carries through the product; the translator refuses at the division"
@@ -105,9 +137,17 @@
       "status": "unsupported",
       "reason": "Unsupported operator: int."
     },
+    "arithmetic/multiply/negated-size-times-double": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: size."
+    },
     "arithmetic/multiply/nested-sum": {
       "status": "unsupported",
       "reason": "Unsupported operator: add."
+    },
+    "arithmetic/multiply/size-int64-overflow": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: size."
     },
     "arithmetic/subtract/chained": {
       "status": "unsupported",
@@ -128,6 +168,10 @@
     "cast/int/double-truncation-bounds": {
       "status": "unsupported",
       "reason": "Prisma filters have no cast operator: int() over a double column truncates toward zero and errors outside int64, and no where-filter over the double column reproduces either"
+    },
+    "cast/int/literal-past-double-precision": {
+      "status": "unsupported",
+      "reason": "Int() compared with 9007199254740992: the plan carries every number as a double, which cannot hold the int literal exactly from 2^53."
     },
     "cast/int/malformed-string": {
       "status": "unsupported",
@@ -165,6 +209,10 @@
       "status": "unsupported",
       "reason": "Prisma filters have no cast operator: string() of a ternary whose one branch is int() has no column to solve a where-filter against."
     },
+    "cast/string/integer-column-negative-zero": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: string."
+    },
     "cast/string/negated-from-int-past-exponent-threshold": {
       "status": "unsupported",
       "reason": "string(int(aDouble)) == \"1000000\" is solved as int(aDouble) == 1000000, and an int() equality is translated only outside a negation: under one, the rows where int() overflows int64 (g1) would have to stay UNKNOWN, which needs the ±2^63 bound spelled on the column, and an Int column rejects it."
@@ -181,13 +229,33 @@
       "status": "unsupported",
       "reason": "Prisma where filters expose no scalar cast, positional array index, or RE2 expression for this planner shape."
     },
+    "cast/timestamp/non-timestamp-string-not-equal": {
+      "status": "unsupported",
+      "reason": "Timestamp() field request.resource.attr.aOptionalString must be mapped with valueType: \"dateTime\"."
+    },
     "collection/add/literal-list-plus-attribute-list": {
       "status": "unsupported",
       "reason": "Unsupported operator: list."
     },
+    "collection/all/body-reads-only-outer-attribute": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.aString inside a lambda over request.resource.attr.aBoolList: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
+    },
+    "collection/all/body-reads-to-one-relation-only": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.parent.aString inside a lambda over request.resource.attr.aNumberList: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
+    },
+    "collection/all/membership-in-ternary-list-body": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.aNumber inside a lambda over request.resource.attr.tagNames: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
+    },
     "collection/all/nested-exists-over-same-collection": {
       "status": "unsupported",
       "reason": "Same as collection/exists/nested-over-same-collection, reached through all(): the inner some-filter would have to compare its id and name with the enclosing element's, and Prisma field references stay within one model"
+    },
+    "collection/all/outer-attribute-membership-in-literal-list": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.aString inside a lambda over request.resource.attr.tags: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
     },
     "collection/except/as-lambda-body": {
       "status": "unsupported",
@@ -201,6 +269,14 @@
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
+    "collection/except/variable-list-over-empty-list": {
+      "status": "unsupported",
+      "reason": "First operand of except must be a collection reference."
+    },
+    "collection/exists-one/body-reads-only-outer-attribute": {
+      "status": "unsupported",
+      "reason": "Exists_one requires counting matching elements, which Prisma where-filters cannot express."
+    },
     "collection/exists-one/disjunctive-body": {
       "status": "unsupported",
       "reason": "exists_one counts the matching elements, which a Prisma where-filter cannot express."
@@ -213,6 +289,14 @@
       "status": "unsupported",
       "reason": "A number element in boolean position is a CEL type error that no Prisma filter keeps out under both polarities, so the exists() body is refused."
     },
+    "collection/exists/body-reads-to-one-map-key": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.stepParent.aOptionalString inside a lambda over request.resource.attr.tags: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
+    },
+    "collection/exists/disjunction-with-outer-column": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.aString inside a lambda over request.resource.attr.tags: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
+    },
     "collection/exists/element-contains-outer-attribute": {
       "status": "unsupported",
       "reason": "Cross-model comparison plus the column-needle LIKE limitation"
@@ -220,6 +304,10 @@
     "collection/exists/element-field-to-outer-field": {
       "status": "unsupported",
       "reason": "Prisma field references only work between fields of the same model; comparing an element column with an outer column is cross-model, so the adapter throws"
+    },
+    "collection/exists/list-constructor-holding-to-one-field": {
+      "status": "unsupported",
+      "reason": "First operand of exists must be a collection reference."
     },
     "collection/exists/literal-list-element-as-contains-needle": {
       "status": "unsupported",
@@ -229,9 +317,21 @@
       "status": "unsupported",
       "reason": "`!n` over a number element is a CEL no-overload error that no Prisma filter keeps out under both polarities, so the exists() body is refused."
     },
+    "collection/exists/negated-nested-body-reads-outer-element": {
+      "status": "unsupported",
+      "reason": "C.name inside a lambda over c.subCategories: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
+    },
     "collection/exists/negated-nested-over-same-collection": {
       "status": "unsupported",
       "reason": "Same as collection/exists/nested-over-same-collection under negation: a Prisma relation filter cannot reference the enclosing element's row"
+    },
+    "collection/exists/nested-body-reads-only-outer-size": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.categories inside a lambda over c.subCategories: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
+    },
+    "collection/exists/nested-body-reads-outer-element": {
+      "status": "unsupported",
+      "reason": "C.name inside a lambda over c.subCategories: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
     },
     "collection/exists/nested-collection-size": {
       "status": "unsupported",
@@ -240,6 +340,10 @@
     "collection/exists/nested-over-same-collection": {
       "status": "unsupported",
       "reason": "The inner lambda compares its element with the enclosing element of the same relation. A Prisma relation filter (some/every/none) scopes field references to its own model, and a nested filter cannot name the enclosing element's row, so the comparison has no Prisma spelling; the adapter throws, as for collection/exists/element-field-to-outer-field"
+    },
+    "collection/exists/outer-attribute-contains-element-field": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.aString inside a lambda over request.resource.attr.tags: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
     },
     "collection/exists/outer-collection-inside-lambda": {
       "status": "unsupported",
@@ -252,6 +356,18 @@
     "collection/exists/two-variable-map-key-and-value": {
       "status": "unsupported",
       "reason": "A two-variable exists over a map binds each key as well as its value, and a Prisma filter enumerates no map keys: obj has no column or relation of its own (only obj.inner is mapped), so the adapter refuses the two-variable lambda"
+    },
+    "collection/filter/body-reads-absent-to-one-over-empty-list": {
+      "status": "unsupported",
+      "reason": "Size() of filter(...) counts the elements of a derived list, and a Prisma relation filter can only test whether some, every or no related row matches, never count them."
+    },
+    "collection/filter/body-reads-null-attribute-over-empty-list": {
+      "status": "unsupported",
+      "reason": "Size() of filter(...) counts the elements of a derived list, and a Prisma relation filter can only test whether some, every or no related row matches, never count them."
+    },
+    "collection/filter/size-of-filter-on-outer-attribute": {
+      "status": "unsupported",
+      "reason": "Size() of or(...) counts the elements of a derived list, and a Prisma relation filter can only test whether some, every or no related row matches, never count them."
     },
     "collection/filter/size-of-ternary-over-filtered-literals": {
       "status": "unsupported",
@@ -335,6 +451,14 @@
       "status": "unsupported",
       "reason": "Prisma where filters expose no scalar cast, positional array index, or RE2 expression for this planner shape."
     },
+    "collection/index/position-past-int32": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: index."
+    },
+    "collection/index/positional-read-of-joined-list-inside-list-index": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: index."
+    },
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "size() of intersect() counts the shared elements, duplicates from the shorter list included, and a Prisma relation filter can only test whether some, every or no related row matches, never count them; only the emptiness of an intersect() is translated"
@@ -343,9 +467,41 @@
       "status": "unsupported",
       "reason": "Prisma can feed a map() projection into hasIntersection, which becomes a relation `some` filter, but list EQUALITY needs the whole ordered projection materialised and compared — there is no Prisma filter that compares a relation projection to a literal list"
     },
+    "collection/map/list-inequality-missing-field": {
+      "status": "unsupported",
+      "reason": "Direct comparison of map(...) to a value is not supported (operator: ne). Wrap the map() expression in hasIntersection(map(...), [...]) instead."
+    },
+    "collection/map/negated-list-equality-missing-field": {
+      "status": "unsupported",
+      "reason": "Direct comparison of map(...) to a value is not supported (operator: eq). Wrap the map() expression in hasIntersection(map(...), [...]) instead."
+    },
+    "collection/map/negated-membership-missing-parent-needle": {
+      "status": "unsupported",
+      "reason": "In requires a field member and literal list, or a literal member and field collection."
+    },
+    "collection/map/negated-membership-projecting-absent-to-one-parent": {
+      "status": "unsupported",
+      "reason": "Request.resource.attr.parent.aString inside a lambda over request.resource.attr.tags: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
+    },
+    "comparison/equals/bool-equals-equality-result": {
+      "status": "unsupported",
+      "reason": "Eq requires scalar values: Prisma cannot compare list or map elements."
+    },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",
       "reason": "Prisma has no list value: a `list` constructor whose element is computed (`aDouble / 0.0`) is refused."
+    },
+    "comparison/equals/number-list-against-negative-zero-list": {
+      "status": "unsupported",
+      "reason": "Eq requires scalar values: Prisma cannot compare list or map elements."
+    },
+    "comparison/equals/number-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Cannot compare request.resource.attr.aNumberList as a column: CEL compares the whole list or map it holds."
+    },
+    "comparison/equals/projected-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Cannot compare request.resource.attr.tagNames as a column: CEL compares the whole list or map it holds."
     },
     "comparison/equals/whole-list-literal": {
       "status": "unsupported",
@@ -355,13 +511,41 @@
       "status": "unsupported",
       "reason": "Prisma scalar comparison and membership inputs cannot bind list or map elements, and an ordered, multiplicity-counting list equality (with a null element) has no relation filter form; the translator refuses before constructing a filter."
     },
+    "comparison/equals/whole-list-literal-through-to-one-chain": {
+      "status": "unsupported",
+      "reason": "Eq requires scalar values: Prisma cannot compare list or map elements."
+    },
     "comparison/less-than/int-field-below-literal-past-int32": {
       "status": "unsupported",
       "reason": "3000000000 is past the 32-bit range of the Int column: PostgreSQL rejects it as a bound parameter and fails the query, so the translator refuses it."
     },
+    "comparison/less-than/number-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Cannot compare request.resource.attr.aNumberList as a column: CEL compares the whole list or map it holds."
+    },
+    "comparison/not-equals/bool-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Cannot compare request.resource.attr.aBoolList as a column: CEL compares the whole list or map it holds."
+    },
+    "comparison/not-equals/explicit-null-against-concatenation": {
+      "status": "unsupported",
+      "reason": "Add operator with field references requires a value on the other side of the comparison."
+    },
+    "comparison/not-equals/number-list-against-zero-list": {
+      "status": "unsupported",
+      "reason": "Ne requires scalar values: Prisma cannot compare list or map elements."
+    },
     "comparison/not-equals/whole-list-literal": {
       "status": "unsupported",
       "reason": "Prisma scalar comparison and membership inputs cannot bind list or map elements; the translator refuses before constructing a filter."
+    },
+    "comparison/not-equals/whole-list-literal-through-to-one-chain": {
+      "status": "unsupported",
+      "reason": "Ne requires scalar values: Prisma cannot compare list or map elements."
+    },
+    "conditional/ternary/branch-reads-absent-to-one": {
+      "status": "unsupported",
+      "reason": "Cannot translate `ne` against a null operand under nullAttributeRepresentation \"omitted\": a NULL column sends no attribute, so Cerbos evaluates the comparison as a missing-attribute error (deny) while a NULL-selecting filter would return those rows. Send NULL columns as explicit nulls and use \"explicit\", or keep this shape out of the policy."
     },
     "conditional/ternary/error-disjunction-in-list-with-null-branch": {
       "status": "unsupported",
@@ -382,6 +566,14 @@
     "conditional/ternary/string-match-receiver": {
       "status": "unsupported",
       "reason": "A ternary is distributed into its branches only as an operand of a comparison; as the receiver of contains() it is refused."
+    },
+    "hierarchy/ancestor-of/delimiter-from-field": {
+      "status": "unsupported",
+      "reason": "Hierarchy delimiter must be a value."
+    },
+    "hierarchy/overlaps/computed-path": {
+      "status": "unsupported",
+      "reason": "Hierarchy requires a value, field, or list operand."
     },
     "hierarchy/overlaps/field-to-field": {
       "status": "unsupported",
@@ -431,9 +623,21 @@
       "status": "unsupported",
       "reason": "`aString || aBool` reads a string field as a boolean: a CEL no-overload error that only a true aBool absorbs, and Prisma has no filter that answers UNKNOWN for the string operand, so a non-boolean field in boolean position is refused."
     },
+    "membership/in/comparison-result-in-bool-list": {
+      "status": "unsupported",
+      "reason": "In requires a field member and literal list, or a literal member and field collection."
+    },
+    "membership/in/concatenation-with-missing-to-one-list": {
+      "status": "unsupported",
+      "reason": "Membership in a list built by add(...) from columns: each element is compared with the member, and a Prisma field reference compares two plain columns of one model, never a column with an expression over another column or with the elements of a related list."
+    },
     "membership/in/field-in-resource-list": {
       "status": "unsupported",
       "reason": "Comparing a related element column with an outer scalar column is cross-model, while Prisma field references are same-model only"
+    },
+    "membership/in/function-needle-over-relation-with-null-member": {
+      "status": "unsupported",
+      "reason": "In requires a field member and literal list, or a literal member and field collection."
     },
     "membership/in/list-mixing-literal-and-expression": {
       "status": "unsupported",
@@ -443,13 +647,45 @@
       "status": "unsupported",
       "reason": "Same cross-model correlated comparison limitation as membership/in/field-in-resource-list, under negation"
     },
+    "membership/in/negated-function-needle-over-relation": {
+      "status": "unsupported",
+      "reason": "In requires a field member and literal list, or a literal member and field collection."
+    },
+    "membership/in/negated-function-of-missing-to-one-over-relation": {
+      "status": "unsupported",
+      "reason": "In requires a field member and literal list, or a literal member and field collection."
+    },
+    "membership/in/number-list-in-scalar-list": {
+      "status": "unsupported",
+      "reason": "Cannot test request.resource.attr.aNumberList for membership as a column: CEL compares the whole list with each element."
+    },
     "membership/in/resource-list-plus-literal-list": {
       "status": "unsupported",
       "reason": "Membership in tagNames + [\"one\"] compares the root column aString with the name column of the related tag rows, and a Prisma field reference compares two plain columns of one model, so the concatenated list has no filter form"
     },
+    "null/equals/to-one-relation-against-null": {
+      "status": "unsupported",
+      "reason": "Cannot translate a null element in an `in` list under nullAttributeRepresentation \"omitted\": a NULL column sends no attribute, so Cerbos evaluates the comparison as a missing-attribute error (deny) while a NULL-selecting filter would return those rows. Send NULL columns as explicit nulls and use \"explicit\", or keep this shape out of the policy."
+    },
     "null/exists-one/negated-null-element": {
       "status": "unsupported",
       "reason": "Same exists_one counting limitation"
+    },
+    "null/has/flat-list-empty": {
+      "status": "unsupported",
+      "reason": "Cannot translate has(request.resource.attr.tagNames): a presence test over a to-many relation has no Prisma filter that matches what the caller sends for it."
+    },
+    "null/has/negated-flat-list-empty": {
+      "status": "unsupported",
+      "reason": "Cannot translate has(request.resource.attr.tagNames): a presence test over a to-many relation has no Prisma filter that matches what the caller sends for it."
+    },
+    "null/has/negated-nested-collection": {
+      "status": "unsupported",
+      "reason": "Cannot translate has(request.resource.attr.tags): a presence test over a to-many relation has no Prisma filter that matches what the caller sends for it."
+    },
+    "null/has/unknown-key-beneath-map": {
+      "status": "unsupported",
+      "reason": "Cannot translate has(request.resource.attr.obj.aString): the attribute is not mapped to a field, so no column says whether it is present."
     },
     "null/in/error-or-boolean-in-list-with-null": {
       "status": "unsupported",
@@ -483,6 +719,10 @@
       "status": "unsupported",
       "reason": "in requires a field member and literal list, or a literal member and field collection."
     },
+    "null/not-equals/to-one-relation-against-string": {
+      "status": "unsupported",
+      "reason": "Cannot compare request.resource.attr.stepParent as a column: CEL compares the whole list or map it holds."
+    },
     "principal/all/left-unresolved-in-ternary-branch": {
       "status": "unsupported",
       "reason": "The planner leaves the principal list unresolved in this ternary branch, so the plan names request.principal.attr.allowedTags, which is not a value the adapter can bind and not a field of any store. The adapter refuses the reference."
@@ -490,6 +730,10 @@
     "principal/equals/left-unresolved-beside-field-in-ternary-branch": {
       "status": "unsupported",
       "reason": "The planner leaves P.attr.context unresolved in this ternary branch, so the plan compares owner with the variable request.principal.attr.context, which no store holds. The adapter refuses it."
+    },
+    "principal/exists-one/string-method-beside-resource-attribute": {
+      "status": "unsupported",
+      "reason": "Exists_one over a literal collection value is not supported. Only exists() and all() can be folded into a flat filter."
     },
     "principal/filter/as-whole-condition": {
       "status": "unsupported",
@@ -599,6 +843,10 @@
       "status": "unsupported",
       "reason": "Prisma field references only work between fields of the same model; `parent.aBool` and `parent.inner.aBool` are columns of two different models, so the adapter throws"
     },
+    "relation/equals/negated-to-one-chain-field": {
+      "status": "unsupported",
+      "reason": "\"request.resource.attr.mainCategory.name\" reads a field of the to-many relation categories outside a macro: CEL raises on a field of a list, where a relation filter matches any element."
+    },
     "relation/equals/one-hop-against-two-hops": {
       "status": "unsupported",
       "reason": "Prisma field references only work between fields of the same model; `parent.aBool` and `parent.inner.aBool` are columns of two different models, so the adapter throws"
@@ -615,9 +863,25 @@
       "status": "unsupported",
       "reason": "Prisma field references only work between fields of the same model row; `peer.aOptionalString` is a column of the related AdversarialResource row and `owner` of the root row, so the adapter throws."
     },
+    "relation/greater-than/negated-ordering-through-to-one-chain": {
+      "status": "unsupported",
+      "reason": "\"request.resource.attr.mainCategory.name\" reads a field of the to-many relation categories outside a macro: CEL raises on a field of a list, where a relation filter matches any element."
+    },
+    "relation/in/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "\"request.resource.attr.categories.name\" reads a field of the to-many relation categories outside a macro: CEL raises on a field of a list, where a relation filter matches any element."
+    },
     "relation/less-than/negated-self-relation-string-field-to-field": {
       "status": "unsupported",
       "reason": "Prisma field references only work between fields of the same model row; `peer.aString` is a column of the related AdversarialResource row and `aString` of the root row, so the adapter throws."
+    },
+    "relation/less-than/to-one-string-below-undeclared-column": {
+      "status": "unsupported",
+      "reason": "Cannot compare columns across relations: Prisma field references only work between fields of the same model."
+    },
+    "relation/less-than/two-to-one-strings": {
+      "status": "unsupported",
+      "reason": "Cannot compare columns across relations: Prisma field references only work between fields of the same model."
     },
     "relation/not-equals/one-hop-against-explicit-null-field": {
       "status": "unsupported",
@@ -626,6 +890,10 @@
     "relation/not-equals/same-table-field-to-field": {
       "status": "unsupported",
       "reason": "Same refusal as `relation/equals/same-table-field-to-field`, for `!=`."
+    },
+    "relation/not-equals/to-many-field-by-to-one-path-in-expression": {
+      "status": "unsupported",
+      "reason": "\"request.resource.attr.mainCategory.name\" reads a field of the to-many relation categories outside a macro: CEL raises on a field of a list, where a relation filter matches any element."
     },
     "relation/size/less-than-two-to-one-chain": {
       "status": "unsupported",
@@ -646,6 +914,10 @@
     "relation/size/not-equals-one-to-one-chain": {
       "status": "unsupported",
       "reason": "Same relation-count limitation as relation/size/non-negative-to-one-chain: a count threshold other than emptiness over the mainCategory chain, which none/some cannot express"
+    },
+    "relation/starts-with/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "\"request.resource.attr.categories.name\" reads a field of the to-many relation categories outside a macro: CEL raises on a field of a list, where a relation filter matches any element."
     },
     "size/equals/collection-two": {
       "status": "unsupported",
@@ -679,6 +951,10 @@
       "status": "unsupported",
       "reason": "Prisma where-filters cannot express relation-count thresholds (only empty/non-empty via none/some)"
     },
+    "size/greater-than/concatenated-list-with-literal": {
+      "status": "unsupported",
+      "reason": "Size() of add(...) counts the elements of a derived list, and a Prisma relation filter can only test whether some, every or no related row matches, never count them."
+    },
     "size/greater-than/filtered-collection": {
       "status": "unsupported",
       "reason": "size() of a filter() counts the elements of a derived list; a Prisma relation filter tests whether some, every or no related row matches, never how many."
@@ -690,6 +966,10 @@
     "size/greater-than/map-projection": {
       "status": "unsupported",
       "reason": "size() of map(...) counts the elements of a derived list, and a Prisma relation filter can only test whether some, every or no related row matches, never count them"
+    },
+    "size/greater-than/timestamp-attribute-length": {
+      "status": "unsupported",
+      "reason": "Size operator requires a relation mapping."
     },
     "size/greater-than/value-first-arbitrary": {
       "status": "unsupported",
@@ -727,9 +1007,21 @@
       "status": "unsupported",
       "reason": "add(null, \"canary\") is folded only when both constants are strings or both numbers; CEL has no overload for a null operand, and Prisma has no expression to carry the error, so it is refused."
     },
+    "string/concatenate/negated-to-one-relation-plus-literal": {
+      "status": "unsupported",
+      "reason": "Add operator with field references requires a value on the other side of the comparison."
+    },
+    "string/concatenate/negated-two-to-one-hops": {
+      "status": "unsupported",
+      "reason": "Add operator requires exactly one field reference and one value, or two values."
+    },
     "string/concatenate/ordering": {
       "status": "unsupported",
       "reason": "Both operands of the concatenation are columns: aString + aOptionalString has no value side to solve against, and Prisma filters cannot concatenate columns or compare a computed string"
+    },
+    "string/concatenate/two-to-one-hops": {
+      "status": "unsupported",
+      "reason": "Add operator requires exactly one field reference and one value, or two values."
     },
     "string/contains/field-to-field": {
       "status": "unsupported",
@@ -755,6 +1047,14 @@
       "status": "unsupported",
       "reason": "Same column-needle LIKE limitation as string/contains/field-to-field"
     },
+    "string/equals/nul-in-literal-list": {
+      "status": "unsupported",
+      "reason": "In against a string holding a NUL character: PostgreSQL rejects it in a text parameter and fails the whole query."
+    },
+    "string/equals/nul-literal": {
+      "status": "unsupported",
+      "reason": "Eq against a string holding a NUL character: PostgreSQL rejects it in a text parameter and fails the whole query."
+    },
     "string/starts-with/field-to-field": {
       "status": "unsupported",
       "reason": "Same column-needle LIKE limitation as string/contains/field-to-field"
@@ -763,9 +1063,21 @@
       "status": "unsupported",
       "reason": "Same column-valued needle as string/contains/negated-field-to-field: escaping per row is what Prisma cannot express, and the negation never gets far enough for the NULL-needle question to arise"
     },
+    "timestamp/equals/bare-attribute-against-another-spelling": {
+      "status": "unsupported",
+      "reason": "Cannot compare request.resource.attr.createdAt with a string: CEL compares the RFC 3339 string the PDP received, whose spelling the dateTime column does not keep."
+    },
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "Prisma DateTime values retain instants but discard RFC-3339 lexical spelling; raw field equality cannot reproduce CEL string equality, so both operands require timestamp wrappers."
+    },
+    "timestamp/greater-than/shifted-past-year-9999": {
+      "status": "unsupported",
+      "reason": "Unsupported operator: duration."
+    },
+    "timestamp/less-than/bare-attribute-string-order": {
+      "status": "unsupported",
+      "reason": "Cannot compare request.resource.attr.createdAt with a string: CEL compares the RFC 3339 string the PDP received, whose spelling the dateTime column does not keep."
     },
     "timestamp/not-equals/bare-attribute-against-timestamp-literal": {
       "status": "unsupported",

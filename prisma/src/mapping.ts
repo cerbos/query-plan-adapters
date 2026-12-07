@@ -267,7 +267,23 @@ export function resolveFieldReference(
     }
   };
 
-  if (!fields) rejectUnmappedHop(remainingParts);
+  // CEL raises on a field of a list, where a relation filter would match any element.
+  const rejectFieldOfList = () => {
+    const last = relations[relations.length - 1];
+
+    if (last?.type === "many") {
+      throw new UnsupportedQueryPlanError(
+        `"${reference}" reads a field of the to-many relation ${last.name} outside a macro: CEL ` +
+          "raises on a field of a list, where a relation filter matches any element"
+      );
+    }
+  };
+
+  if (!fields) {
+    rejectUnmappedHop(remainingParts);
+
+    if (remainingParts.length > 0) rejectFieldOfList();
+  }
 
   if (fields) {
     let currentMapper: Record<string, PreparedMapperConfig> = fields;
@@ -284,6 +300,7 @@ export function resolveFieldReference(
 
       if (!nextConfig?.relation) {
         rejectUnmappedHop(currentParts);
+        rejectFieldOfList();
         const leafPart = currentParts[currentParts.length - 1];
 
         if (leafPart) {
