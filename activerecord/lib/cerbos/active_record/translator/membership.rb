@@ -166,7 +166,7 @@ module Cerbos
             # Drop constants of another type: `aNumber in ["5"]` is false in CEL, but SQLite
             # reads '5' as 5 inside IN.
             kind = scalar_kind(needle)
-            members = members.reject { |member| cross_type_literal?(member, kind) }
+            members = members.reject { |member| cross_type_literal?(member, kind) || (dialect.postgres? && nul_string?(member)) }
             if members.empty?
               return false if explicit_null?(needle)
 
