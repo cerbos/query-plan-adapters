@@ -834,7 +834,13 @@ def _zero_divisor_is_nan(numerator: Any, denominator: Any) -> bool:
     """
     if _is_number(numerator):
         return numerator == 0.0
-    return isinstance(numerator, ColumnElement) and numerator.compare(denominator)
+    if not isinstance(numerator, ColumnElement):
+        return False
+    try:
+        return numerator.compare(denominator)
+    except AttributeError:
+        # Comparing correlated ORM subqueries trips SQLAlchemy's traversal on a Mapper.
+        return False
 
 
 def _float_div(c: Any, v: Any) -> Any:

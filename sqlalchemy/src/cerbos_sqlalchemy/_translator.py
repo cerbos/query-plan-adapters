@@ -105,6 +105,10 @@ _NULL_FREE_OPERATORS = frozenset(
         "exists_one",
         "all",
         "hasIntersection",
+        "upperAscii",
+        "timestamp",
+        "duration",
+        "timeSince",
     }
 )
 
@@ -760,6 +764,7 @@ class Translator:
 
     def _binary_value(self, operator: str, operands: tuple[Operand, ...]) -> Any:
         """Apply a binary value operator to operands in source order."""
+        _require_int_arithmetic_lowerable(operator, operands)
         left = self._resolve(operands[0])
         right = self._resolve(operands[1])
         if not (
@@ -797,7 +802,7 @@ class Translator:
         membership = self._declared_membership(operator, operands)
         if membership is not None:
             return membership
-        if operator == "in" and _null_member_unreachable(operands):
+        if operator == "in":
             return self.predicate(expression)
 
         if operator in EQUALITY_FAMILY and len(operands) == 2 and _all_leaves(operands):
@@ -949,12 +954,16 @@ class Translator:
             resolved = [self._resolve(o) for o in operands]
             if len(resolved) == 1:
                 resolved.append(None)
-            return override(*resolved)
+            return _error_needle_unknown(
+                operator, operands, resolved[0], override(*resolved)
+            )
 
         if len(operands) == 2 and has_nested_expression:
             left = self._resolve(operands[0])
             right = self._resolve(operands[1])
-            return self._apply(operator, left, right)
+            return _error_needle_unknown(
+                operator, operands, left, self._apply(operator, left, right)
+            )
 
         if len(operands) != 2:
             raise UnsupportedPlanError(f"{operator} with {len(operands)} operands")
@@ -1083,6 +1092,68 @@ class Translator:
     def _column_first(self, operator: str, variable: Variable, value: Value) -> Any:
         column = self._resolve_variable(variable.name)
         return self._leaf_comparison(operator, column, variable, value)
+
+
+_ARITHMETIC = frozenset({"add", "sub", "mult", "div", "mod"})
+
+# Below this a sum of size() results and constants is exact in a double.
+_EXACT_INT_BOUND = 2**52
+
+
+def _small_whole(operand: Operand) -> bool:
+    value = operand.value if isinstance(operand, Value) else None
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and float(value).is_integer()
+        and abs(value) < _EXACT_INT_BOUND
+    )
+
+
+def _int_typed(operand: Operand) -> bool:
+    if not isinstance(operand, Expr):
+        return False
+    if operand.operator == "size":
+        return True
+    return (
+        operand.operator in ("add", "sub")
+        and len(operand.operands) == 2
+        and any(_int_typed(o) for o in operand.operands)
+        and all(_int_typed(o) or _small_whole(o) for o in operand.operands)
+    )
+
+
+def _require_int_arithmetic_lowerable(
+    operator: str, operands: tuple[Operand, ...]
+) -> None:
+    """size() is a CEL int, but SQL arithmetic here is double arithmetic."""
+    if operator not in _ARITHMETIC or not any(_int_typed(o) for o in operands):
+        return
+    if operator in ("add", "sub") and all(
+        _int_typed(o) or _small_whole(o) for o in operands
+    ):
+        return
+    raise UnsupportedPlanError(
+        f"{operator} over a size() is CEL int arithmetic: it truncates division, "
+        "errors on int64 overflow and has no overload against a double attribute, "
+        "and only + and - with whole constants are exact in the double arithmetic "
+        "this adapter emits"
+    )
+
+
+def _error_needle_unknown(
+    operator: str, operands: tuple[Operand, ...], needle: Any, membership: Any
+) -> Any:
+    """``in`` whose needle is an expression CEL never evaluates to null: its SQL NULL is an
+    error, so the membership is UNKNOWN, not a stored null member's match or absence."""
+    if (
+        operator != "in"
+        or not isinstance(operands[0], Expr)
+        or not _never_null(operands[0])
+        or not isinstance(needle, ColumnElement)
+    ):
+        return membership
+    return case((is_not_null(needle), _as_sql_boolean(membership)))
 
 
 def _is_plain_column(value: Any) -> bool:

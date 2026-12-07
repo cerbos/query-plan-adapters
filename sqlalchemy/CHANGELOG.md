@@ -5,6 +5,10 @@
 ### Fixed
 
 - A ternary branch testing a never-null expression against a list holding `null`, such as `c ? x : ((a || b) in [true, null])`, matched the `null` member against the SQL NULL that stands for a CEL error, so rows CEL denies were granted. The branch now drops the `null` member, as the same test does outside a ternary.
+- `in` whose needle is an expression CEL never evaluates to null, such as `R.attr.x.upperAscii() in R.attr.tagNames` or `R.attr.x + "" in R.attr.tagNames`, read a missing `x` as a `null` needle: it matched a stored `null` member, and under a negation it granted every row without `x`. CEL denies both. The membership is now UNKNOWN when such a needle is NULL.
+- **Breaking:** arithmetic over `size()` was lowered as double arithmetic, while CEL's `size()` is an int: `!(size(R.attr.s) / 2 == 2)` granted rows of length 5 (CEL truncates to 2), `size(R.attr.s) * 1000000000000000000 > 0` granted rows past int64 (CEL errors), and `!(size(R.attr.s) + R.attr.n > 0)` granted rows where CEL has no int + double overload. Only `+` and `-` with whole constants or another `size()` still translate; the rest is refused with `UnsupportedPlanError`.
+- `relation_overrides()`: a macro body testing membership in a ternary of lists, such as `R.attr.tags.all(t, "x" in (R.attr.aBool ? ["x"] : []))`, raised `AttributeError`. Membership in a value position now translates as it does in a condition.
+- Division of a column by a to-one attribute (`R.attr.aDouble / R.attr.parent.aNumber`) raised `AttributeError` from SQLAlchemy's expression comparison. It is now refused with `UnsupportedPlanError`, as division by any other column is.
 
 ## v0.7.1
 

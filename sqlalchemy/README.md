@@ -531,6 +531,7 @@ the planner leaves it unevaluated, and the plan carries no instant to measure fr
 | `+`, `-`, `*`, `/` by a constant | translated | — |
 | `/` by a column | refused, unless the numerator is that column or a constant zero (a zero divisor then gives NaN, which has no sign) | an override |
 | `%` | refused: CEL defines it only over integers, and attribute numbers are doubles | an override |
+| Arithmetic over `size()` | `+`, `-` with whole constants or another `size()`; anything else refused: CEL's int arithmetic truncates `/`, errors on overflow and has no overload against a double attribute | — |
 | `string()` over a text or boolean column | translated (a boolean through a `CASE` that spells `'true'`/`'false'`) | — |
 | `string()` over a numeric column | refused: CEL prints Go's shortest `%g` form (`1e+06`, `-0`) | an override matching your database |
 | `int()`, `double()` | refused | an override matching your database |
