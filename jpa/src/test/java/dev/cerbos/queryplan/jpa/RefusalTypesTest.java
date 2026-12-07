@@ -59,14 +59,28 @@ class RefusalTypesTest {
      * {@code createdBy} is a String column, which does not pin an instant, and
      * {@code aOptionalString} is a Field where {@code in} needs a Relation, and
      * {@code aNumberList} is a Relation where {@code string()} needs a scalar, and {@code aBoolList}
-     * is a Relation where a condition needs a scalar. Every other corpus
+     * is a Relation where a condition needs a scalar, and the corpus mapping declares no
+     * {@code stepParent}, {@code obj.aString}, {@code mainCategory.name} or
+     * {@code categories.name}. Every other corpus
      * refusal is an {@link UnsupportedPlanShapeException}.
      */
     private static final Set<String> UNMAPPED = Set.of(
             "cast/timestamp/malformed-string",
             "cast/timestamp/negated-malformed-string",
+            "cast/timestamp/non-timestamp-string-not-equal",
+            "comparison/equals/number-list-against-scalar",
+            "comparison/equals/projected-list-against-scalar",
+            "comparison/less-than/number-list-against-scalar",
+            "comparison/not-equals/bool-list-against-scalar",
             "logic/bare/list-attribute",
             "logic/not/bare-list-attribute",
+            "null/has/unknown-key-beneath-map",
+            "null/not-equals/to-one-relation-against-string",
+            "relation/equals/negated-to-one-chain-field",
+            "relation/greater-than/negated-ordering-through-to-one-chain",
+            "relation/in/field-of-to-many-relation",
+            "relation/not-equals/to-many-field-by-to-one-path-in-expression",
+            "relation/starts-with/field-of-to-many-relation",
             "type-mismatch/in/string-field-in-string-field",
             "type-mismatch/string/number-list-attribute");
 
