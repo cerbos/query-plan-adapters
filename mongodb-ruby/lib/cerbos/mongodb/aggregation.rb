@@ -65,12 +65,6 @@ module Cerbos
         relation = resolved.relation
         return "$#{resolved.path.join(".")}" unless relation&.type == :many
 
-        if mapper.lookup(variable.name).nil?
-          raise UnsupportedError,
-            "#{variable.name} reads one field through the to-many relation #{relation.name}, which " \
-            "an expression would read as a list of every element's field"
-        end
-
         field = resolved.path[1]
         return relation_elements(relation, field) if relation.requires_parent
         return "$#{relation.name}" if field.nil?
@@ -216,12 +210,19 @@ module Cerbos
       # operand's guard is not an $expr, and then every guard applies, which never denies less.
       def logic_guard(expression, mapper)
         decisive = expression.operator == "or"
-        operands = expression.operands.map { |child| [evaluation_guards(child, mapper), build(child, mapper)] }
+        operands = expression.operands.map { |child| [evaluation_guards(child, mapper) + read_guards(child, mapper), build(child, mapper)] }
         return nil unless operands.all? { |guards, _| guards.all? { |guard| guard.is_a?(Hash) && guard.keys == ["$expr"] } }
 
         holds = ->(guards, check) { {"$and" => guards.map { |guard| guard["$expr"] } + [check]} }
         {"$expr" => {"$or" => operands.map { |guards, value| holds.call(guards, {"$eq" => [value, decisive]}) } +
           [{"$and" => operands.map { |guards, value| holds.call(guards, {"$eq" => [{"$type" => value}, "bool"]}) }}]}}
+      end
+
+      # Each attribute +operand+ reads can be read: a nullable one is not null, and a to-one parent
+      # is stored. CEL raises otherwise, where the operand's value here would be decided.
+      def read_guards(operand, mapper)
+        names = Guards.names_outside_bodies(operand).uniq.select { |name| name.start_with?("request.") }
+        Logic.variable_oks(names, mapper, []).map { |ok| {"$expr" => ok} }
       end
 
       # A ternary evaluates only the branch its condition selects, so a branch's guards apply
@@ -231,8 +232,8 @@ module Cerbos
       def branch_guards(expression, mapper)
         condition, then_branch, else_branch = expression.operands
         condition_guards = evaluation_guards(condition, mapper)
-        then_guards = evaluation_guards(then_branch, mapper)
-        else_guards = evaluation_guards(else_branch, mapper)
+        then_guards = evaluation_guards(then_branch, mapper) + read_guards(then_branch, mapper)
+        else_guards = evaluation_guards(else_branch, mapper) + read_guards(else_branch, mapper)
         return condition_guards if then_guards.empty? && else_guards.empty?
 
         branches = [then_guards, else_guards]
@@ -1109,6 +1110,9 @@ module Cerbos
 
       def build_size(operands, mapper)
         operand = operand_at(operands, 0, "size operator requires an operand")
+        if variable?(operand) && mapper.value_type(operand.name) == :date_time
+          raise UnsupportedError, "size() of a timestamp attribute measures the string CEL is sent, which a stored Date discards"
+        end
         # $size for an array, $strLenCP for a string, and null — an error to CEL — otherwise. A
         # relation reached through a parent array (field_path) is already the one parent's list,
         # or null where no parent is stored: an absent to-one parent is UNKNOWN, not 0 (#309).
@@ -1222,7 +1226,8 @@ module Cerbos
         end
 
         position = index.value
-        return [collection, nil] if !integral?(position) || position.negative?
+        # No stored array reaches 2^31 elements, and $arrayElemAt takes only an int32 position.
+        return [collection, nil] if !integral?(position) || position.negative? || position > 2**31 - 1
 
         [collection, position.to_i]
       end

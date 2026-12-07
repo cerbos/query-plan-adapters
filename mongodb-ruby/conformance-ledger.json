@@ -1,6 +1,10 @@
 {
   "adapter": "mongodb-ruby",
   "cases": {
+    "arithmetic/add/size-plus-int-past-2-53": {
+      "status": "unsupported",
+      "reason": "An int literal of 2^53 or more: the plan carries every number as a double, which cannot hold it exactly"
+    },
     "arithmetic/divide/int-by-list-index": {
       "status": "unsupported",
       "reason": "The index operator requires a numeric constant position; a position computed from a ternary over a document field is refused."
@@ -12,6 +16,14 @@
     "arithmetic/divide/zero-divisor-in-map-literal": {
       "status": "unsupported",
       "reason": "Whole-value comparison with a map, or with a list holding a list, a map or NaN, is unsupported: MongoDB compares embedded documents in stored field order and NaN equal to NaN."
+    },
+    "arithmetic/multiply/size-int64-overflow": {
+      "status": "unsupported",
+      "reason": "An int literal of 2^53 or more: the plan carries every number as a double, which cannot hold it exactly"
+    },
+    "cast/int/literal-past-double-precision": {
+      "status": "unsupported",
+      "reason": "An int literal of 2^53 or more: the plan carries every number as a double, which cannot hold it exactly"
     },
     "cast/int/string-beyond-double-precision": {
       "status": "unsupported",
@@ -33,6 +45,10 @@
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
+    "collection/exists/body-reads-to-one-map-key": {
+      "status": "unsupported",
+      "reason": "`in` over a to-one relation tests the related object's keys in CEL, which are the fields its subdocument carries, and the adapter has no filter for a subdocument's field names"
+    },
     "collection/exists/map-keys": {
       "status": "unsupported",
       "reason": "The macro ranges over a to-one relation, which CEL reads as a map and iterates by KEY. The keys are the attribute names the application sends, which the stored subdocument does not carry: $objectToArray yields stored field names, which the mapping may rename, a null a nullable field stores is a key MongoDB keeps and CEL never sees, and a nested relation (parent.inner) is a separate mapper entry. No expression reads the key set without guessing it."
@@ -53,6 +69,10 @@
       "status": "unsupported",
       "reason": "Same key membership over a to-one relation as `membership/in/map-attribute-keys`, under negation"
     },
+    "hierarchy/ancestor-of/delimiter-from-field": {
+      "status": "unsupported",
+      "reason": "hierarchy separator must be a non-empty string"
+    },
     "membership/in/map-attribute-keys": {
       "status": "unsupported",
       "reason": "`in` over a to-one relation tests the related map's KEYS, the attribute names the application sends, which the stored subdocument does not carry (see `collection/exists/map-keys`: renamed fields, stored nulls CEL never sees, nested relations mapped separately)."
@@ -60,6 +80,18 @@
     "membership/in/negated-map-attribute-keys": {
       "status": "unsupported",
       "reason": "Same key membership over a to-one relation as `membership/in/map-attribute-keys`, under negation"
+    },
+    "null/has/flat-list-empty": {
+      "status": "unsupported",
+      "reason": "Cannot translate has(request.resource.attr.tagNames): a presence test over a to-many relation has no filter that matches what the application sends for it"
+    },
+    "null/has/negated-flat-list-empty": {
+      "status": "unsupported",
+      "reason": "Cannot translate has(request.resource.attr.tagNames): a presence test over a to-many relation has no filter that matches what the application sends for it"
+    },
+    "null/has/negated-nested-collection": {
+      "status": "unsupported",
+      "reason": "Cannot translate has(request.resource.attr.tags): a presence test over a to-many relation has no filter that matches what the application sends for it"
     },
     "null/in/exists-over-error-in-list-with-null": {
       "status": "unsupported",
@@ -105,9 +137,41 @@
       "status": "unsupported",
       "reason": "RE2 reads ^* as a repetition of the start anchor, and PCRE2 rejects a quantified assertion, so the pattern has no PCRE2 spelling the adapter writes."
     },
+    "relation/equals/negated-to-one-chain-field": {
+      "status": "unsupported",
+      "reason": "request.resource.attr.mainCategory.name reads one field through the to-many relation categories: CEL reads it from a single related object, or raises on a list, and a filter would match any element"
+    },
+    "relation/greater-than/negated-ordering-through-to-one-chain": {
+      "status": "unsupported",
+      "reason": "request.resource.attr.mainCategory.name reads one field through the to-many relation categories: CEL reads it from a single related object, or raises on a list, and a filter would match any element"
+    },
+    "relation/in/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "request.resource.attr.categories.name reads one field through the to-many relation categories: CEL reads it from a single related object, or raises on a list, and a filter would match any element"
+    },
+    "relation/not-equals/to-many-field-by-to-one-path-in-expression": {
+      "status": "unsupported",
+      "reason": "request.resource.attr.mainCategory.name reads one field through the to-many relation categories: CEL reads it from a single related object, or raises on a list, and a filter would match any element"
+    },
+    "relation/starts-with/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "request.resource.attr.categories.name reads one field through the to-many relation categories: CEL reads it from a single related object, or raises on a list, and a filter would match any element"
+    },
+    "size/greater-than/timestamp-attribute-length": {
+      "status": "unsupported",
+      "reason": "size() of a timestamp attribute measures the string CEL is sent, which a stored Date discards"
+    },
+    "timestamp/equals/bare-attribute-against-another-spelling": {
+      "status": "unsupported",
+      "reason": "Bare temporal field comparison cannot preserve CEL string comparison: stored Dates discard the original lexical spelling; compare timestamp(...) values instead"
+    },
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "A bare comparison of two date_time fields: CEL compares the strings the application sent, and a stored BSON date has discarded the lexical spelling (two spellings of one instant are equal dates and unequal strings). Refused in the filter and in the three-valued evaluation alike; compare timestamp(...) values instead."
+    },
+    "timestamp/less-than/bare-attribute-string-order": {
+      "status": "unsupported",
+      "reason": "Bare temporal field comparison cannot preserve CEL string comparison: stored Dates discard the original lexical spelling; compare timestamp(...) values instead"
     },
     "type-mismatch/has-intersection/negated-against-map-value": {
       "status": "unsupported",
