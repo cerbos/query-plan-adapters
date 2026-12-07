@@ -56,7 +56,7 @@ jobs:
             drizzle/package-lock.json
             drizzle/example/package-lock.json
 
-      - run: npm install
+      - run: npm ci
       - run: npm run typecheck
       - run: npm run test
 
@@ -101,7 +101,7 @@ jobs:
             drizzle/package-lock.json
             drizzle/example/package-lock.json
 
-      - run: npm install
+      - run: npm ci
       - run: npm install --no-save drizzle-orm@1.0.0-rc.5
       - run: npm run typecheck
       - run: npm run test
@@ -157,7 +157,7 @@ jobs:
             drizzle/package-lock.json
             drizzle/example/package-lock.json
 
-      - run: npm install
+      - run: npm ci
 
       # The PDP is a container started by the runner from demo/docker-compose.yml, pinned to
       # `current` in conformance/pdp-versions.json (tag and digest) — no cerbos-setup-action
