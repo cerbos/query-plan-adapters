@@ -11,7 +11,7 @@ npm install @cerbos/langchain-chromadb @cerbos/core chromadb
 npm install @cerbos/grpc   # or @cerbos/http — whichever client your deployment uses
 ```
 
-- `@cerbos/core` (`^0.32.0 || ^0.33.0`) and `chromadb` (`^3.2.2`) are peer dependencies. Install
+- `@cerbos/core` (`^0.33.0`) and `chromadb` (`^3.2.2`) are peer dependencies. Install
   them yourself so your Cerbos client and the adapter share one copy of the query plan types, and
   the `Where` the adapter returns is the type your Chroma client takes (npm 7+ adds them
   automatically; pnpm and Yarn need them declared).

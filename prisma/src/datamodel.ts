@@ -16,7 +16,7 @@ export type PrismaDatamodelField = {
 
 /**
  * The part of Prisma's DMMF datamodel the adapter reads: `Prisma.dmmf.datamodel` from a
- * `prisma-client-js` client (Prisma 5 and 6), or the module the `cerbos-prisma-datamodel`
+ * `prisma-client-js` client (Prisma 6), or the module the `cerbos-prisma-datamodel`
  * generator writes (any Prisma version, and the only source under the `prisma-client` generator,
  * whose runtime model carries no list or required flags).
  */

@@ -15,7 +15,7 @@ services:
       context: .
       args:
         RUBY_VERSION: ${RUBY_VERSION:-4.0}
-        ACTIVERECORD_VERSION: ${ACTIVERECORD_VERSION:-8.0}
+        ACTIVERECORD_VERSION: ${ACTIVERECORD_VERSION:-8.1}
     environment:
       ADAPTER_TEST_DB: ${ADAPTER_TEST_DB:-sqlite}
     volumes:

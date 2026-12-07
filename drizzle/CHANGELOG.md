@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** the `@cerbos/core` peer range is `^0.33.0`; 0.32 is dropped. No CI job ran 0.32, and every current `@cerbos/http` and `@cerbos/grpc` release depends on `@cerbos/core` 0.33, a copy the adapter must share.
+
 ## v0.6.1
 
 - Reduces translation time for large constant map literals by checking each field name once for duplicates.

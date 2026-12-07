@@ -7,6 +7,7 @@ on:
       - "conformance/**"
       - "demo/**"
       - ".github/workflows/prisma.yaml"
+      - "tools/ci/**"
       - ".github/workflows/prisma-publish.yaml"
       # The domain stress kit is run by hand and never gates CI (conformance/domains/README.md).
       - "!conformance/domains/**"
@@ -100,6 +101,52 @@ jobs:
       - name: Run conformance harness (MySQL)
         if: matrix.node-version == '22'
         run: npm run test:adversarial:mysql:v${{ matrix.prisma-version }}
+
+  # The lowest release each major of the `@prisma/client` peer range admits. `test` runs the latest.
+  floor:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - prisma: "6.0.0"
+            install: "@prisma/client-v6@npm:@prisma/client@6.0.0 prisma-v6@npm:prisma@6.0.0"
+            harness: npm run test:adversarial:v6
+          # The 7.0 CLI has no `db push --url`; prisma.config.ts names the same database.
+          - prisma: "7.0.0"
+            install: "@prisma/client@7.0.0 prisma@7.0.0 @prisma/adapter-better-sqlite3@7.0.0 @prisma/adapter-pg@7.0.0 @prisma/adapter-mariadb@7.0.0"
+            harness: npm run prisma:generate:v7 && node node_modules/prisma/build/index.js db push --schema=prisma/schema.adversarial.prisma && PRISMA_VERSION=7 npx jest --config jest.adversarial.config.js
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            prisma/package-lock.json
+            prisma/example/package-lock.json
+
+      - run: npm ci
+
+      - name: Check ${{ matrix.prisma }} is a lower bound of the peer range
+        env:
+          FLOOR: ${{ matrix.prisma }}
+        run: ../tools/ci/assert-peer-floor.sh @prisma/client "$FLOOR"
+
+      - name: Install Prisma ${{ matrix.prisma }}
+        env:
+          INSTALL: ${{ matrix.install }}
+        run: npm install --no-save $INSTALL
+
+      - run: npm run prisma:generate
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Run conformance harness (SQLite)
+        env:
+          HARNESS: ${{ matrix.harness }}
+        run: bash -c "$HARNESS"
 
   # The example application: the published package, installed from `npm pack`'s tarball and used
   # the way a consumer uses it, against the shared demo domain. It covers the two things the

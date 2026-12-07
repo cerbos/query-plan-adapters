@@ -7,6 +7,7 @@ on:
       - "conformance/**"
       - "demo/**"
       - ".github/workflows/convex.yaml"
+      - "tools/ci/**"
       - ".github/workflows/convex-publish.yaml"
       # The domain stress kit is run by hand and never gates CI (conformance/domains/README.md).
       - "!conformance/domains/**"
@@ -126,6 +127,58 @@ jobs:
       # Runs here rather than in unit-test: the harness imports the generated API above.
       - name: Type-check (including the backend-dependent harness)
         run: npm run typecheck
+
+      - name: Run conformance harness
+        env:
+          CONVEX_URL: http://127.0.0.1:3210
+        run: npm run test:adversarial
+
+      - name: Stop Convex backend
+        if: always()
+        run: docker compose down -v
+
+  # Convex 1.21.0, the lowest release the peer range admits. `integration-test` runs the locked one.
+  floor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            convex/package-lock.json
+            convex/example/package-lock.json
+
+      - run: npm ci
+      - run: ../tools/ci/assert-peer-floor.sh convex 1.21.0
+      - run: npm install --no-save convex@1.21.0
+      - run: npm run test
+
+      - name: Start Convex backend
+        run: docker compose up -d
+
+      - name: Wait for Convex backend
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:3210/version > /dev/null 2>&1 && break
+            sleep 2
+          done
+
+      - name: Generate Convex admin key
+        id: convex-key
+        run: |
+          ADMIN_KEY=$(docker compose exec -T backend ./generate_admin_key.sh 2>/dev/null | tail -1)
+          echo "key=$ADMIN_KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy and generate types with the Convex 1.21.0 CLI
+        env:
+          CONVEX_SELF_HOSTED_URL: http://127.0.0.1:3210
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ steps.convex-key.outputs.key }}
+        run: npx convex deploy -y && npx convex codegen
+
+      - run: npm run typecheck
 
       - name: Run conformance harness
         env:

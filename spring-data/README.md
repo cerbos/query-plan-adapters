@@ -55,7 +55,7 @@ Requirements:
   application — an always-allowed plan becomes `Specification.unrestricted()`, added in 3.5.2. From
   the Spring Boot BOM that means **Boot 3.5.4 or later** (3.5.0–3.5.3 manage 3.5.0/3.5.1).
 - Developed against Spring Data JPA 3.5 / Hibernate 6.6; CI also runs every suite under Spring Data
-  JPA 4 / Hibernate 7 (the Spring Boot 4 pair) — see [Development](#development).
+  JPA 3.5.2 / Hibernate 6.6.0 (the floor) and Spring Data JPA 4 / Hibernate 7 (the Spring Boot 4 pair) — see [Development](#development).
 - `dev.cerbos:cerbos-jpa`, which the adapter's POM brings at the same version.
 - On SQL Server and MariaDB, string columns the mapping references need a byte-exact collation —
   see [Database collation requirements](../jpa/README.md#database-collation-requirements).
@@ -261,10 +261,11 @@ Docker.
 # From spring-data/:
 ./gradlew build
 ADAPTER_TEST_ORM=next ./gradlew test      # every suite under Hibernate 7 / Spring Data JPA 4
+ADAPTER_TEST_ORM=floor ./gradlew test     # every suite under Spring Data JPA 3.5.2 / Hibernate 6.6.0
 ```
 
-`ADAPTER_TEST_ORM` is `baseline` (default: Hibernate 6.6 / Spring Data JPA 3.5) or `next`
-(Hibernate 7 / Spring Data JPA 4), declared in [`build.gradle.kts`](build.gradle.kts); the included
+`ADAPTER_TEST_ORM` is `baseline` (default: Hibernate 6.6 / Spring Data JPA 3.5), `next`
+(Hibernate 7 / Spring Data JPA 4) or `floor` (Spring Data JPA 3.5.2 / Hibernate 6.6.0), declared in [`build.gradle.kts`](build.gradle.kts); the included
 jpa build reads the same variable. Spring Data JPA 4 removed
 `JpaSpecificationExecutor.delete(Specification)`, so the bulk-delete hazard can't be reached through
 that overload there; the guard still fires on any `CriteriaDelete`.

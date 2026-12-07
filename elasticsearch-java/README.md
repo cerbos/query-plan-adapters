@@ -36,7 +36,7 @@ The public surface is `ElasticsearchQueryPlanAdapter` (with its `Options`, `Resu
   POM names it; 4.35.1 for 0.20.1). The SDK declares protobuf at runtime scope only, and an older
   runtime that gRPC pulls in transitively throws `RuntimeVersion$ProtobufRuntimeVersionException`
   at the first message decode, so add it explicitly.
-- Elasticsearch 8.x. The baseline server is pinned in [`ELASTICSEARCH_IMAGE`](ELASTICSEARCH_IMAGE);
+- Elasticsearch 8.19 or 9.x; earlier 8.x minors are untested. The baseline server is pinned in [`ELASTICSEARCH_IMAGE`](ELASTICSEARCH_IMAGE);
   CI also runs the container-backed suites against the next major, pinned in
   [`ELASTICSEARCH_NEXT_IMAGE`](ELASTICSEARCH_NEXT_IMAGE), as a forward-compatibility leg.
 - Accepts both the SDK's `PlanResourcesResult` and the protobuf `PlanResourcesResponse`.

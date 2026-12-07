@@ -39,7 +39,7 @@ gem "cerbos-activerecord",
 Requirements:
 
 - Ruby 3.3+
-- ActiveRecord `>= 7.1, < 9.0` (CI tests 7.1 and 8.0)
+- ActiveRecord `>= 7.1, < 9.0` (CI tests 7.1 and 8.1)
 - Cerbos PDP after v0.40
 - The [Cerbos Ruby SDK](https://github.com/cerbos/cerbos-sdk-ruby) (`cerbos` gem) is the expected
   client but not a runtime dependency, because it pulls in a native `grpc` build. `plan:` also

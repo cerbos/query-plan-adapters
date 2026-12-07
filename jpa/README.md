@@ -51,8 +51,8 @@ Requirements:
 
 - JDK 17+.
 - Jakarta Persistence 3.1 or 3.2 (`jakarta.persistence:jakarta.persistence-api`), supplied by
-  your application, with Hibernate ORM 6.6 or 7. CI runs every suite on both pairs (see
-  [Building](#building)). Other providers (EclipseLink, OpenJPA) are untested.
+  your application, with Hibernate ORM 6.6 or 7. CI runs every suite on Hibernate 6.6.0, the
+  latest 6.6 and the latest 7.x release (see [Building](#building)); earlier 7.x minors are untested. Other providers (EclipseLink, OpenJPA) are untested.
 - The adapter collates strings itself on MySQL and PostgreSQL; on SQL Server and MariaDB, string
   columns the mapping references need a byte-exact collation — see
   [Database collation requirements](#database-collation-requirements).
@@ -859,7 +859,7 @@ checkout of the **whole repository**; the conformance suite needs Docker on Post
 | Variable | Values | Selects |
 |---|---|---|
 | `ADAPTER_TEST_DB` | `h2` (default), `postgres`, `mysql` | Database for the conformance suite |
-| `ADAPTER_TEST_ORM` | `baseline` (default), `next` | Hibernate 6.6 / Jakarta Persistence 3.1, or Hibernate 7 / Jakarta Persistence 3.2 (declared in [`build.gradle.kts`](build.gradle.kts)); unknown values fail |
+| `ADAPTER_TEST_ORM` | `baseline` (default), `next`, `floor` | Hibernate 6.6 / Jakarta Persistence 3.1, Hibernate 7 / Jakarta Persistence 3.2, or Hibernate 6.6.0 / Jakarta Persistence 3.1 (declared in [`build.gradle.kts`](build.gradle.kts)); unknown values fail |
 | `ADAPTER_TEST_MYSQL_COLLATION` | e.g. `utf8mb4_0900_as_cs` | Override the MySQL leg's server default `utf8mb4_0900_ai_ci` |
 | `ADAPTER_TEST_MYSQL_SERVER_PREP_STMTS` | `true` | Run the MySQL leg with server-side prepared statements |
 
@@ -880,6 +880,7 @@ change here runs its suites too.
 ADAPTER_TEST_DB=postgres ./gradlew test   # conformance suite on PostgreSQL
 ADAPTER_TEST_DB=mysql ./gradlew test      # … on MySQL (see "Database collation requirements")
 ADAPTER_TEST_ORM=next ./gradlew test      # every suite under Hibernate 7
+ADAPTER_TEST_ORM=floor ./gradlew test     # every suite under Hibernate 6.6.0
 ```
 
 The PostgreSQL and MySQL images are pinned by tag in [`POSTGRES_IMAGE`](POSTGRES_IMAGE)

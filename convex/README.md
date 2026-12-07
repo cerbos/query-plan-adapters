@@ -13,8 +13,8 @@ npm install @cerbos/http   # or @cerbos/grpc — whichever client your deploymen
 
 - Node.js >= 22, Convex 1.x
 - `convex` `^1.21.0` is a peer dependency: the filter is typed with its `FilterBuilder` and
-  `Expression`.
-- `@cerbos/core` `^0.32.0 || ^0.33.0` is a peer dependency. Install it yourself so your Cerbos
+  `Expression`. CI runs the harness on 1.21.0 and on the locked 1.x release.
+- `@cerbos/core` `^0.33.0` is a peer dependency. Install it yourself so your Cerbos
   client and the adapter share one copy of the plan types (npm 7+ adds it automatically; pnpm and
   Yarn do not).
 - The adapter depends on neither Cerbos client, so you only pull in the transport you use.

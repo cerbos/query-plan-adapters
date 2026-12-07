@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export RUBY_VERSION="${RUBY_VERSION:-4.0}"
-export ACTIVERECORD_VERSION="${ACTIVERECORD_VERSION:-8.0}"
+export ACTIVERECORD_VERSION="${ACTIVERECORD_VERSION:-8.1}"
 
 docker compose build tests
 docker compose run --rm tests bundle exec rake docs

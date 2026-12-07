@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Breaking:** the `@prisma/client` peer range is `^6.0.0 || ^7.0.0`; Prisma 5 is dropped. No CI job ran it, and on 5.0.0 a negated `startsWith` or `endsWith` through a to-one relation whose leaf is missing returns rows the PDP denies. CI now also runs 6.0.0 and 7.0.0, the lowest versions the range admits.
+
+- **Breaking:** the `@cerbos/core` peer range is `^0.33.0`; 0.32 is dropped. No CI job ran 0.32, and every current `@cerbos/http` and `@cerbos/grpc` release depends on `@cerbos/core` 0.33, a copy the adapter must share.
+
 ## v6.0.2
 
 ### Changed
