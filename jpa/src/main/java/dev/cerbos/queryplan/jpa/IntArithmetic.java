@@ -335,6 +335,11 @@ final class IntArithmetic {
                 if (!isIntegralLiteral(d)) {
                     throw Refusals.internal("a fractional literal in an int-typed expression");
                 }
+                if (Math.abs(d) >= 0x1p53) {
+                    throw Refusals.unsupported("an int literal at or past 2^53 is not supported:"
+                            + " the plan carries it as a double, which cannot say which int the"
+                            + " policy wrote");
+                }
                 yield new IntNode.Constant((long) d);
             }
             case EXPRESSION -> {

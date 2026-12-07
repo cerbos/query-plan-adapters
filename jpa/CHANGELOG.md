@@ -10,6 +10,13 @@
 
 ### Fixed
 
+- `x in coll.map(t, ...)` is UNKNOWN when `x` errors, such as a field read through a missing to-one parent. It lowered to a count that is 0 over an empty collection, so `!(R.attr.parent.inner.aString in R.attr.tags.map(t, t.id))` granted rows CEL denies.
+- `x in []` left by a ternary arm (`!(R.attr.s in (c ? [] : ["x"]))`) is UNKNOWN for a missing `x`, as CEL's error is, instead of false, which the negation granted.
+- A macro body that reads only outer columns (`R.attr.aBoolList.all(v, R.attr.aString == "x")`) translates on PostgreSQL and MySQL. The aggregate over it read no column of its own subquery, so the database assigned it to the outer query and failed the whole query.
+- A list attribute as the member of `in` (`R.attr.aNumberList in [1.0, 2.0]`) is refused. It was read as "any element is in the list", which granted rows CEL denies: CEL compares the whole list with each element.
+- A timestamp column compared with a string, and `size()` of a timestamp column, are refused. Without `timestamp()` CEL compares and measures the string the PDP received, which the column does not keep.
+- A string constant holding a NUL character in an equality or `in` is refused instead of failing the whole query on PostgreSQL.
+- A whole-number literal at or past 2^53 in int arithmetic, or compared with an int expression, is refused with `UnsupportedPlanShapeException`. The plan carries every number as a double, which cannot say which int the policy wrote, so `int(R.attr.x) == 9007199254740993` matched 9007199254740992.
 - A macro nested over `categories.subCategories` whose body reads a to-one association of the resource (`R.attr.parent.x`) LEFT-joins it inside the inner subquery. It was joined as an inner join there, so a missing parent made `!exists(...)` and `all(...)` grant rows CEL denies.
 - `collection.map(t, t.field) != [..]` and `== [..]` are UNKNOWN when an element's `field` is missing, as CEL's map() error is. `!=` granted such rows.
 - An `int` add, subtract or multiply by a constant guards only the overflow side that exists. A bound past int64 wrapped, so `int(x) - -2 < 16` and `int(x) * -1 < 0` matched nothing.

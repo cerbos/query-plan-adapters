@@ -45,6 +45,7 @@ final class ChainSubqueries {
                                          int trueScore, int falseScore) {
         ChainSubquery<Integer> cs = chainSubquery(Integer.class, scope, ref);
         Expression<Integer> score = cb.<Integer>selectCase()
+                .when(readsElement(cs), 1)
                 .when(cs.body(bodyBuilder), trueScore)
                 .when(tri.not(cs.body(bodyBuilder)), falseScore)
                 .otherwise(1);
@@ -57,6 +58,7 @@ final class ChainSubqueries {
                                             SubqueryBodyBuilder bodyBuilder) {
         ChainSubquery<Long> cs = chainSubquery(Long.class, scope, ref);
         Expression<Long> match = cb.<Long>selectCase()
+                .when(readsElement(cs), 0L)
                 .when(cs.body(bodyBuilder), 1L)
                 .otherwise(0L);
         cs.sub().select(cb.sum(
@@ -83,10 +85,19 @@ final class ChainSubqueries {
     private Expression<Long> undeterminedPoisonTerm(
             ChainSubquery<?> cs, SubqueryBodyBuilder bodyBuilder) {
         Expression<Long> determined = cb.<Long>selectCase()
+                .when(readsElement(cs), 0L)
                 .when(cs.body(bodyBuilder), 0L)
                 .when(tri.not(cs.body(bodyBuilder)), 0L)
                 .otherwise(1L);
         return cb.nullif(cb.coalesce(cb.max(determined), 0L), 1L);
+    }
+
+    /**
+     * A branch that never matches but reads the subquery's own row: an aggregate over a body that
+     * reads only outer columns belongs to the outer query, which PostgreSQL and MySQL reject.
+     */
+    private Predicate readsElement(ChainSubquery<?> cs) {
+        return cb.and(cb.isNull(cs.tailJoin()), cb.isNotNull(cs.tailJoin()));
     }
 
     @SuppressWarnings("unchecked")

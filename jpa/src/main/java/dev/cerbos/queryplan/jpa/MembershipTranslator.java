@@ -81,6 +81,10 @@ final class MembershipTranslator {
         Object val = PlanValues.protoValueToJava(valueOp.getValue());
 
         if (scope.resolve(var) instanceof Scope.ResolvedRelation relRef) {
+            if (rawOperands.get(0).getNodeCase() == Operand.NodeCase.VARIABLE) {
+                throw Refusals.unsupported("a list attribute as the member of in is not supported:"
+                        + " CEL compares the whole list with each element");
+            }
             if (rawOperands.get(0).getNodeCase() == Operand.NodeCase.VALUE && val instanceof List<?>) {
                 return subqueries.chainContains(scope, relRef, (sub, tailJoin, rebased) -> cb.disjunction());
             }
@@ -91,7 +95,8 @@ final class MembershipTranslator {
         return leaf.withOverride("in", path, val, () -> {
             if (val instanceof List<?> list) {
                 if (list.isEmpty()) {
-                    return cb.disjunction();
+                    return leaf.isExplicitNull(var, scope) ? cb.disjunction()
+                            : tri.baseUnlessUnknown(cb.disjunction(), () -> cb.isNull(path));
                 }
                 Predicate membership = scalarInWithNullElements(path, list);
                 // For an explicit-null attribute, CEL's `null in [...]` without a null element
@@ -172,6 +177,10 @@ final class MembershipTranslator {
      * pass a non-empty list.
      */
     private Predicate scalarInWithNullElements(Path<?> path, List<?> list) {
+        if (list.stream().anyMatch(e -> e instanceof String text && text.indexOf('\0') >= 0)) {
+            throw Refusals.unsupported("a string constant holding a NUL character is not"
+                    + " supported: PostgreSQL text cannot hold one");
+        }
         List<?> nonNull = list.stream().filter(Objects::nonNull).toList();
         boolean hasNull = nonNull.size() < list.size();
         // Constants of another type are CEL's false (`5 in ["5", 2]`) and are dropped. H2 would

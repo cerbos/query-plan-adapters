@@ -137,6 +137,15 @@ final class LeafTranslator {
             return cb.like(ExactStrings.exact(cb, path.as(String.class)),
                     match.pattern(PlanValues.escapeLike(needle)), PlanValues.LIKE_ESCAPE);
         }
+        if (value instanceof String text && text.indexOf('\0') >= 0) {
+            throw Refusals.unsupported("a string constant holding a NUL character is not"
+                    + " supported: PostgreSQL text cannot hold one");
+        }
+        if (ComparisonTranslator.COMPARISON_OPS.contains(op) && value instanceof String
+                && PlanValues.isTemporal(path.getJavaType())) {
+            throw Refusals.unsupported("a timestamp column compared with a string is not"
+                    + " supported: without timestamp() CEL compares the strings the PDP received");
+        }
         if (ComparisonTranslator.COMPARISON_OPS.contains(op) && value != null
                 && !compatibleTypes(path.getJavaType(), value.getClass())) {
             if ("eq".equals(op) || "ne".equals(op)) {
