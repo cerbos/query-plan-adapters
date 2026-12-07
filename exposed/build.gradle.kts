@@ -48,10 +48,6 @@ val ormVersionSets = mapOf(
 // Moving the floor is a deliberate, reviewed edit of the map above.
 val exposedFloor = ormVersionSets.getValue("floor").getValue("exposed")
 
-// Whether the suites that start containers of their OWN — the two tags `tasks.test` excludes — run
-// on this leg. Declared beside the version sets so every value a leg is selected by is in one place.
-val CONTAINER_SUITE_MODES = setOf("run", "skip")
-
 val adapterTestOrm = System.getProperty("adapter.test.orm")
     ?: System.getenv("ADAPTER_TEST_ORM")
     ?: "baseline"
@@ -162,23 +158,6 @@ tasks.test {
     inputs.file(project.file("MYSQL_IMAGE"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("mysqlImage")
-
-    // `docker` marks ReviewOperandTypeTest, which starts its own MySQL. It runs on the default store
-    // leg only, and not where ADAPTER_TEST_CONTAINER_SUITES=skip.
-    val selectedStore = System.getProperty("adapter.test.db") ?: System.getenv("ADAPTER_TEST_DB")
-    val containerSuites = System.getProperty("adapter.test.containerSuites")
-        ?: System.getenv("ADAPTER_TEST_CONTAINER_SUITES")
-        ?: "run"
-    if (containerSuites !in CONTAINER_SUITE_MODES) {
-        throw GradleException(
-            "ADAPTER_TEST_CONTAINER_SUITES / -Dadapter.test.containerSuites must be one of " +
-                "$CONTAINER_SUITE_MODES, got '$containerSuites'",
-        )
-    }
-    inputs.property("adapterTestContainerSuites", containerSuites)
-    if (containerSuites == "skip" || (selectedStore != null && selectedStore != "h2")) {
-        useJUnitPlatform { excludeTags("docker") }
-    }
 
     // The store behind the conformance harness: h2 (default), sqlite, postgres or mysql. Forwarded
     // only when set, so the harness's own default and its unknown-value failure stay in one place.

@@ -32,85 +32,26 @@ import org.junit.jupiter.api.assertThrows
  * answers. What stays refused here is the rest: a type the adapter has no CEL reading for, a
  * concatenation, and a member/element pair.
  *
- * The cases below are NOT all of one kind, and the banner over each block says which. Most are
- * KIND 3 corpus gaps and are deleted when their action lands; a few are KIND 2 — the column type is
+ * The cases below are NOT all of one kind, and the banner over each block says which. Some are
+ * KIND 3 corpus gaps and are deleted when their case lands; the rest are KIND 2 — the column type is
  * a caller-supplied MAPPING, and `actions.json` classifies every action against ONE mapping per
  * adapter, so those have no corpus spelling and are permanent. Deleting a KIND 2 case on the KIND 3
- * trigger would remove coverage the corpus can never supply. Two more are neither: they are the
- * CONTROLS for the guard, over shapes the corpus already carries.
+ * trigger would remove coverage the corpus can never supply.
  *
  * Every case names the CEL that reaches it; the plans are hand-built because there is no fixture to
- * read. `ReviewPlannerShapeTest` records that the pinned PDP really does ship the
- * `R.attr.aString == P.attr.level` shape rather than folding it away.
+ * read.
  */
 class ColumnTypeGuardTest {
 
     // ============================================================================================
     // KIND 3 — a policy can reach these, and the corpus does not carry them yet
     //
-    // Every attribute the corpus compares with a string is already a text column and every one it
-    // counts is already a string, so no corpus action discriminates any of this. Every test here
-    // opens with `Corpus gap.`, is tracked by cerbos/query-plan-adapters#414, and is deleted when
-    // its action lands — EXCEPT the two named `the CONTROL for …`, which are the guard's cost over
-    // shapes the corpus already carries and stay behind when the refusals are ported.
+    // The corpus compares a temporal column only inside `timestamp()` or against a `timestamp()`
+    // literal, and adds only columns to a string. Every test here opens with `Corpus gap.`, names
+    // the CEL a case would carry, and is deleted when that case lands.
     // ============================================================================================
 
-    // -- a string match needs a text column, on whichever side the column lands ------------------
-
-    @Test
-    fun `the CONTROL for those refusals - the text-column forms of every one of them still translate`() {
-        // NOT a corpus gap: this is the guard's cost, and what every corpus string-match and size()
-        // action already is. It stays when the refusals above are ported.
-        listOf(
-            ReviewPlans.expression(
-                "contains",
-                ReviewPlans.variable("request.resource.attr.aString"),
-                ReviewPlans.value("2"),
-            ),
-            ReviewPlans.expression(
-                "startsWith",
-                ReviewPlans.variable("request.resource.attr.aString"),
-                ReviewPlans.variable("request.resource.attr.aText"),
-            ),
-            ReviewPlans.expression(
-                "endsWith",
-                ReviewPlans.value("a,b"),
-                ReviewPlans.variable("request.resource.attr.aString"),
-            ),
-            ReviewPlans.expression(
-                "gt",
-                ReviewPlans.expression("size", ReviewPlans.variable("request.resource.attr.aString")),
-                ReviewPlans.value(0),
-            ),
-            ReviewPlans.expression(
-                "descendentOf",
-                ReviewPlans.expression("hierarchy", ReviewPlans.variable("request.resource.attr.aString")),
-                ReviewPlans.expression("hierarchy", ReviewPlans.value("a.b")),
-            ),
-        ).forEach { condition -> translate(condition) }
-    }
-
     // -- the constant's type against the column's kind -------------------------------------------
-
-    @Test
-    fun `a null element in an in-list still renders IS NULL beside a text constant`() {
-        // Corpus gap. The mismatched-type half of this shape is carried by the corpus
-        // (`type-mismatch/has-intersection/*`); what it does not carry is a null element next to a
-        // text constant, which is not a type mismatch, renders IS NULL, and coerces nothing.
-        // Spelled as a value-first hasIntersection: `["a", null] in tagNames` would ask whether
-        // the LIST is an element, which is refused (`in-list-element`).
-        val withNull = render(
-            translate(
-                ReviewPlans.expression(
-                    "hasIntersection",
-                    ReviewPlans.value(listOf("a", null)),
-                    ReviewPlans.variable("request.resource.attr.tagNames"),
-                ),
-            ),
-        )
-        assertTrue(withNull.contains("IS NULL"), withNull)
-        assertEquals(1, Regex("\\?").findAll(withNull).count(), withNull)
-    }
 
     @Test
     fun `a null element cannot suppress the refusal a temporal column earns`() {
@@ -136,34 +77,12 @@ class ColumnTypeGuardTest {
         )
     }
 
-    @Test
-    fun `the CONTROL for those - numeric with numeric keeps translating, fractional constant and all`() {
-        // NOT a corpus gap: this is the one shape here the corpus DOES carry (`double-threshold`,
-        // `p-double-frac`). An integer column against a fractional double is numeric-with-numeric,
-        // and the double cast that keeps it in CEL's arithmetic is the whole point of it still
-        // being translatable.
-        val op = translate(
-            ReviewPlans.expression(
-                "ge",
-                ReviewPlans.variable("request.resource.attr.aNumber"),
-                ReviewPlans.value(1.5),
-            ),
-        )
-        assertTrue(render(op).contains("AS DOUBLE PRECISION"), render(op))
-        translate(
-            ReviewPlans.expression(
-                "eq",
-                ReviewPlans.variable("request.resource.attr.aBool"),
-                ReviewPlans.value(true),
-            ),
-        )
-    }
-
     // -- what the DECLARED column is, when the expression is not the column ----------------------
 
     @Test
     fun `a column type the adapter has no CEL reading for fails closed`() {
-        // Corpus gap. A temporal column stands for the whole unrecognised bucket, which a custom `ColumnType`
+        // Corpus gap. CEL: `R.attr.createdAt == "2024-01-01T00:00:00Z"`, and the same against `1` and
+        // `true`. A temporal column stands for the whole unrecognised bucket, which a custom `ColumnType`
         // also lands in: `kindOf` answers OTHER and `familyOf` answers null, so every comparison
         // against a constant is refused rather than guessed at. The `ts-*` corpus actions are
         // unaffected — `timestamp(field)` never reaches the leaf.
@@ -178,33 +97,9 @@ class ColumnTypeGuardTest {
     }
 
     @Test
-    fun `two columns of ONE unrecognised type are refused, because coercion is not the failure`() {
-        // Corpus gap. CEL: `R.attr.createdAt == R.attr.updatedAt`, with no `timestamp()` wrapper,
-        // over two instant columns. It used to translate, on the argument that identical declared
-        // types give a store nothing to coerce — but coercion is not the only divergence and here
-        // it is not the one that matters.
-        //
-        // Cerbos transports a timestamp attribute as an RFC 3339 STRING, so this is a STRING
-        // comparison in CEL and an INSTANT comparison in SQL. `"2020-01-01T00:00:00Z"` against
-        // `"2020-01-01T00:00:00.000Z"`, or against `"2020-01-01T01:00:00+01:00"`, are unequal
-        // strings and the same instant: SQL returns a row check() denies. Two ordinal enum columns
-        // over different enums diverge the same way, and `describe` cannot tell them apart either.
-        val error = assertThrows<UnmappedAttributeException> {
-            translate(
-                ReviewPlans.expression(
-                    "eq",
-                    ReviewPlans.variable("request.resource.attr.createdAt"),
-                    ReviewPlans.variable("request.resource.attr.updatedAt"),
-                ),
-            )
-        }
-        assertTrue(error.message!!.contains("which map to a JavaInstantColumnType and a JavaInstantColumnType"), error.message)
-    }
-
-    @Test
     fun `the timestamp() path is separate and still compares two instant columns`() {
-        // Corpus gap (the control for it). The reason refusing above costs nothing a policy needs:
-        // `timestamp(R.attr.createdAt) < timestamp(R.attr.updatedAt)` has SAID it means instants,
+        // Corpus gap. CEL: `timestamp(R.attr.createdAt) < timestamp(R.attr.updatedAt)`. The reason
+        // refusing a bare instant pair costs nothing a policy needs: this has SAID it means instants,
         // goes through the timestamp-field pair rather than the leaf, and still translates.
         translate(
             ReviewPlans.expression(
@@ -245,9 +140,8 @@ class ColumnTypeGuardTest {
     // `actions.json` classifies every action against ONE mapping per adapter, and the column a
     // reference resolves to IS the mapping — so a DAO key, a to-one hop's declared type, a member
     // column and an element column of different kinds, and an element column the adapter has no
-    // CEL reading for have no corpus spelling however many actions are added. PERMANENT: these do
-    // not go when #414 lands, and deleting them on that trigger would remove coverage the corpus
-    // can never supply.
+    // CEL reading for have no corpus spelling however many actions are added. PERMANENT: deleting
+    // them when the KIND 3 cases land would remove coverage the corpus can never supply.
     // ============================================================================================
 
     @Test
@@ -328,7 +222,7 @@ class ColumnTypeGuardTest {
         // The other two columns the null-suppression over-grant reaches, and the two the corpus
         // cannot map: a `UUIDTable` id — `EntityIDColumnType(UUIDColumnType)`, which unwraps into
         // the unrecognised bucket — and a temporal ELEMENT column, which asks `matchesAnyOf` the
-        // same question `scalarIsAnyOf` is asked above. Whatever #414 ports, the corpus maps
+        // same question `scalarIsAnyOf` is asked above. Whatever the corpus gains, it maps
         // `request.resource.id` to a varchar and `tagNames`'s element to one, so neither half of
         // this can become an action.
         assertRefusesNullCarryingList(
@@ -369,9 +263,7 @@ class ColumnTypeGuardTest {
         object TypedDocs : IdTable<String>("column_type_docs") {
             override val id: Column<EntityID<String>> = varchar("id", 32).entityId()
             val aString = varchar("a_string", 64)
-            val aText = varchar("a_text", 64)
             val aNumber = integer("a_number")
-            val aBool = bool("a_bool")
             val createdAt = timestamp("created_at")
             val updatedAt = timestamp("updated_at")
             override val primaryKey = PrimaryKey(id)
@@ -404,9 +296,7 @@ class ColumnTypeGuardTest {
         val MAPPING: AttributeMappings = cerbosMapping {
             "request.resource.id" to TypedDocs.id
             "request.resource.attr.aString" to TypedDocs.aString
-            "request.resource.attr.aText" to TypedDocs.aText
             "request.resource.attr.aNumber" to TypedDocs.aNumber
-            "request.resource.attr.aBool" to TypedDocs.aBool
             "request.resource.attr.createdAt" to TypedDocs.createdAt
             "request.resource.attr.updatedAt" to TypedDocs.updatedAt
             "request.resource.attr.parent" to

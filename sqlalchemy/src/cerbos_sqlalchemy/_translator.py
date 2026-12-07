@@ -109,6 +109,19 @@ _NULL_FREE_OPERATORS = frozenset(
 )
 
 
+def _null_member_unreachable(operands: tuple[Operand, ...]) -> bool:
+    """``in`` over a literal list holding null, whose needle's SQL NULL can only be an error."""
+    if len(operands) != 2:
+        return False
+    needle, haystack = operands
+    return (
+        _never_null(needle)
+        and isinstance(haystack, Value)
+        and isinstance(haystack.value, list)
+        and None in haystack.value
+    )
+
+
 def _never_null(operand: Operand | None) -> bool:
     if isinstance(operand, Value):
         return operand.value is not None
@@ -784,6 +797,8 @@ class Translator:
         membership = self._declared_membership(operator, operands)
         if membership is not None:
             return membership
+        if operator == "in" and _null_member_unreachable(operands):
+            return self.predicate(expression)
 
         if operator in EQUALITY_FAMILY and len(operands) == 2 and _all_leaves(operands):
             # Lambda bodies arrive here. Apply the same NULL conventions as at the root.
@@ -907,12 +922,7 @@ class Translator:
             if structural is not None:
                 return structural
             needle, haystack = operands if len(operands) == 2 else (None, None)
-            if (
-                _never_null(needle)
-                and isinstance(haystack, Value)
-                and isinstance(haystack.value, list)
-                and None in haystack.value
-            ):
+            if _null_member_unreachable(operands):
                 kept = [member for member in haystack.value if member is not None]
                 if not kept:
                     return case((is_not_null(self._resolve(needle)), false()))

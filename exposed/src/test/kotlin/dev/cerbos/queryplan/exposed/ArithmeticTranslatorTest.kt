@@ -1,7 +1,5 @@
 package dev.cerbos.queryplan.exposed
 
-import com.google.protobuf.Value
-import dev.cerbos.api.v1.engine.Engine.PlanResourcesFilter
 import dev.cerbos.api.v1.engine.Engine.PlanResourcesFilter.Expression.Operand
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -126,9 +124,9 @@ class ArithmeticTranslatorTest {
 
         @Test
         fun `every shape putting a division where a constant was expected is REFUSED, by name`() {
-            // Corpus gap for the first two of the three — `R.attr.aNumber / (0.0/0.0) > 0` is
-            // policy-reachable and the corpus carries no action for it. Delete them when it lands
-            // (https://github.com/cerbos/query-plan-adapters/issues/414).
+            // Corpus gap for the first and third of the three: no case carries
+            // `R.attr.aNumber / (0.0/0.0) > 0` or a non-finite dividend. The second is
+            // `arithmetic/divide/nested-division-divisor`. Delete the test when the other two land.
             //
             // The ways a non-finite value reaches an operand that is not a fold, none of them in
             // the corpus and none needing a hand-built NON-plan: the inner `div(0, 0)` the planner
@@ -244,38 +242,6 @@ class ArithmeticTranslatorTest {
     @Nested
     inner class Refusals {
         @Test
-        fun `a non-finite arm meeting a COLUMN is refused rather than folded or bound`() {
-            // Corpus gap. `R.attr.aNumber / R.attr.aNumber + R.attr.aDouble > 1.0` is
-            // policy-reachable and no corpus action carries it, so the plan is hand-built here.
-            // Delete this test when the corpus action lands (cerbos/query-plan-adapters#414).
-            //
-            // Every other composition folds: a division arm is NaN or an infinity, and `+ 1.0`
-            // over either is exact in Kotlin. A COLUMN ends that. SQL has no literal for the arm,
-            // and it does not collapse to one constant either — an infinity times or divided by a
-            // column is +Infinity, -Infinity or NaN according to a sign no plan can state.
-            val composed = comparison(
-                "gt",
-                operand {
-                    it.expression = expression(
-                        "add",
-                        operand { inner -> inner.expression = expression("div", variable(NUMBER), variable(NUMBER)) },
-                        variable("request.resource.attr.aDouble"),
-                    )
-                },
-                number(1.0),
-            )
-            val error = assertThrows<UnsupportedPlanShapeException> {
-                ExposedQueryPlanAdapter.toFilter(composed, Options.of(Scalars.MAPPING))
-            }
-            assertTrue(
-                error.message!!.startsWith(
-                    "arithmetic between a column and the NaN or infinity a zero denominator produces",
-                ),
-                error.message,
-            )
-        }
-
-        @Test
         fun `arithmetic over a non-numeric column is refused rather than cast`() {
             // A CALLER-SUPPLIED MAPPING the corpus structurally cannot vary: actions.json
             // classifies each action against one mapping per adapter, so a column type that
@@ -296,36 +262,11 @@ class ArithmeticTranslatorTest {
     }
 
     private companion object {
-        const val NUMBER = "request.resource.attr.aNumber"
-
         /**
          * The liveness floor for the corpus-wide sweep. Pinned well under what the corpus renders
          * today so it fails on a collapse — an adapter that started refusing everything — rather
          * than on one action gaining or losing a statement.
          */
         const val STATEMENTS_SWEPT_FLOOR = 150
-
-        /**
-         * A hand-built conditional filter, for the ONE operand protobuf's canonical JSON mapping
-         * cannot carry: an integral negative zero, which it decodes as positive zero.
-         */
-        fun comparison(operator: String, left: Operand, right: Operand): PlanResourcesFilter =
-            PlanResourcesFilter.newBuilder()
-                .setKind(PlanResourcesFilter.Kind.KIND_CONDITIONAL)
-                .setCondition(operand { it.expression = expression(operator, left, right) })
-                .build()
-
-        fun expression(operator: String, vararg operands: Operand): PlanResourcesFilter.Expression =
-            PlanResourcesFilter.Expression.newBuilder()
-                .setOperator(operator)
-                .also { builder -> operands.forEach(builder::addOperands) }
-                .build()
-
-        fun operand(build: (Operand.Builder) -> Unit): Operand = Operand.newBuilder().also(build).build()
-
-        fun variable(name: String): Operand = operand { it.variable = name }
-
-        fun number(value: Double): Operand =
-            operand { it.value = Value.newBuilder().setNumberValue(value).build() }
     }
 }

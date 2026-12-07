@@ -363,6 +363,10 @@
       "status": "unsupported",
       "reason": "Prisma scalar comparison and membership inputs cannot bind list or map elements; the translator refuses before constructing a filter."
     },
+    "conditional/ternary/error-disjunction-in-list-with-null-branch": {
+      "status": "unsupported",
+      "reason": "in requires a field member and literal list, or a literal member and field collection."
+    },
     "conditional/ternary/index-in-untaken-branch": {
       "status": "unsupported",
       "reason": "Same index() refusal as collection/index/first-element-of-boolean-list: the then branch reads aBoolList[0]."

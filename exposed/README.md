@@ -601,7 +601,7 @@ total but not as passed:
 | --- | --- |
 | core | 32 / 32 |
 | extended | 110 / 114 |
-| adversarial | 555 / 620 |
+| adversarial | 556 / 621 |
 
 The same cases pass on all four stores, and under both MySQL prepared-statement modes. Every case
 that does not pass is listed with its reason in [`conformance-ledger.json`](conformance-ledger.json):
@@ -912,7 +912,6 @@ and MySQL:
 |---|---|---|
 | `ADAPTER_TEST_DB` | `h2` (default), `sqlite`, `postgres`, `mysql` | The store the conformance suite runs on. See [Dialects](#dialects) |
 | `ADAPTER_TEST_ORM` | `baseline` (default), `floor` | Exposed 1.6.1, the release `example/` pins, or 1.0.0, the release the published jar compiles against (declared in [`build.gradle.kts`](build.gradle.kts)) |
-| `ADAPTER_TEST_CONTAINER_SUITES` | `run` (default), `skip` | Whether the suites that start containers of their own run (below) |
 | `ADAPTER_TEST_MYSQL_COLLATION` | e.g. `utf8mb4_0900_as_cs` | Override the MySQL leg's server default `utf8mb4_0900_ai_ci` |
 | `ADAPTER_TEST_MYSQL_SERVER_PREP_STMTS` | `true` | Run the MySQL leg with server-side prepared statements |
 | `ADAPTER_TEST_POSTGRES_INITDB_ARGS` | e.g. `--lc-collate=C` | Override the PostgreSQL leg's `--locale-provider=icu --icu-locale=en-US` |
@@ -938,10 +937,6 @@ ADAPTER_TEST_ORM=floor ./gradlew test       # every suite on Exposed 1.0.0
 `conformance/scripts/run-harness.sh exposed [h2|sqlite|postgres|mysql|mysql-server-prep]`, from the
 repository root, runs the conformance suite on each store leg CI runs, one at a time
 (`ADAPTER_TEST_ORM` passes through), in a JDK container when none is on `PATH`.
-
-`ReviewOperandTypeTest` (tag `docker`) starts its own MySQL to show the coercion behind the
-operand-type rule, and skips when there is no Docker. The build excludes it on the non-H2 store legs
-and wherever `ADAPTER_TEST_CONTAINER_SUITES=skip`, which the workflow sets on its second JDK leg. `AdversarialConformanceTest` carries neither tag and runs on every leg.
 
 ## License
 

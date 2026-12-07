@@ -99,7 +99,7 @@
     },
     "mysql2": "^3.26.1",
     "mariadb": "$mariadb",
-    "cross-spawn": "^7.1.2",
+    "cross-spawn": "^8.0.0",
     "glob": "^14.0.8",
     "test-exclude": {
       ".": "^8.0.0",

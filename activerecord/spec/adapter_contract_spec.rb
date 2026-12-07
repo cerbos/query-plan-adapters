@@ -8,8 +8,8 @@
 #   polymorphic, composite keys). The corpus uses one mapping, so it cannot vary these.
 # * Plans the planner never emits: empty `and`, wrong operand count, unknown kind. The adapter
 #   accepts plans from any source, so these must fail closed.
-# * Corpus gaps (kind 3, temporary): policy-reachable shapes the corpus does not carry yet,
-#   tracked by #668. Each is deleted when its case lands.
+# * Corpus gaps (kind 3, temporary): policy-reachable shapes the corpus does not carry yet.
+#   Each names the CEL its case would carry and is deleted when the case lands.
 #
 # Anything a conformance golden already decides does not belong here. New shapes go in the
 # corpus.

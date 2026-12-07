@@ -2583,6 +2583,15 @@ resourcePolicy:
       condition:
         match:
           expr: 'R.attr.aBool ? true : R.attr.aNumber > 5'
+    # conditional/ternary/error-disjunction-in-list-with-null-branch
+    - actions:
+        - conditional/ternary/error-disjunction-in-list-with-null-branch
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: 'R.attr.aBool ? R.attr.aNumber > 100 : ((R.attr.aNumber.contains("1") || R.attr.aBool) in [true, null])'
     # conditional/ternary/expression-condition
     - actions:
         - conditional/ternary/expression-condition
