@@ -1,6 +1,10 @@
 {
   "adapter": "convex",
   "cases": {
+    "arithmetic/add/size-plus-int-past-2-53": {
+      "status": "unsupported",
+      "reason": "An int literal at or past 2^53 beside an int: the plan carries it as a double, which cannot say which int the policy wrote."
+    },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
       "reason": "division by a constant zero whose sign is indeterminate: a query plan is JSON-encoded on its way into a Convex function and JSON has no -0, so the adapter cannot tell +Infinity from -Infinity."
@@ -24,6 +28,14 @@
     "arithmetic/divide/zero-divisor-in-map-literal": {
       "status": "unsupported",
       "reason": "division by a constant zero whose sign is indeterminate: a query plan is JSON-encoded on its way into a Convex function and JSON has no -0, so the adapter cannot tell +Infinity from -Infinity."
+    },
+    "arithmetic/multiply/size-int64-overflow": {
+      "status": "unsupported",
+      "reason": "An int literal at or past 2^53 beside an int: the plan carries it as a double, which cannot say which int the policy wrote."
+    },
+    "cast/int/literal-past-double-precision": {
+      "status": "unsupported",
+      "reason": "An int literal at or past 2^53 beside an int: the plan carries it as a double, which cannot say which int the policy wrote."
     },
     "cast/int/string-beyond-double-precision": {
       "status": "unsupported",

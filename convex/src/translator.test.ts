@@ -870,9 +870,9 @@ describe("an ordering against a value of another type, on a non-nullable field",
     expect(outOfRange).toEqual([]);
   });
 
-  // KIND 3. Corpus gap: `double(R.attr.aOptionalString) > 0.0` over seeds holding Go float spellings
-  // JavaScript's Number() does not read. The allowed set is Cerbos 0.58.0's check(). Delete when
-  // those seeds land.
+  // KIND 3. Corpus gap: `double(R.attr.aOptionalString) > 0.0` over Go float spellings JavaScript's
+  // Number() does not read. cast/double/go-float-spellings covers six of them; the rest have no
+  // seed. The allowed set is Cerbos 0.58.0's check().
   test("Corpus gap. double() reads a string as Go's strconv.ParseFloat does", () => {
     const allowed = ["1_000", "inf", "Infinity", "+Inf", "0x1p4", "0X1P-2", "0x1.8p1", "0x_1p0", ".5", "5.", "1E5", "1_0.5", "1.5_0", "1e1_0", "0_1", "infinity", "iNf", "00012", "0x1p4_0"];
     const denied = ["-INF", "nan", "NaN", "0x10", "1e400", "_1", "1__0", "1_", " 1", "+nan"];
@@ -894,9 +894,9 @@ describe("an ordering against a value of another type, on a non-nullable field",
     expect([...allowed, ...denied].filter(granted)).toEqual(allowed);
   });
 
-  // KIND 3. Corpus gap: `size(R.attr.aString) + 9007199254740993 == 9007199254740994`,
-  // `int(R.attr.aNumber) == 9007199254740993` and `9223372036854775807 % int(R.attr.aDouble) == 0`.
-  // Delete when those cases land.
+  // KIND 3. Corpus gap: the corpus covers `size() + 2^53` and `int() == 2^53 + 1`
+  // (arithmetic/add/size-plus-int-past-2-53, cast/int/literal-past-double-precision); `%` and `in`
+  // beside an int have no case.
   test("Corpus gap. An int literal at or past 2^53 beside a certain int is refused", () => {
     const size: Value = { operator: "size", operands: [{ name: "request.resource.attr.aString" }] };
     const conditions: Value[] = [
@@ -916,25 +916,6 @@ describe("an ordering against a value of another type, on a non-nullable field",
     });
 
     expect(refused).toHaveLength(conditions.length);
-  });
-
-  // KIND 3. Corpus gap: `R.attr.aNumberList != [0.0]` over a seed whose list holds -0.0. Delete
-  // when that case lands.
-  test("Corpus gap. A list literal holding 0 equals a stored list holding -0", () => {
-    const result = queryPlanToConvex({
-      queryPlan: plan({
-        operator: "ne",
-        operands: [{ name: "request.resource.attr.aNumberList" }, { value: [0] }],
-      }),
-      mapper: MAPPER,
-      allowPostFilter: true,
-      nullAttributeRepresentation: "explicit",
-    });
-    const doc = { aNumberList: [-0] } satisfies GenericDocument;
-    const engine = engineHalf(result);
-
-    expect(engine === undefined || convexEvaluate(recordFilter("aNumberList", engine), doc) !== true).toBe(true);
-    expect(result.kind === PlanKind.CONDITIONAL && result.path !== "db" && result.postFilter(doc)).toBe(false);
   });
 });
 

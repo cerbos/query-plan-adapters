@@ -384,8 +384,8 @@ caller must. Passed cases on the current PDP, 0.58.0, out of every golden case i
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 100 / 114 |
-| adversarial | 548 / 621 |
+| extended | 103 / 120 |
+| adversarial | 635 / 712 |
 
 Without `allowPostFilter`, the 383 cases the post-filter answers throw `UnsupportedOperatorError`
 instead, as they did before the option existed (`src/translator.test.ts` pins that), leaving 78
