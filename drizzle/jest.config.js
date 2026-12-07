@@ -11,7 +11,7 @@ module.exports = {
       },
     ],
   },
-  transformIgnorePatterns: ["node_modules/(?!(uuid|@cerbos)/)"],
+  transformIgnorePatterns: ["node_modules/(?!(uuid|@cerbos|drizzle-orm)/)"],
   moduleNameMapper: {
     "^(\\.{1,2}/.*)\\.js$": "$1",
   },

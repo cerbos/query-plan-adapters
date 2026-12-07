@@ -87,7 +87,6 @@ jobs:
 
   # The other versions the peer range admits: the lowest of each line, and the newest 1.x
   # prerelease, which is resolved at run time because npm's `latest` tag is still 0.45.
-  # drizzle-orm 1.0.0-rc.6 is ESM-only, which Jest loads through require(esm) from Node 24.9.
   peer-range:
     strategy:
       fail-fast: false
@@ -98,7 +97,7 @@ jobs:
           - drizzle: "1.0.0-rc.5"
             node-version: "22"
           - drizzle: newest
-            node-version: "24"
+            node-version: "22"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
