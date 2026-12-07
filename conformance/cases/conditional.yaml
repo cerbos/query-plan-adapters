@@ -73,6 +73,13 @@ cases:
   condition:
     match:
       expr: 'R.attr.aBool ? true : R.attr.aNumber > 5'
+- id: 'conditional/ternary/error-disjunction-in-list-with-null-branch'
+  tier: adversarial
+  intent: 'A ternary whose else branch tests an error-or-boolean disjunction against a list holding null.'
+  trap: 'The else arm is an error on every aBool-false row, so only n1 is allowed; a branch translated as a value keeps the IS NULL disjunct for the null member, and the error''s NULL matches it.'
+  condition:
+    match:
+      expr: 'R.attr.aBool ? R.attr.aNumber > 100 : ((R.attr.aNumber.contains("1") || R.attr.aBool) in [true, null])'
 - id: 'conditional/ternary/expression-condition'
   tier: extended
   intent: A ternary whose condition is a startsWith expression rather than a bare boolean column.

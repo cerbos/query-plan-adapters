@@ -120,6 +120,10 @@
       "status": "unsupported",
       "reason": "Same refusal as comparison/less-than/astral-string-against-high-bmp, under negation: a UTF-16 code unit ordering puts the surrogate pair before U+FFFD, so the literal is refused."
     },
+    "conditional/ternary/error-disjunction-in-list-with-null-branch": {
+      "status": "unsupported",
+      "reason": "`in` is lowered only with a mapped attribute as its needle; a computed needle (or()) has no SQL value to test against the list."
+    },
     "conditional/ternary/string-match-receiver": {
       "status": "unsupported",
       "reason": "A ternary is distributed into its branches only as an operand of ==, !=, <, <=, > or >=; as the receiver of contains() it is refused."
