@@ -209,7 +209,11 @@ const foldSubMillisecondComparison = (
   }
 };
 
-/** A null inside a list/struct literal is a NULL value only under the explicit representation. */
+/**
+ * A null inside a list/struct literal, or anywhere under a ternary (whose branches lower to an
+ * aggregation expression with no null guard), is a NULL value only under the explicit
+ * representation.
+ */
 function rejectNullConstructor(
   operand: PlanExpressionOperand,
   ctx: TranslateContext,
@@ -219,13 +223,13 @@ function rejectNullConstructor(
     if (inConstructor && carriesNullOperand(operand.value)) {
       assertNullOperandTranslatable(
         ctx,
-        "a null literal in a collection or struct constructor",
+        "a null literal in a collection or struct constructor or a ternary",
       );
     }
   } else if (isExpression(operand)) {
     const nested =
       inConstructor ||
-      ["list", "struct", "set-field"].includes(operand.operator);
+      ["list", "struct", "set-field", "if"].includes(operand.operator);
 
     operand.operands.forEach((child) =>
       rejectNullConstructor(child, ctx, nested),
