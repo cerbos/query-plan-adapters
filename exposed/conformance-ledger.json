@@ -57,6 +57,10 @@
       "status": "unsupported",
       "reason": "int() and double() over a string have no faithful SQL cast: CAST reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates, so the negated cast would admit rows the PDP denies. Refused by the cast's own name"
     },
+    "cast/int/string-beyond-double-precision": {
+      "status": "unsupported",
+      "reason": "The plan carries the int literal as a double, which at 2^53 and beyond no longer pins a single integer, so int() compared with such a bound is refused rather than compared through double arithmetic."
+    },
     "cast/string/from-integral-ternary": {
       "status": "unsupported",
       "reason": "Cannot translate string() over a computed value (a conversion, a ternary or a comparison): string() is lowered only over a mapped column, whose type decides CEL's spelling, and SQL CAST prints numbers and booleans differently from CEL (\"1e+06\", \"true\")."

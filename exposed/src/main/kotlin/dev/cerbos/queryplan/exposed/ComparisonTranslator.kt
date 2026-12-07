@@ -267,6 +267,17 @@ internal class ComparisonTranslator(private val translation: Translation) {
         if (operator in COMPARISON_OPERATORS && left is Resolved.Constant && right is Resolved.Constant) {
             return constantComparison(operator, left.value(), right.value())
         }
+        // An exists_one over a literal list substitutes each element, leaving two constants.
+        if (operator in STRING_MATCH_OPERATORS && left is Resolved.Constant && right is Resolved.Constant) {
+            val receiver = left.value() as? String ?: return TriLogic.unknown()
+            val needle = right.value() as? String ?: return TriLogic.unknown()
+            val holds = when (operator) {
+                "contains" -> receiver.contains(needle)
+                "startsWith" -> receiver.startsWith(needle)
+                else -> receiver.endsWith(needle)
+            }
+            return if (holds) Op.TRUE else Op.FALSE
+        }
         // `+` over a null or a string beside a number has no CEL overload: the comparison raises.
         if (listOf(left, right).any { it is Resolved.ConstantAdd && it.mixesScalarTypes() }) return TriLogic.unknown()
 
@@ -385,11 +396,19 @@ internal class ComparisonTranslator(private val translation: Translation) {
                     ConcatTranslator.isConcatenation(operands[1], scope)
                 ) {
                     if (operands.any { ConcatTranslator.mixesNonText(it, scope) }) return TriLogic.unknown()
-                    return compare(
-                        operator,
-                        ConcatTranslator.textExpression(operands[0], scope),
-                        ConcatTranslator.textExpression(operands[1], scope),
-                    )
+                    val texts = operands.map { ConcatTranslator.textExpression(it, scope) }
+                    val explicit = operands.map {
+                        it.nodeCase == Operand.NodeCase.VARIABLE && translation.leaf.isExplicitNull(scope.scalar(it.variable))
+                    }
+                    if ((operator == "eq" || operator == "ne") && explicit.any { it }) {
+                        // An explicit-null column is a null VALUE, which CEL compares unequal to
+                        // any string; a NULL concatenation is an error.
+                        return TriLogic.baseUnlessUnknown(
+                            translation.leaf.definiteEquality(operator, texts[0], texts[1], explicit[0], explicit[1]),
+                            IsNullOp(texts[if (explicit[0]) 1 else 0]),
+                        )
+                    }
+                    return compare(operator, texts[0], texts[1])
                 }
                 if (operands.any(::alwaysRaises)) return TriLogic.unknown()
                 if (orderedAgainstText(operator, left, right, operands, scope)) return TriLogic.unknown()
@@ -627,7 +646,8 @@ internal class ComparisonTranslator(private val translation: Translation) {
         }
         if (!ScalarColumnTypes.isNumeric(target.column)) throw ScalarRefusals.numericCastUnsupported("int")
         val constant = (value as? Number)?.toDouble() ?: throw ScalarRefusals.numericCastUnsupported("int")
-        if (!constant.isFinite() || Math.abs(constant) > EXACT_DOUBLE_INTEGER) {
+        PlanValues.requireExactInt(constant)
+        if (!constant.isFinite()) {
             throw ScalarRefusals.numericCastUnsupported("int")
         }
         val x = IeeeDoubleCast(target.expression)
@@ -669,7 +689,9 @@ internal class ComparisonTranslator(private val translation: Translation) {
                 continue
             }
             val divisor = divisorOperand.value.numberValue
-            if (divisor != Math.rint(divisor) || Math.abs(divisor) > EXACT_DOUBLE_INTEGER || divisor == 0.0 ||
+            PlanValues.requireExactInt(divisor)
+            PlanValues.requireExactInt(bound.value.numberValue)
+            if (divisor != Math.rint(divisor) || divisor == 0.0 ||
                 divisor == -1.0 || dividend.nodeCase != Operand.NodeCase.EXPRESSION ||
                 dividend.expression.operandsCount != 1 ||
                 dividend.expression.getOperands(0).nodeCase != Operand.NodeCase.VARIABLE
@@ -694,7 +716,7 @@ internal class ComparisonTranslator(private val translation: Translation) {
             val r = IntRemainder(integer, divisor.toLong())
             val k = bound.value.numberValue
             val fieldOperator = if (side == 0) operator else NormalizedBinary.mirror(operator)
-            if (k.isNaN() || Math.abs(k) > EXACT_DOUBLE_INTEGER) continue
+            if (k.isNaN()) continue
             fun at(m: Double) = longParam(m.toLong())
             val whole = k == Math.rint(k)
             val base: Op<Boolean> = when (fieldOperator) {
@@ -722,6 +744,7 @@ internal class ComparisonTranslator(private val translation: Translation) {
             ) {
                 continue
             }
+            PlanValues.requireExactInt(bound.value.numberValue)
             val fieldOperator = if (side == 0) operator else NormalizedBinary.mirror(operator)
             return chain.compare(fieldOperator, java.math.BigDecimal(bound.value.numberValue), scope)
         }
@@ -763,6 +786,7 @@ internal class ComparisonTranslator(private val translation: Translation) {
     /** `int(text column) op value`, compared as 64-bit integers; UNKNOWN where the string is not one. */
     private fun stringIntComparison(operator: String, target: Resolution.Scalar, value: Any?): Op<Boolean> {
         val constant = (value as? Number)?.toDouble() ?: throw ScalarRefusals.numericCastUnsupported("int")
+        if (constant > -INT64_BOUND && constant < INT64_BOUND) PlanValues.requireExactInt(constant)
         val x = StringIntCast(target.expression)
         fun bound(m: Double) = longParam(m.toLong())
         val base: Op<Boolean> = when {
@@ -889,7 +913,7 @@ internal class ComparisonTranslator(private val translation: Translation) {
         }
         val target = scope.scalar(cast.variable)
         val kind = ScalarColumnTypes.kindOf(target.column)
-        if (kind != ScalarColumnKind.FLOATING && kind != ScalarColumnKind.BOOLEAN) return null
+        if (kind != ScalarColumnKind.FLOATING && kind != ScalarColumnKind.BOOLEAN && kind != ScalarColumnKind.INTEGRAL) return null
         val text = constant.value() as? String ?: return null
         val solved: Any? = if (kind == ScalarColumnKind.BOOLEAN) {
             // CEL prints exactly "true" and "false". Solving rather than comparing the rendered
@@ -902,7 +926,8 @@ internal class ComparisonTranslator(private val translation: Translation) {
                 else -> null
             }
         } else {
-            CelDoubleText.parseCanonical(text)
+            // An integer column never holds -0.0, which CEL alone prints as "-0".
+            CelDoubleText.parseCanonical(text)?.takeUnless { kind == ScalarColumnKind.INTEGRAL && 1.0 / it < 0.0 && it == 0.0 }
         }
         if (solved == null) {
             // FALSE for a present value and UNKNOWN for a NULL one; `ne` is its negation.
@@ -910,7 +935,7 @@ internal class ComparisonTranslator(private val translation: Translation) {
             return if (operator == "eq") never else TriLogic.not(never)
         }
         // Smart-cast so the comparison is IEEE: a boxed -0.0 does not equal 0.0.
-        if (solved is Double && solved == 0.0) throw ScalarRefusals.textCastUnsupported(ScalarColumnTypes.describe(target.column))
+        if (kind == ScalarColumnKind.FLOATING && solved is Double && solved == 0.0) throw ScalarRefusals.textCastUnsupported(ScalarColumnTypes.describe(target.column))
         return compare(operator, target.expression, Params.of(solved))
     }
 
@@ -931,10 +956,19 @@ internal class ComparisonTranslator(private val translation: Translation) {
                 // column declares is lost and `'Set' = 'set'` becomes true
                 // (`cast-not-string-missing` on MySQL).
                 ScalarColumnKind.TEXT -> target.expression
-                // An integer column holds only integral values, which CEL prints in plain decimal
-                // below 1e21, and digits and a sign have no case, so the collation a cast lands
-                // in cannot matter. A floating-point column is refused: see textCastUnsupported.
-                ScalarColumnKind.INTEGRAL -> TextCastExpression(target.expression)
+                // CEL reads an attribute number as a double, which it prints in plain decimal only
+                // below 1e6 (`1e+06`); past that the text is NULL. Digits and a sign have no case,
+                // so the collation a cast lands in cannot matter. A floating-point column is
+                // refused: see textCastUnsupported.
+                ScalarColumnKind.INTEGRAL -> ScalarCase(
+                    listOf(
+                        TriLogic.and(
+                            GreaterEqOp(target.expression, Params.of(-999_999)),
+                            LessEqOp(target.expression, Params.of(999_999)),
+                        ) to TextCastExpression(target.expression),
+                    ),
+                    NullLiteral,
+                )
                 else -> throw ScalarRefusals.textCastUnsupported(ScalarColumnTypes.describe(target.column))
             }
         }
@@ -1280,9 +1314,7 @@ internal class ComparisonTranslator(private val translation: Translation) {
         /** 2^63: cel-go's `int()` refuses a double at or beyond it in either direction. */
         private const val INT64_BOUND: Double = 9.223372036854775808E18
 
-        /** 2^53: every whole double within it is exact, and so is its successor. */
         private val CANONICAL_INT = Regex("0|-?[1-9][0-9]*")
-        private const val EXACT_DOUBLE_INTEGER: Double = 9.007199254740992E15
 
         val COMPARISON_OPERATORS: Set<String> = setOf("eq", "ne", "lt", "le", "gt", "ge")
         private val ORDERING_OPERATORS: Set<String> = setOf("lt", "le", "gt", "ge")

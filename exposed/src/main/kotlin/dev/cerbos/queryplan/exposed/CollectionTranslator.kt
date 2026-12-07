@@ -111,7 +111,7 @@ internal class CollectionTranslator(private val translation: Translation) {
         }
         val score = nullIfUndetermined(
             Coalesce<Int, Int?>(
-                Max<Int, Int>(ScoreCase(body, trueScore, falseScore, 1), IntegerColumnType()),
+                Max<Int, Int>(ScoreCase(body, trueScore, falseScore, 1, chain.tail), IntegerColumnType()),
                 intLiteral(0),
             ),
         )
@@ -130,12 +130,12 @@ internal class CollectionTranslator(private val translation: Translation) {
         val total = translation.subqueries.chainAggregate(collection, IntegerColumnType()) { alias ->
             val body = translateBody(collection, lambda, scope, alias)
             val matches = Coalesce<Int, Int?>(
-                Sum<Int>(ScoreCase(body, 1, 0, 0), IntegerColumnType()),
+                Sum<Int>(ScoreCase(body, 1, 0, 0, alias), IntegerColumnType()),
                 intLiteral(0),
             )
             val poison = nullIfUndetermined(
                 Coalesce<Int, Int?>(
-                    Max<Int, Int>(ScoreCase(body, 0, 0, 1), IntegerColumnType()),
+                    Max<Int, Int>(ScoreCase(body, 0, 0, 1, alias), IntegerColumnType()),
                     intLiteral(0),
                 ),
             )

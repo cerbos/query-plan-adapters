@@ -168,6 +168,7 @@ internal class IntChain private constructor(
             }
             val n = operand.value.numberValue
             if (!n.isFinite() || n != Math.rint(n)) return null
+            PlanValues.requireExactInt(n)
             return BigDecimal(n).setScale(0, RoundingMode.UNNECESSARY).toBigIntegerExact()
         }
     }

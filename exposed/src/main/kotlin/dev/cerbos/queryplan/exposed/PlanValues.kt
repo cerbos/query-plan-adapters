@@ -175,6 +175,13 @@ internal object PlanValues {
     private fun isExactLongSolve(t: Long, c: Long): Boolean =
         withinExactDoubleRange(t) && withinExactDoubleRange(c) && withinExactDoubleRange(t - c)
 
+    /** Refuses a whole number at or past 2^53 used as a CEL int. */
+    fun requireExactInt(value: Double) {
+        if (value.isFinite() && Math.abs(value) >= MAX_EXACT_DOUBLE_LONG.toDouble()) {
+            throw ScalarRefusals.inexactIntConstant(value)
+        }
+    }
+
     /** Range check without `abs`, which is not safe for [Long.MIN_VALUE]. */
     private fun withinExactDoubleRange(value: Long): Boolean =
         value in -MAX_EXACT_DOUBLE_LONG..MAX_EXACT_DOUBLE_LONG

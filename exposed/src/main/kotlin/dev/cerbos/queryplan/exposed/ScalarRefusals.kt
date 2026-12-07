@@ -107,6 +107,11 @@ internal object ScalarRefusals {
             "temporal column is compared by wrapping both sides in timestamp()."
 
     /** CEL's `int()` and `double()`: SQL `CAST` reads numeric prefixes and rounds where CEL raises or truncates. */
+    fun inexactIntConstant(value: Double): UnsupportedPlanShapeException = Refusals.unsupported(
+        "Cannot translate int arithmetic or comparison against $value: the plan carries a number as a " +
+            "double, which past 2^53 no longer says which int the policy wrote.",
+    )
+
     fun numericCastUnsupported(operator: String): UnsupportedPlanShapeException = Refusals.unsupported(
         "Cannot translate $operator(): SQL CAST reads the numeric prefix of a string where CEL " +
             "requires the whole string and raises otherwise, and PostgreSQL and MySQL round where " +
