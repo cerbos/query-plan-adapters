@@ -17,8 +17,9 @@ sealed interface Scope permits Scope.Root, Scope.Lambda {
      * The Elasticsearch field {@code variable} refers to in this scope.
      *
      * @throws UnmappedAttributeException at the top level, when the field map does not name it
-     * @throws MalformedPlanException inside a lambda, when it does not start with the lambda
-     *         variable
+     * @throws UnsupportedPlanShapeException inside a lambda, when it reads a request attribute
+     * @throws MalformedPlanException inside a lambda, when it starts with neither the lambda
+     *         variable nor {@code request.}
      */
     String field(String variable);
 
@@ -42,6 +43,11 @@ sealed interface Scope permits Scope.Root, Scope.Lambda {
         @Override
         public String field(String variable) {
             String prefix = lambdaVariable + ".";
+            if (!variable.startsWith(prefix) && variable.startsWith("request.")) {
+                throw Refusals.unsupported("Variable '" + variable + "' inside the lambda over "
+                        + nestedPath + " reads outside the element: a nested query sees only "
+                        + "the element's own fields");
+            }
             if (!variable.startsWith(prefix)) {
                 throw Refusals.malformed("Variable '" + variable
                         + "' does not start with lambda variable '" + lambdaVariable + "'");

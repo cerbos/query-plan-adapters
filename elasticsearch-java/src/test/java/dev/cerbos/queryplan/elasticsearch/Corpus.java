@@ -256,7 +256,7 @@ final class Corpus {
         types.put("aBool", bool);
         types.put("createdAt", timestamp);
         types.put("updatedAt", timestamp);
-        types.put("createdBy", string);
+        types.put("createdBy", timestamp);
         types.put("scope", string);
         types.put("owner", string);
         types.put("coOwner", string);

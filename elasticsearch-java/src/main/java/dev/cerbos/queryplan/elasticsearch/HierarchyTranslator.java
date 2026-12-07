@@ -98,6 +98,10 @@ final class HierarchyTranslator {
             Operand path = operand.getExpression().getOperands(0);
             if (path.getNodeCase() == Operand.NodeCase.VARIABLE) {
                 ScalarType type = scalarTypes.get(root.field(path.getVariable()));
+                if (type == ScalarType.TIMESTAMP) {
+                    throw unsupported("hierarchy over the TIMESTAMP field " + root.field(path.getVariable())
+                            + ": CEL splits the string it received, and a date field no longer holds it");
+                }
                 if (type != null && type != ScalarType.STRING) {
                     return true;
                 }
@@ -209,11 +213,11 @@ final class HierarchyTranslator {
             Operand path = operands.get(0);
             Operand delimiterOperand = operands.get(1);
             if (delimiterOperand.getNodeCase() != Operand.NodeCase.VALUE) {
-                throw malformed("hierarchy delimiter must be a value");
+                throw unsupported("hierarchy delimiter must be a literal: a delimiter read from a document field cannot be expressed in Query DSL");
             }
             String delimiter = literalString(delimiterOperand);
             if (!isValueOrField(path)) {
-                throw malformed("hierarchy(path, delimiter) requires a value or field path");
+                throw unsupported("hierarchy(path, delimiter) requires a value or field path");
             }
             return pathHierarchy(path, delimiter);
         }
@@ -227,7 +231,7 @@ final class HierarchyTranslator {
                         + inner.getNodeCase());
             }
             if (!"list".equals(inner.getExpression().getOperator())) {
-                throw malformed("hierarchy requires a value, field or list operand, got "
+                throw unsupported("hierarchy requires a value, field or list operand, got "
                         + inner.getExpression().getOperator());
             }
             List<HierarchySegment> segments = new ArrayList<>();
@@ -235,7 +239,7 @@ final class HierarchyTranslator {
                 segments.add(switch (segment.getNodeCase()) {
                     case VALUE -> new HierarchySegment.Literal(literalString(segment));
                     case VARIABLE -> new HierarchySegment.Field(root.field(segment.getVariable()));
-                    default -> throw malformed(
+                    default -> throw unsupported(
                             "hierarchy list segment must be a value or a field, got "
                                     + segment.getNodeCase());
                 });

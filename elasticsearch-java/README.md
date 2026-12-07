@@ -192,9 +192,10 @@ With a declaration, a literal of the wrong type is answered as CEL answers it: `
 `!=` holds wherever the field is present, a string operator on a non-string field matches nothing in
 either polarity, wrong-typed elements are dropped from `field in [...]` and from a `hasIntersection`
 list (a list with none of the right type is false), a value of the wrong type is never an element of
-a collection (`"2" in R.attr.aNumberList` is false), and a hierarchy relation over a non-string field matches nothing. A
+a collection (`"2" in R.attr.aNumberList` is false), and a hierarchy relation over a `NUMBER`, `INTEGER` or `BOOLEAN` field matches nothing (over a `TIMESTAMP` field it is refused). A
 `TIMESTAMP` field needs an explicit `timestamp()` wrapper in scalar comparisons, because the index no
-longer holds the original string.
+longer holds the original string, and `timestamp()` over a field not declared `TIMESTAMP` is refused,
+because CEL errors on any value of it that is not an RFC 3339 string.
 
 The declaration states the CEL type, not that the field is compared exactly: `STRING` does not
 make an analyzed `text` field safe — see [below](#why-an-analyzed-mapping-is-not-something-the-adapter-can-reject).
@@ -245,13 +246,16 @@ need no count: every one, none, zero alone, or every one but zero. Over a collec
 zero" is a query, the emptiness spellings `> 0`, `>= 1`, `!= 0` (count on either side) and their
 negations where the polarity is safe: Elasticsearch does not index an empty array, so "zero alone"
 and "every one" would match a missing collection, which CEL errors on. Any other threshold throws.
+A flat array holding only nulls (`[null]`) has size 1 in CEL but indexes nothing, so `exists` denies
+it: the non-empty check fails closed on such a document.
 
 Over a field declared `STRING` in `scalarTypes`, zero is a `term` on the empty string, which
 Elasticsearch indexes, so all four answers translate: `size(s) > 0` is `exists` + `bool.must_not`
 of that term, `size(s) == 0` the term, `size(s) < 4294967296` is `exists` (Lucene indexes no term
 over 32766 bytes), `size(s) > 4294967296` and `size(s) == 1.5` are `match_none`. A threshold inside
-that range needs the string's length and throws. Over a field declared `NUMBER`, `BOOLEAN` or
-`TIMESTAMP`, `size()` is a CEL error, so the query is `match_none`.
+that range needs the string's length and throws. Over a field declared `NUMBER` or `BOOLEAN`,
+`size()` is a CEL error, so the query is `match_none`. Over a `TIMESTAMP` field CEL measures the
+string it received, which a `date` field no longer holds, so `size()` is refused.
 
 A `size()` over a field declared nowhere throws, before the threshold is checked. The plan looks the
 same for `size(tagNames)` (array count), `size(aString)` (string length) and `size(aNumber)` (a CEL

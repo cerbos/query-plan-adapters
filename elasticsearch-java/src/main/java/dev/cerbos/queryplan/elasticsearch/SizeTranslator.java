@@ -75,8 +75,12 @@ final class SizeTranslator {
                     + variable + ") is refused unless '" + field
                     + "' is declared in nestedPaths or collectionFields, or its scalar type in scalarTypes");
         }
+        if (type == ScalarType.TIMESTAMP) {
+            throw unsupported("size(" + variable + ") over a TIMESTAMP field: CEL receives the "
+                    + "string and measures it, and a date field no longer holds the string");
+        }
         if (type != ScalarType.STRING) {
-            // CEL has no size() over a number, boolean or timestamp: an error, which denies.
+            // CEL has no size() over a number or boolean: an error, which denies.
             return Queries.matchNone();
         }
         return switch (accepted) {

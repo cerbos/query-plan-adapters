@@ -659,6 +659,7 @@ final class LeafTranslator {
         if (type == ScalarType.TIMESTAMP && !hasTimestampWrapper(operands)) {
             throw bareTemporalComparison();
         }
+        requireTimestampField(field, type, operands);
         boolean compatible = inhabits(type, value);
         if (compatible && type == ScalarType.INTEGER && !fitsInteger(value)) {
             throw unsupported(operator + " against " + value + " on '" + field + "', outside the "
@@ -687,6 +688,7 @@ final class LeafTranslator {
         if (type == ScalarType.TIMESTAMP && !hasTimestampWrapper(operands)) {
             throw bareTemporalComparison();
         }
+        requireTimestampField(field, type, operands);
         return values.stream()
                 .filter(element -> element == null || inhabits(type, element))
                 .filter(element -> type != ScalarType.INTEGER || element == null || fitsInteger(element))
@@ -707,6 +709,7 @@ final class LeafTranslator {
         if (type == ScalarType.TIMESTAMP && !hasTimestampWrapper(operands)) {
             throw bareTemporalComparison();
         }
+        requireTimestampField(field, type, operands);
         return type;
     }
 
@@ -743,6 +746,18 @@ final class LeafTranslator {
         return operands.stream().anyMatch(operand ->
                 operand.getNodeCase() == Operand.NodeCase.EXPRESSION
                         && "timestamp".equals(operand.getExpression().getOperator()));
+    }
+
+    /**
+     * {@code timestamp(f)} errors in CEL wherever {@code f} is not an RFC 3339 string. Only a
+     * {@code TIMESTAMP} field is a {@code date} in the index, which holds an instant or nothing.
+     */
+    private static void requireTimestampField(String field, ScalarType type, List<Operand> operands) {
+        if (type != ScalarType.TIMESTAMP && operands.stream().anyMatch(LeafTranslator::isTimestampOfField)) {
+            throw unsupported("timestamp() over '" + field + "', declared " + type + ": only a field "
+                    + "declared TIMESTAMP is a date in the index, and CEL's timestamp() errors on "
+                    + "any other value the field can hold");
+        }
     }
 
     private static boolean bareFieldAgainstTimestamp(List<Operand> operands) {
