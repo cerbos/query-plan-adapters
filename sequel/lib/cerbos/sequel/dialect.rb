@@ -9,7 +9,7 @@ module Cerbos
     # text of the SQL.
     #
     # Sequel already hides two of the differences that the ActiveRecord adapter handles itself:
-    # +Sequel.join+ writes +CONCAT+ on MySQL and +||+ elsewhere, and +Sequel.char_length+ counts
+    # a +||+ string expression is written +CONCAT+ on MySQL and +||+ elsewhere, and +Sequel.char_length+ counts
     # characters on every dialect (MySQL's +LENGTH+ counts bytes). What is left is the name of
     # the type a CAST must use.
     class Dialect
@@ -35,8 +35,10 @@ module Cerbos
         new(model.db.database_type)
       end
 
+      # Not +Sequel.join+, which writes an operand that is not an expression (a to-one
+      # association's scalar subquery is a dataset) as the text of its +to_s+.
       def concat(left, right)
-        ::Sequel.join([left, right])
+        ::Sequel::SQL::StringExpression.new(:"||", left, right)
       end
 
       # CEL's +int / int+, which truncates toward zero. SQLite's and PostgreSQL's +/+ over two

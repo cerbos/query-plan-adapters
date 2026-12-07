@@ -212,9 +212,29 @@ module Cerbos
         @now = nil
         @cel_errors = {}.compare_by_identity
         environment = Environment.new(translator: self, bindings: {})
-        SqlSupport.with_dialect(dialect, method(:column_type)) do
+        filtered = SqlSupport.with_dialect(dialect, method(:column_type)) do
           dataset.where(predicate(normalised.condition, environment))
         end
+        refuse_nul_literal(filtered)
+      end
+
+      # A string constant holding a NUL that reaches the SQL: PostgreSQL text cannot hold one,
+      # so binding it raises, and SQLite's parser stops reading the statement at it.
+      private def refuse_nul_literal(filtered)
+        return filtered if dialect.mysql?
+
+        sql =
+          begin
+            filtered.sql
+          rescue ArgumentError => e
+            raise unless e.message.include?("null byte")
+
+            "\0"
+          end
+        return filtered unless sql.include?("\0")
+
+        raise UnsupportedOperatorError,
+          "Cannot translate a string constant holding a NUL character on #{dialect.database_type}"
       end
 
       # @api private
