@@ -20,6 +20,10 @@
 
 - Under `nullAttributeRepresentation: "omitted"`, refuses a plan with a `null` literal anywhere under a ternary, as it already refuses a `null` comparison operand elsewhere. Ternary branches lower to an aggregation expression that has no null guard.
 
+- Fixed an under-grant: a field with no declared `valueType` compared by `!=` with a scalar (`R.attr.aBoolList != true`) now matches a stored array, which CEL never equals to a scalar.
+
+- **Breaking:** refuses a field read through a to-many relation outside a macro (`R.attr.categories.name == "x"`), which MongoDB matched by any element where CEL raises; `size()` of a `dateTime` field, which CEL measures as the string the attribute was sent as; and a `map()` projection that does not read the element.
+
 - **Breaking:** the `@cerbos/core` peer range is `^0.33.0`; 0.32 is dropped. No CI job ran 0.32, and every current `@cerbos/http` and `@cerbos/grpc` release depends on `@cerbos/core` 0.33, a copy the adapter must share.
 
 ## v4.2.1

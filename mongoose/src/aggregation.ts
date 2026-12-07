@@ -379,10 +379,18 @@ export const buildAggregationExpressionFromExpression = (
     // $size for an array, $strLenCP for a string, and null — an error to CEL — otherwise. A
     // relation reached through a parent array is already the one parent's list, or null where
     // no parent is stored: an absent to-one parent is UNKNOWN, not 0 (#309).
-    case "size":
+    case "size": {
+      const sized = getOperandAt(operands, 0, "size operator requires an operand");
+
+      if (isVariable(sized) && valueTypeOf(sized.name, mapper) === "dateTime") {
+        throw new UnsupportedQueryPlanError(
+          "size() of a date field is not supported: CEL measures the string the attribute was sent as",
+        );
+      }
+
       return {
         $let: {
-          vars: { cerbos_sized: build(getOperandAt(operands, 0, "size operator requires an operand"), mapper) },
+          vars: { cerbos_sized: build(sized, mapper) },
           in: {
             $cond: [
               { $isArray: "$$cerbos_sized" },
@@ -392,6 +400,8 @@ export const buildAggregationExpressionFromExpression = (
           },
         },
       };
+    }
+
     case "matches": {
       const [input, pattern] = operands;
 

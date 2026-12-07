@@ -548,6 +548,7 @@ const parseGoFloat = (literal: string): number | undefined => {
 
   return Number.isFinite(parsed) ? parsed : undefined;
 };
+
 const CEL_INT_STRING = /^[+-]?\d+$/;
 
 /**

@@ -228,6 +228,9 @@ describe("nullAttributeRepresentation", () => {
     const indexedNull =
       "collection/index/first-element-of-string-list-equals-null";
 
+    // A to-one relation is a map or absent, never null, so the stored convention cannot change it.
+    const relationNull = "null/equals/to-one-relation-against-null";
+
     const nullCarrying = readGoldens(CURRENT)
       .filter(
         (g) =>
@@ -240,6 +243,7 @@ describe("nullAttributeRepresentation", () => {
       "null/equals/null-literal-on-missing-attribute",
     );
     expect(nullCarrying).toContain(indexedNull);
+    expect(nullCarrying).toContain(relationNull);
 
     const plans = new Map(
       await Promise.all(
@@ -260,7 +264,7 @@ describe("nullAttributeRepresentation", () => {
     };
 
     const notRejected = nullCarrying.filter((id) => {
-      if (id === indexedNull || refusedRegardless(id)) return false;
+      if (id === indexedNull || id === relationNull || refusedRegardless(id)) return false;
 
       try {
         translatePlan(plans.get(id)!, { nullAttributeRepresentation: "omitted" });
@@ -272,11 +276,14 @@ describe("nullAttributeRepresentation", () => {
     });
 
     expect(notRejected).toEqual([]);
-    expect(() =>
-      translatePlan(plans.get(indexedNull)!, {
-        nullAttributeRepresentation: "omitted",
-      }),
-    ).not.toThrow();
+
+    for (const id of [indexedNull, relationNull]) {
+      expect(() =>
+        translatePlan(plans.get(id)!, {
+          nullAttributeRepresentation: "omitted",
+        }),
+      ).not.toThrow();
+    }
   });
 
   // The negative control, and the reason the two assertions above are not vacuous: a guard that
@@ -356,10 +363,21 @@ describe("omitted: an undeclared entry is nullable", () => {
   const omitted = (id: string, mapper: Mapper = MAPPER) =>
     translate(id, { mapper, nullAttributeRepresentation: "omitted" });
 
+  // An array is present and non-null, so the branch beside `{ $type: "array" }` carries the guard.
   const topLevelConjuncts = (filter: MongoValue): MongoValue[] => {
-    const conjuncts = isMongoDocument(filter) ? filter["$and"] : undefined;
+    if (!isMongoDocument(filter)) return [filter];
+    const conjuncts = filter["$and"];
+    const disjuncts = filter["$or"];
 
-    return Array.isArray(conjuncts) ? conjuncts.flatMap(topLevelConjuncts) : [filter];
+    if (Array.isArray(conjuncts)) return conjuncts.flatMap(topLevelConjuncts);
+
+    const [arrayTest, rest] = Array.isArray(disjuncts) ? disjuncts : [];
+
+    if (isMongoDocument(arrayTest) && rest !== undefined && JSON.stringify(Object.values(arrayTest)) === JSON.stringify([{ $type: "array" }])) {
+      return topLevelConjuncts(rest);
+    }
+
+    return [filter];
   };
 
   // The corpus mapping declares the scalars it seeds as missing (`aString`, `aNumber`, `aBool`)
@@ -670,7 +688,12 @@ describe("an unmapped reference", () => {
       }),
     ).toStrictEqual({
       kind: PlanKind.CONDITIONAL,
-      filters: { "request.resource.attr.aOptionalString": { $ne: "x" } },
+      filters: {
+        $or: [
+          { "request.resource.attr.aOptionalString": { $type: "array" } },
+          { "request.resource.attr.aOptionalString": { $ne: "x" } },
+        ],
+      },
     });
   });
 });

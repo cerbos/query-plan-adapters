@@ -189,6 +189,12 @@ const lookupFieldReference = (
   if (parts.length > 0 && lastPart) {
     const parentRelation = mapper.lookup(parts.join("."))?.relation;
 
+    if (parentRelation?.type === "many" && parts.join(".").startsWith("request.")) {
+      throw new UnsupportedQueryPlanError(
+        `${reference} reads a field of the to-many relation ${parentRelation.name} outside a macro: CEL raises on a field of a list, where MongoDB matches any element`,
+      );
+    }
+
     if (parentRelation) {
       return relationReference(
         parentRelation,

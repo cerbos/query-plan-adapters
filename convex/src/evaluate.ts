@@ -755,7 +755,7 @@ const validateStringConversion = ({ operands }: PlanExpression): void => {
   }
 };
 
-const isImpreciseInt = (value: unknown): boolean =>
+const isImpreciseInt = (value: PlanExpressionValue["value"]): boolean =>
   isNumber(value) && Number.isInteger(value) && Math.abs(value) >= 2 ** 53;
 
 /**

@@ -553,6 +553,9 @@ describe("omitted: an undeclared entry is nullable", () => {
       ]),
     );
 
+    const bigintAsString = (_key: string, value: ConvexValue) =>
+      isBigint(value) ? `${value}n` : value;
+
     const pushedDown = (result: QueryPlanToConvexResult) => {
       const half = engineHalf(result);
 
@@ -567,8 +570,8 @@ describe("omitted: an undeclared entry is nullable", () => {
 
         return (
           declaredResult.path !== result.path ||
-          JSON.stringify(pushedDown(declaredResult)) !==
-            JSON.stringify(pushedDown(result))
+          JSON.stringify(pushedDown(declaredResult), bigintAsString) !==
+            JSON.stringify(pushedDown(result), bigintAsString)
         );
       })
       .map(({ id }) => id);
@@ -861,8 +864,10 @@ describe("an ordering against a value of another type, on a non-nullable field",
       allowPostFilter: true,
       nullAttributeRepresentation: "explicit",
     });
+
     const literals = (node: Recorded): Recorded[] =>
       isRecordedNode(node) ? node.args.flatMap(literals) : [node];
+
     const outOfRange = literals(recordFilter("in", engineHalf(result)!)).filter(
       (value) => isBigint(value) && (value < -(2n ** 63n) || value >= 2n ** 63n),
     );
@@ -876,6 +881,7 @@ describe("an ordering against a value of another type, on a non-nullable field",
   test("Corpus gap. double() reads a string as Go's strconv.ParseFloat does", () => {
     const allowed = ["1_000", "inf", "Infinity", "+Inf", "0x1p4", "0X1P-2", "0x1.8p1", "0x_1p0", ".5", "5.", "1E5", "1_0.5", "1.5_0", "1e1_0", "0_1", "infinity", "iNf", "00012", "0x1p4_0"];
     const denied = ["-INF", "nan", "NaN", "0x10", "1e400", "_1", "1__0", "1_", " 1", "+nan"];
+
     const result = queryPlanToConvex({
       queryPlan: plan({
         operator: "gt",
@@ -888,6 +894,7 @@ describe("an ordering against a value of another type, on a non-nullable field",
       allowPostFilter: true,
       nullAttributeRepresentation: "explicit",
     });
+
     const granted = (s: string) =>
       result.kind === PlanKind.CONDITIONAL && result.path !== "db" && result.postFilter({ aOptionalString: s });
 
@@ -899,12 +906,14 @@ describe("an ordering against a value of another type, on a non-nullable field",
   // beside an int have no case.
   test("Corpus gap. An int literal at or past 2^53 beside a certain int is refused", () => {
     const size: Value = { operator: "size", operands: [{ name: "request.resource.attr.aString" }] };
+
     const conditions: Value[] = [
       { operator: "eq", operands: [{ operator: "add", operands: [size, { value: 2 ** 53 }] }, { value: 2 ** 53 + 2 }] },
       { operator: "eq", operands: [size, { value: -(2 ** 53) }] },
       { operator: "eq", operands: [{ operator: "mod", operands: [{ value: 2 ** 63 }, size] }, { value: 0 }] },
       { operator: "in", operands: [size, { value: [1, 2 ** 60] }] },
     ];
+
     const refused = conditions.filter((condition) => {
       try {
         queryPlanToConvex({ queryPlan: plan(condition), mapper: MAPPER, allowPostFilter: true, nullAttributeRepresentation: "explicit" });

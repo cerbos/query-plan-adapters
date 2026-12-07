@@ -255,6 +255,7 @@ const orderingRule: PushdownRule = {
 
     // Ordering against null, a list or a map is an error for every document: false either way.
     if (guard === undefined) return q.eq(true, false);
+
     // Convex orders NaN above Infinity, where CEL's ordering against NaN is false.
     const compared = isNumber(literal)
       ? q.and(q.gte(field, -Infinity), q.lte(field, Infinity), compare(q, field, literal))

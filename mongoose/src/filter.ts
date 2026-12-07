@@ -1172,8 +1172,9 @@ const scalarOnly = (
     return filter;
   }
 
-  // `!=` is left as it is: excluding a list holding the constant only denies more.
-  return unequal ? filter : { $and: [{ [path.join(".")]: { $not: { $type: "array" } } }, filter] };
+  return unequal
+    ? { $or: [{ [path.join(".")]: { $type: "array" } }, filter] }
+    : { $and: [{ [path.join(".")]: { $not: { $type: "array" } } }, filter] };
 };
 
 /**
@@ -1827,6 +1828,15 @@ const translateMapIntersection = (
 
   if (!isVariable(projectionOperand)) {
     throw new UnsupportedQueryPlanError("Map projection must be a variable reference");
+  }
+
+  if (
+    projectionOperand.name !== variableOperand.name &&
+    !projectionOperand.name.startsWith(`${variableOperand.name}.`)
+  ) {
+    throw new UnsupportedQueryPlanError(
+      "A map() projection that does not read the element is not supported",
+    );
   }
 
   const scopedMapper = scopedMapperFor(
