@@ -25,6 +25,10 @@
       "status": "unsupported",
       "reason": "division by a constant zero whose sign is indeterminate: a query plan is JSON-encoded on its way into a Convex function and JSON has no -0, so the adapter cannot tell +Infinity from -Infinity."
     },
+    "cast/int/string-beyond-double-precision": {
+      "status": "unsupported",
+      "reason": "An int literal at or past 2^53 beside an int is refused: the plan carries it as a double, which cannot say which int the policy wrote (9007199254740992 and 9007199254740993 arrive as the same number)."
+    },
     "cast/string/from-integral-ternary": {
       "status": "unsupported",
       "reason": "The ternary's branches are int literals, which CEL renders in plain decimal (\"1000000\"), but the plan ships an int and a double constant as the same bare JSON number and neither branch fixes the type, so the post-filter cannot tell \"1000000\" from \"1e+06\" and refuses the string() conversion"

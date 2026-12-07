@@ -499,7 +499,55 @@ export const timeSince = (nowNanos: bigint, timestamp: bigint): CelDuration => {
 
 // -- type conversions: string(), double(), int() --------------------------------------------------
 
-const CEL_DOUBLE_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const GO_DECIMAL_FLOAT = /^[+-]?(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:[eE][+-]?[\d_]+)?$/;
+const GO_HEX_FLOAT = /^([+-]?)0[xX](_?[\da-fA-F_]*)(?:\.([\da-fA-F_]*))?[pP]([+-]?[\d_]+)$/;
+
+/** Go's strconv underscoreOK: an underscore only between digits, or after a base prefix. */
+const underscoresOK = (literal: string): boolean => {
+  const s = literal.replace(/^[+-]/, "");
+  const hex = /^0[xX]/.test(s);
+  let saw = hex ? "0" : "^";
+
+  for (const c of hex ? s.slice(2) : s) {
+    if (/\d/.test(c) || (hex && /[a-fA-F]/.test(c))) saw = "0";
+    else if (c === "_") {
+      if (saw !== "0") return false;
+      saw = "_";
+    } else if (saw === "_") return false;
+    else saw = "!";
+  }
+
+  return saw !== "_";
+};
+
+/** Go's strconv.ParseFloat(s, 64), which cel-go's double() calls; undefined where it errors. */
+const parseGoFloat = (literal: string): number | undefined => {
+  if (/^[+-]?(?:inf|infinity)$/i.test(literal)) return literal.startsWith("-") ? -Infinity : Infinity;
+
+  if (/^nan$/i.test(literal)) return NaN;
+
+  if (!underscoresOK(literal)) return undefined;
+  const hex = GO_HEX_FLOAT.exec(literal);
+  let parsed: number;
+
+  if (hex) {
+    const [, sign, whole = "", fraction = "", exponent = ""] = hex;
+    const digits = (whole + fraction).replaceAll("_", "");
+
+    if (digits === "") return undefined;
+    const scale = Number(exponent.replaceAll("_", "")) - 4 * fraction.replaceAll("_", "").length;
+    const half = Math.trunc(scale / 2);
+    // In two steps, so a power of two below the smallest subnormal does not round to 0 first.
+    parsed = Number(BigInt(`0x${digits}`)) * 2 ** half * 2 ** (scale - half);
+    parsed = sign === "-" ? -parsed : parsed;
+  } else if (GO_DECIMAL_FLOAT.test(literal)) {
+    parsed = Number(literal.replaceAll("_", ""));
+  } else {
+    return undefined;
+  }
+
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
 const CEL_INT_STRING = /^[+-]?\d+$/;
 
 /**
@@ -578,13 +626,9 @@ export const convertToDouble = (value: CelValue): number | EvaluationError => {
 
   if (isBigint(value)) return Number(value);
 
-  if (!isString(value) || !CEL_DOUBLE_STRING.test(value)) {
-    return EVALUATION_ERROR;
-  }
+  if (!isString(value)) return EVALUATION_ERROR;
 
-  const converted = Number(value);
-
-  return Number.isFinite(converted) ? converted : EVALUATION_ERROR;
+  return parseGoFloat(value) ?? EVALUATION_ERROR;
 };
 
 const INT64_MIN = -(2n ** 63n);

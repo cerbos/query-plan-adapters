@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Fixes filters pushed to Convex for a field the mapper declares non-nullable. Convex keeps `-0`
+  apart from `0` and orders `NaN` above `Infinity`, where CEL equates the zeros and makes every
+  ordering against `NaN` false, so a stored `-0` matched `x != 0` and `x < 0` and a stored `NaN`
+  matched `x > 0`.
+- **Breaking:** an equality or `in` against a list or map literal holding a number, or against a
+  `NaN` literal, is now evaluated by the post-filter instead of Convex's engine, so
+  `aNumberList != [0.0]` no longer returns a document holding `[-0.0]`. Without
+  `allowPostFilter: true` such a plan now throws where it used to return a filter.
+- An integral literal outside int64, such as `x in [-9.5e18]`, no longer fails the whole query.
+- **Breaking:** an int literal at or past 2^53 beside an int (`size(x) + 9007199254740993`,
+  `int(x) == 9007199254740992`, `int(x) in [2^60]`) is refused with `UnsupportedQueryPlanError`.
+  The plan carries every number as a double, which cannot say which int the policy wrote.
+- `double()` of a string reads it as Cerbos does (Go's `strconv.ParseFloat`): digit-separating
+  underscores (`"1_000"`), `"inf"`, `"Infinity"`, `"NaN"` and hexadecimal floats (`"0x1p4"`) no
+  longer deny the document.
 - **Breaking:** the `@cerbos/core` peer range is `^0.33.0`; 0.32 is dropped. No CI job ran 0.32, and every current `@cerbos/http` and `@cerbos/grpc` release depends on `@cerbos/core` 0.33, a copy the adapter must share.
 
 ## v0.4.1
