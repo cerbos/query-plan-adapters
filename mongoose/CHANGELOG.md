@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Under `nullAttributeRepresentation: "omitted"`, refuses a plan with a `null` literal anywhere under a ternary, as it already refuses a `null` comparison operand elsewhere. Ternary branches lower to an aggregation expression that has no null guard.
+
 ## v4.2.1
 
 - Skips a full scan of the plan for null literals when translating with `nullAttributeRepresentation: "explicit"`.

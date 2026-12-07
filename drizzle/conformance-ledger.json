@@ -212,6 +212,10 @@
       "status": "unsupported",
       "reason": "Both lists are built from a computed element (`aDouble / 0.0`, NaN where aDouble is 0), and a SQL value expression has no list value, so the `list` constructor is refused."
     },
+    "conditional/ternary/error-disjunction-in-list-with-null-branch": {
+      "status": "unsupported",
+      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
+    },
     "conditional/ternary/nested-over-parent-fields": {
       "status": "unsupported",
       "reason": "Same refusal as `membership/in/map-attribute-keys`, under negation."

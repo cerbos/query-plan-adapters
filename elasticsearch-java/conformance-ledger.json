@@ -835,6 +835,10 @@
       "status": "unsupported",
       "reason": "The ternary inside the exists() lambda reads R.attr.aBool in both branches. An Elasticsearch nested query is scoped to one nested document and sees no field of the enclosing document"
     },
+    "conditional/ternary/error-disjunction-in-list-with-null-branch": {
+      "status": "unsupported",
+      "reason": "Unexpected or expression in leaf operand: a Query DSL leaf compares one document field against a literal, and computing or over a field needs a script."
+    },
     "conditional/ternary/index-in-untaken-branch": {
       "status": "unsupported",
       "reason": "A ternary translates as one query per branch, so the untaken branch is translated too, and its positional read aBoolList[0] has no Query DSL form: a term query matches a value at any position"
