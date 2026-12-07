@@ -12,8 +12,10 @@ npm install @cerbos/grpc   # or @cerbos/http — whichever client your deploymen
 ```
 
 - **Node.js** 22 or later.
-- **`@prisma/client`** 5, 6 or 7 (peer dependency). CI runs Prisma 6 and 7.
-- **`@cerbos/core`** `^0.32.0 || ^0.33.0` (peer dependency). It carries the query plan types, and
+- **`@prisma/client`** 6 or 7 (peer dependency). CI runs the first and the latest release of each:
+  6.0.0 and 6.x, 7.0.0 and 7.x. Prisma 5 is not supported: on 5.0.0 a negated string match through
+  a to-one relation with a missing leaf returns rows the PDP denies.
+- **`@cerbos/core`** `^0.33.0` (peer dependency). It carries the query plan types, and
   your application and the adapter must share one copy. npm 7+ installs peers automatically; pnpm
   and Yarn expect you to declare it.
 - **A Cerbos client** (`@cerbos/grpc` or `@cerbos/http`). The adapter depends on neither.

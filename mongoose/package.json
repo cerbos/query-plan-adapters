@@ -64,7 +64,7 @@
     "typescript": "^6.0.0"
   },
   "peerDependencies": {
-    "@cerbos/core": "^0.32.0 || ^0.33.0"
+    "@cerbos/core": "^0.33.0"
   },
   "dependencies": {
     "re2js": "^2.9.1"

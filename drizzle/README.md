@@ -11,9 +11,12 @@ npm install @cerbos/grpc   # or @cerbos/http — any Cerbos client that can call
 ```
 
 - Node 22+
-- Peer dependencies: `drizzle-orm` `^0.44.0 || ^0.45.0 || ^1.0.0-rc.5`, `@cerbos/core` `^0.32.0 || ^0.33.0`.
+- Peer dependencies: `drizzle-orm` `^0.44.0 || ^0.45.0 || ^1.0.0-rc.5`, `@cerbos/core` `^0.33.0`.
   Install `@cerbos/core` yourself so your Cerbos client and the adapter share one copy of the plan
   types (npm 7+ does this automatically; pnpm and Yarn need it declared).
+- CI runs drizzle-orm 0.44.0, the locked 0.45.x, 1.0.0-rc.5 and the newest 1.x prerelease. From
+  1.0.0-rc.6 drizzle-orm is ESM-only, which this CommonJS package loads through `require(esm)`:
+  Node 22.12 or later.
 - The adapter depends on no Cerbos client, so an HTTP application does not pull in gRPC.
 - Stores executed in CI: SQLite, PostgreSQL, MySQL 8.0.17+. PlanetScale emits the same SQL as MySQL
   but is **not executed anywhere**, so the conformance contract does not cover it.

@@ -10,7 +10,7 @@ npm install @cerbos/orm-mongoose @cerbos/core
 npm install @cerbos/grpc   # or @cerbos/http — whichever client your deployment uses
 ```
 
-- `@cerbos/core` (`^0.32.0 || ^0.33.0`) is a peer dependency. Install it yourself so your Cerbos
+- `@cerbos/core` (`^0.33.0`) is a peer dependency. Install it yourself so your Cerbos
   client and the adapter share one copy of the query plan types (npm 7+ adds it automatically;
   pnpm and Yarn need it declared).
 - The adapter depends on no Cerbos client and does not import `mongoose`; it returns a plain filter

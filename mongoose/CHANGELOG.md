@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** the `@cerbos/core` peer range is `^0.33.0`; 0.32 is dropped. No CI job ran 0.32, and every current `@cerbos/http` and `@cerbos/grpc` release depends on `@cerbos/core` 0.33, a copy the adapter must share.
+
 ## v4.2.1
 
 - Skips a full scan of the plan for null literals when translating with `nullAttributeRepresentation: "explicit"`.
