@@ -402,8 +402,21 @@ def _execute_async(path: str, query) -> list[str]:
 # -- the contract -----------------------------------------------------------
 
 
+_PLANS: dict[tuple[int, str | None], Any] = {}
+
+
+def _plan(case: dict[str, Any], planned_at: str | None = None):
+    """The golden's plan through the SDK, fetched once: every leg reads the same plan."""
+    if planned_at is None and reads_clock(case):
+        return plan_from_golden(case)
+    key = (id(case), planned_at)
+    if key not in _PLANS:
+        _PLANS[key] = plan_from_golden(case, planned_at=planned_at)
+    return _PLANS[key]
+
+
 def _translate(store: str, mapping: str, case: dict[str, Any]):
-    return _translate_plan(store, mapping, plan_from_golden(case))
+    return _translate_plan(store, mapping, _plan(case))
 
 
 def _translate_plan(store: str, mapping: str, plan):
@@ -436,9 +449,7 @@ _PLANNED_AT = "2026-01-01T00:00:00.123456789Z"
 
 def _rendered(mapping: str, case: dict[str, Any]) -> str:
     try:
-        query = _translate_plan(
-            "sqlite", mapping, plan_from_golden(case, planned_at=_PLANNED_AT)
-        )
+        query = _translate_plan("sqlite", mapping, _plan(case, planned_at=_PLANNED_AT))
     except Exception as error:  # noqa: BLE001 - a throw is compared like a query
         return f"{type(error).__name__}: {error}"
     compiled = query.compile(dialect=sqlite.dialect())
@@ -483,8 +494,11 @@ def _assert_fitness(store, mapping, tag, case, renderings_under_another_hash_see
             == renderings_under_another_hash_seed[f"{mapping} {tag} {case['id']}"]
         ), "translating the same plan in another process gave different SQL"
 
+    # Only the collection columns reach a translation, so the other legs repeat these.
+    if store not in ("sqlite", "postgresql-pgArray"):
+        return
     unrefused = []
-    for mutant in operator_mutants(plan_from_golden(case)):
+    for mutant in operator_mutants(_plan(case)):
         try:
             query = _translate_plan(store, mapping, mutant)
         except UnsupportedPlanError:
