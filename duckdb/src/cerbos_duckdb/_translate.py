@@ -461,6 +461,8 @@ class Builder:
                 f'expected a binary operation: op = "{n.operator}", # of operands = {len(n.operands)}'
             )
 
+        if any(map(_yields_int, n.operands)):
+            _refuse_inexact_int_literal(n)
         lifted = _lift_list_ternary(n)
         if lifted is not None:
             return self.ternary_predicate(lifted, m, negated)
@@ -494,11 +496,15 @@ class Builder:
         if operator == "in":
             parts = self._concatenated_haystack(m, right)
             if parts is not None:
-                return self.predicate(
+                out = self.predicate(
                     expr_node("or", *(expr_node("in", left, p) for p in parts)),
                     m,
                     negated,
                 )
+                for part in parts:
+                    if not part.is_value:
+                        out = self.require_list(self.relation_for(m, part), out)
+                return out
             coll = self.relation_for(m, right)
             if coll is not None:
                 return self.membership_over_relation(left, coll, m, negated)
@@ -1006,6 +1012,15 @@ class Builder:
             raise Unsupported(
                 f"'{n.operator}' over a string, boolean or bare timestamp operand is a CEL no-overload error"
             )
+        if any(map(_yields_int, n.operands)):
+            _refuse_inexact_int_literal(n)
+            if not all(_yields_int(o) or o.is_value for o in n.operands):
+                raise Unsupported(
+                    "arithmetic between an int, such as size(), and a double is a CEL no-overload error, "
+                    "and Cerbos sends every attribute number as a double"
+                )
+            if op == ArithOp.DIV:
+                return _int_div(lv, rv)
         if op == ArithOp.DIV:
             return float_div(lv, rv)
         out, ok = temporal_arith(op, lv, rv)
@@ -1145,6 +1160,19 @@ class Builder:
                     return None
                 field = rest
             equality = self._relation_equality(coll.operands[0], field, elements, m)
+            if equality is not None and field:
+                element = variable_node(_LIST_ELEMENT + "." + field)
+                every_read = expr_node(
+                    "all",
+                    coll.operands[0],
+                    expr_node(
+                        "lambda",
+                        expr_node("eq", element, element),
+                        variable_node(_LIST_ELEMENT),
+                    ),
+                )
+                guarded = expr_node("if", every_read, equality, value_node(False))
+                return expr_node("not", guarded) if n.operator == "ne" else guarded
         elif (
             coll.is_expr
             and coll.operator == "except"
@@ -1650,10 +1678,20 @@ def _renders_numeric_constant(n: Node) -> bool:
     )
 
 
+def _value_type(v: Any) -> ValueType | None:
+    if isinstance(v, Col):
+        return v.type
+    if isinstance(v, Concat):
+        return ValueType.STRING
+    if isinstance(v, Subquery) and v.kind == SubqueryKind.SCALAR:
+        return _value_type(v.select)
+    return None
+
+
 def _non_numeric(v: Any) -> bool:
     if isinstance(v, (str, bool)):
         return True
-    return isinstance(v, Col) and v.type in (
+    return _value_type(v) in (
         ValueType.STRING,
         ValueType.BOOL,
         ValueType.TIMESTAMP,
@@ -1663,7 +1701,7 @@ def _non_numeric(v: Any) -> bool:
 def _non_string(v: Any) -> bool:
     if isinstance(v, (float, bool, Instant)):
         return True
-    return isinstance(v, Col) and v.type in (
+    return _value_type(v) in (
         ValueType.NUMBER,
         ValueType.BOOL,
         ValueType.TIMESTAMP,
@@ -1671,7 +1709,7 @@ def _non_string(v: Any) -> bool:
 
 
 def _is_string_operand(v: Any) -> bool:
-    return isinstance(v, str) or (isinstance(v, Col) and v.type == ValueType.STRING)
+    return isinstance(v, str) or _value_type(v) == ValueType.STRING
 
 
 def _is_attribute(v: Any) -> bool:
@@ -1715,17 +1753,56 @@ def _numeric_arith(op: ArithOp, lv: Any, rv: Any) -> Any:
         lv, rv = _integral(lv), _integral(rv)
         if rv == 0:
             raise Unsupported("modulus by zero is a CEL error")
-        return Arith(op, as_expr(lv), as_expr(rv))
+        divisor = as_expr(rv)
+        if not isinstance(rv, (int, float)):
+            divisor = Call("nullif", (divisor, Lit(0)))
+        return Arith(op, as_expr(lv), divisor)
     # CEL computes in double; DuckDB would compute in the column's type, so FLOAT overflows to
     # infinity and INTEGER raises.
     return Arith(op, as_float_expr(lv), as_float_expr(rv))
 
 
+def _yields_int(n: Node) -> bool:
+    if not n.is_expr:
+        return False
+    if n.operator in ("size", "int"):
+        return True
+    return n.operator in ("add", "sub", "mult", "div", "mod") and any(
+        map(_yields_int, n.operands)
+    )
+
+
+def _refuse_inexact_int_literal(n: Node) -> None:
+    for o in n.operands:
+        values = o.value if o.is_value and isinstance(o.value, list) else [o.value]
+        for v in values if o.is_value else ():
+            if is_float(v) and math.isfinite(v) and abs(v) >= 2**53:
+                raise Unsupported(
+                    f"int literal {v!r} is at or past 2^53: the plan carries it as a double, "
+                    "so its exact value is already lost"
+                )
+
+
+def _int_div(lv: Any, rv: Any) -> Any:
+    lv, rv = _integral(lv), _integral(rv)
+    if rv == 0:
+        raise Unsupported("integer division by zero is a CEL error")
+    if isinstance(lv, int) and isinstance(rv, int):
+        q = abs(lv) // abs(rv)
+        return float(q if (lv < 0) == (rv < 0) else -q)
+    divisor = Cast(as_expr(rv), "BIGINT")
+    if not isinstance(rv, int):
+        divisor = Call("nullif", (divisor, Lit(0)))
+    return Arith(ArithOp.INT_DIV, Cast(as_expr(lv), "BIGINT"), divisor)
+
+
 def _integral(v: Any) -> Any:
     if not is_float(v):
         return v
-    if v != math.trunc(v) or abs(v) > 2**53:
-        raise Unsupported(f"modulus requires an integer operand, got {v}")
+    if v != math.trunc(v) or abs(v) >= 2**53:
+        raise Unsupported(
+            f"integer division and modulus require an integer operand, got {v}"
+        )
     return int(v)
 
 

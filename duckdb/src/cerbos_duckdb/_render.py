@@ -51,6 +51,7 @@ _ARITH = {
     ArithOp.SUB: "-",
     ArithOp.MULT: "*",
     ArithOp.DIV: "/",
+    ArithOp.INT_DIV: "//",
     ArithOp.MOD: "%",
 }
 _TRUTH = {Truth.TRUE: "IS TRUE", Truth.FALSE: "IS FALSE", Truth.UNKNOWN: "IS NULL"}
@@ -141,7 +142,7 @@ class Renderer:
                 raise Unsupported(f'cannot render function "{e.name}"')
             return f"{e.name}({', '.join(self.render(a) for a in e.args)})"
         if isinstance(e, Cast):
-            if e.to not in ("VARCHAR", "DOUBLE"):
+            if e.to not in ("VARCHAR", "DOUBLE", "BIGINT"):
                 raise Unsupported(f'cannot render cast to "{e.to}"')
             return f"CAST({self.render(e.x)} AS {e.to})"
         if isinstance(e, Subquery):
@@ -236,7 +237,13 @@ def _lambda_form(s: Subquery) -> bool:
     return (
         len(s.from_) == 1
         and isinstance(s.from_[0], UnnestItem)
-        and all(_lambda_form(x) for x in _subqueries((s.correlate, s.where, s.select)))
+        and _lambda_safe((s.correlate, s.where, s.select))
+    )
+
+
+def _lambda_safe(e: Any) -> bool:
+    return all(
+        _lambda_form(x) and _lambda_safe(x.from_[0].source) for x in _subqueries(e)
     )
 
 

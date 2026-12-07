@@ -35,6 +35,7 @@ class ArithOp(enum.Enum):
     SUB = "sub"
     MULT = "mult"
     DIV = "div"
+    INT_DIV = "int_div"
     MOD = "mod"
 
 
