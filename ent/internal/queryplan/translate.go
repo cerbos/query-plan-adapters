@@ -446,6 +446,21 @@ func neverNull(n *node) bool {
 	return nullFreeOperators[n.operator]
 }
 
+// nullMeansError reports whether SQL NULL from n can only stand for a CEL error: a ternary whose
+// branches cannot yield null is NULL only where its condition or a branch errors.
+func nullMeansError(n *node, m Mapper, rep NullRepresentation) bool {
+	switch {
+	case n.isVariable():
+		if entry, ok := m.Resolve(n.variable); ok && entry.NullConvention != NullConventionUnset {
+			return entry.NullConvention == NullConventionOmitted
+		}
+		return rep == NullOmitted
+	case n.isExpr() && n.operator == "if" && len(n.operands) == ternaryOperands:
+		return nullMeansError(n.operands[1], m, rep) && nullMeansError(n.operands[2], m, rep)
+	}
+	return neverNull(n)
+}
+
 // withoutNullMembers drops the null members of a literal list, which a never-null needle cannot
 // equal, and reports whether none are left.
 func withoutNullMembers(n *node) (*node, bool) {
@@ -491,7 +506,7 @@ func (b *builder) membershipOverRelation(needle *node, rel *Relation, parent str
 	// element makes the comparison UNKNOWN, which must stay UNKNOWN rather than decaying to
 	// false — otherwise `!(x in tagNames)` would allow a row the PDP denies.
 	result := b.triStateExists(rel, alias, parent, body, existsSemantics, negated)
-	if needleExpr, ok := needleValue.(Expr); ok && omitted {
+	if needleExpr, ok := needleValue.(Expr); ok && (omitted || nullMeansError(needle, m, b.opts.NullRepresentation)) {
 		return Case{Whens: []When{{Cond: IsNull{X: needleExpr, Negate: true}, Then: result}}}, nil
 	}
 	return result, nil

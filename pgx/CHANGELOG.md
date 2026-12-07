@@ -14,6 +14,10 @@
   `R.attr.parent.name + R.attr.peer.name == "ab"`, was lowered as numeric addition. MySQL then
   compared 0 with the coerced constant and allowed rows CEL denies; PostgreSQL failed the query and
   SQLite returned no rows. A column declared `ValueString` keeps its type through a to-one hop.
+- Fixed an over-grant: an equality between a field projection of a related list and a list literal (`R.attr.tags.map(t, t.name) != ["public"]`) admitted a row with an element missing that field, where `map()` errors.
+- Fixed an over-grant: a negated membership in a stored list whose needle is computed (a ternary, arithmetic or concatenation) admitted rows where the needle errors and the list is empty, such as `!((R.attr.stepParent.aNumber > 0 ? 1.0 : 2.0) in R.attr.aNumberList)` on a row without a stepParent.
+- Fixed an over-grant: an ordering between strings read through a to-one hop (`R.attr.parent.aString < R.attr.peer.aString`) now compares by code point under a linguistic database collation.
+- A string constant holding a NUL is now refused with `ErrUnsupported` instead of failing the query.
 - Raised the minimum `golang.org/x/crypto` (v0.59.0) and `github.com/klauspost/compress` (v1.20.5) in the module graph to clear GO-2026-5932 and GO-2026-6865.
 
 ## v0.2.1

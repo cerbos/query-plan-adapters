@@ -174,14 +174,18 @@ excluded under both polarities. Without `Position` those shapes are refused.
   unless one side is declared `ValueString`
   ([#391](https://github.com/cerbos/query-plan-adapters/issues/391)).
 - `ValueNumber`, `ValueString` and `ValueBool` prevent database coercion in heterogeneous
-  comparisons and string operations. Undeclared columns keep the historical rendering.
+  comparisons and string operations. Two shapes over an undeclared column are refused, since
+  PostgreSQL would read it under its stored type: `string()` of it (CEL spells the number
+  2147483647 `2.147483647e+09`, which no `CAST` prints), and a comparison between it and a column
+  declared `ValueBool` or `ValueNumber`. Declare every column, including those read through a
+  `ScalarRelation`.
 - `ValueBool` lets `string(R.attr.flag)` translate to CEL's `"true"`/`"false"`. The same spelling
   covers a `ValueBool` column read through a to-one `ScalarRelation` (`string(R.attr.parent.flag)`),
   a boolean-valued expression (`string(R.attr.n > 3)`) and a ternary whose arms are all boolean
-  (`string(R.attr.n > 3 ? R.attr.flag : false)`). An undeclared column, through a hop or
-  not, keeps the plain text `CAST`: the plan carries no types, so declaring `ValueBool` is what
-  tells the adapter the column holds a boolean. PostgreSQL's own `CAST` of a `boolean` column already
-  says `"true"`/`"false"`, so an undeclared boolean column is right here too.
+  (`string(R.attr.n > 3 ? R.attr.flag : false)`). `string()` over an undeclared column, through a
+  hop or not, is refused: the plan carries no types, and a text `CAST` spells a number as
+  PostgreSQL does (`"2147483647"`), not as CEL does (`"2.147483647e+09"`). Declare the column's
+  `ValueType`.
 
 ## NULL representation
 
