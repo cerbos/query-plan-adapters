@@ -85,7 +85,7 @@ jobs:
 
       - name: Check repo status
         if: matrix.duckdb.constraint == ''
-        uses: cerbos/actions/check-repo-status@19e204e7bafa58a693eff12f5e95a09763723be5 # main
+        uses: cerbos/actions/check-repo-status@c44e96f2fc96e490b4727d68dcb773ac64d3ee41 # main
 
       # Fail if the constraint did not take effect.
       - name: Assert DuckDB version
