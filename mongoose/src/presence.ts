@@ -4,7 +4,7 @@ import { assertCollectionScopedReference } from "./context";
 import type { TranslateContext } from "./context";
 import { UnsupportedQueryPlanError } from "./errors";
 import type { MongooseFilter } from "./index";
-import { isNullableReference, resolveFieldReference } from "./mapper";
+import { isNullableReference, relationOfReference, resolveFieldReference } from "./mapper";
 import { isVariable } from "./operands";
 
 /**
@@ -52,7 +52,12 @@ export const translateHas = (
 
   const absence = { $nor: [presence] };
 
-  return relation?.type === "one" && !namesParent
-    ? { $and: [{ [relation.name]: { $ne: null } }, absence] }
+  // `has(parent.inner)` selects `inner` through `parent`, which is required as for a field.
+  const enclosing = namesParent
+    ? relationOfReference(reference.slice(0, reference.lastIndexOf(".")), ctx.mapper)
+    : relation;
+
+  return enclosing?.type === "one"
+    ? { $and: [{ [enclosing.name]: { $ne: null } }, absence] }
     : absence;
 };

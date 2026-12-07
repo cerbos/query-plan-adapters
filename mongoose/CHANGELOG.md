@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Fixed an over-grant: `!has(R.attr.parent.inner)` returned documents with no `parent`, which the PDP denies because `has()` selects through the missing parent. The negation now requires the enclosing to-one relation.
+
+- Fixed under-grants: a variable read only in a ternary branch, or only in a macro body inside a comparison (`size(R.attr.tags.filter(t, R.attr.scope >= "")) < 5`), was required non-null or its to-one parent present for every document. It is now required only where the branch is selected, and a macro body over an empty list needs nothing.
+
+- Fixed over-grants: MongoDB query operators match an array by any element, where CEL compares a list whole. A field with no declared `valueType` or `valueParser` compared with a scalar by `==`, `in` or an ordering (`R.attr.aNumberList == 1.0`) now excludes stored arrays. A to-one relation compared with a scalar (`R.attr.parent == null`, `R.attr.peer in ["x", null]`) now matches nothing, and `!=` matches only where the relation is stored.
+
+- Fixed an over-grant: an operand of `&&` or `||` evaluated inside an expression (such as a ternary condition) read a missing nullable attribute or an absent to-one parent as a value, so `((R.attr.scope == "a" && R.attr.aBool) ? 1 : 2) == 2` returned documents with no `scope`. Such an operand is now an error there, as in CEL.
+
+- Fixed an over-grant: `list.except([R.attr.parent.aString]) == []` was rewritten to a per-element membership, which never evaluated the second list over an empty first one. The rewrite now applies only when that list is a constant.
+
+- **Breaking:** refuses a whole-number constant at or past 2^53 beside an int (`int()`, `size()`, `%` or arithmetic over one). The plan carries every number as a double, so `int(R.attr.x) != 9007199254740993` arrived as `9007199254740992` and granted a document holding that value. A large double compared with a double attribute still translates.
+
+- **Breaking:** refuses a to-many relation compared with a scalar (`R.attr.tagNames == "public"`), which matched any element, and a to-one path stored through a to-many relation read inside an expression (`R.attr.mainCategory.name != R.attr.aString`), which read as the list of every element's field. Both over-granted.
+
+- A list index constant past int32 (`R.attr.tagNames[2147483648] >= "a"`) no longer aborts the query in MongoDB; it is out of range on every document, as in CEL.
+
 - Under `nullAttributeRepresentation: "omitted"`, refuses a plan with a `null` literal anywhere under a ternary, as it already refuses a `null` comparison operand elsewhere. Ternary branches lower to an aggregation expression that has no null guard.
 
 - **Breaking:** the `@cerbos/core` peer range is `^0.33.0`; 0.32 is dropped. No CI job ran 0.32, and every current `@cerbos/http` and `@cerbos/grpc` release depends on `@cerbos/core` 0.33, a copy the adapter must share.

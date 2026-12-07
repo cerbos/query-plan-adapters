@@ -13,6 +13,10 @@
       "status": "unsupported",
       "reason": "Whole-value comparison with a map, or with a list holding a list, a map or NaN, is unsupported: MongoDB compares embedded documents in stored field order and NaN equal to NaN."
     },
+    "cast/int/string-beyond-double-precision": {
+      "status": "unsupported",
+      "reason": "A whole-number constant at or past 2^53 beside an int is refused: the plan carries every number as a double, so the int literal there cannot be told apart from its neighbours."
+    },
     "cast/string/from-integral-ternary": {
       "status": "unsupported",
       "reason": "The ternary's branches are int literals, which CEL renders in plain decimal (\"1000000\"), but the plan ships an int and a double constant as the same bare number and $toString over a double renders the exponent form (\"1e+06\"), so the adapter refuses string() over an untyped integral constant of 1e6 or more"

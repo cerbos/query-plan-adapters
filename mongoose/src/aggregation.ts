@@ -1,4 +1,4 @@
-import type { PlanExpression, PlanExpressionOperand } from "@cerbos/core";
+import type { PlanExpression, PlanExpressionOperand, Value } from "@cerbos/core";
 
 import { UnsupportedQueryPlanError } from "./errors";
 import type { MongooseFilter } from "./index";
@@ -11,7 +11,7 @@ import {
   resolveFieldReference,
   valueTypeOf,
 } from "./mapper";
-import { getOperandAt, isExpression, isValue, isVariable } from "./operands";
+import { getOperandAt, isExpression, isValue, isVariable, strictVariableNames } from "./operands";
 import { lowerRe2PatternForMongo } from "./regex";
 import {
   MAX_CEL_TIMESTAMP,
@@ -104,6 +104,14 @@ const fieldPath = (name: string, mapper: ScopedMapper): MongoValue => {
 
   if (relation?.type !== "many") return `$${path.join(".")}`;
   const field = path[1];
+
+  // `mainCategory.name`: a to-one on the check side, stored through a to-many relation, would read
+  // as the list of every element's field.
+  if (field !== undefined && mapper.lookup(name)?.relation === undefined) {
+    throw new UnsupportedQueryPlanError(
+      `${name} reads one field through the to-many relation ${relation.name}, which an expression would read as a list`,
+    );
+  }
 
   if (relation.requiresParent !== undefined) return relationElements(relation, field);
 
@@ -351,8 +359,9 @@ export const buildAggregationExpressionFromExpression = (
       const [collection, index] = constantIndex(operands);
 
       // A negative or fractional position is an error on every document; its guard keeps every
-      // document out. $arrayElemAt keeps each element's BSON type, so `true` is never `1` here.
-      if (index === undefined) return null;
+      // document out. $arrayElemAt keeps each element's BSON type, so `true` is never `1` here,
+      // and aborts the query on a position past int32, which no stored array reaches.
+      if (index === undefined || index > MAX_INT32) return null;
 
       return { $arrayElemAt: [build(collection, mapper), index] };
     }
@@ -474,7 +483,7 @@ const logicGuard = (expression: PlanExpression, mapper: ScopedMapper): MongooseF
   const decisive = expression.operator === "or";
 
   const operands = expression.operands.map((child) => ({
-    guards: buildEvaluationGuards(child, mapper),
+    guards: [...buildEvaluationGuards(child, mapper), ...presenceGuards(child, mapper)],
     value: build(child, mapper),
   }));
 
@@ -504,8 +513,8 @@ const branchGuards = (expression: PlanExpression, mapper: ScopedMapper): Mongoos
   const [condition, whenTrue, whenFalse] = triple(expression.operands);
 
   const conditionGuards = buildEvaluationGuards(condition, mapper);
-  const thenGuards = buildEvaluationGuards(whenTrue, mapper);
-  const elseGuards = buildEvaluationGuards(whenFalse, mapper);
+  const thenGuards = [...buildEvaluationGuards(whenTrue, mapper), ...presenceGuards(whenTrue, mapper)];
+  const elseGuards = [...buildEvaluationGuards(whenFalse, mapper), ...presenceGuards(whenFalse, mapper)];
 
   if (thenGuards.length === 0 && elseGuards.length === 0) return conditionGuards;
 
@@ -518,6 +527,31 @@ const branchGuards = (expression: PlanExpression, mapper: ScopedMapper): Mongoos
   );
 
   return [...conditionGuards, { $expr: { $cond: [build(condition, mapper), ...selected] } }];
+};
+
+/**
+ * What `withEvaluationGuards` requires of each variable a ternary branch or a `&&`/`||` operand
+ * reads: a nullable field is not null, and every to-one parent it is reached through is present.
+ */
+const presenceGuards = (operand: PlanExpressionOperand, mapper: ScopedMapper): MongooseFilter[] => {
+  const present = (path: string): MongooseFilter => ({ $expr: { $ne: [{ $ifNull: [`$${path}`, null] }, null] } });
+
+  const nullable = strictVariableNames(operand, true).flatMap((name) => {
+    if (!isNullableReference(name, mapper)) return [];
+    const { path, relation } = resolveFieldReference(name, mapper);
+
+    return [relation?.type === "many" ? { [path.join(".")]: { $ne: null } } : present(path.join("."))];
+  });
+
+  const parents = strictVariableNames(operand, false).flatMap((name) => {
+    const relation = relationOfReference(name, mapper);
+
+    if (relation?.requiresParent !== undefined) return [{ [`${relation.requiresParent}.0`]: { $exists: true } }];
+
+    return relation?.type === "one" ? [present(relation.name)] : [];
+  });
+
+  return [...nullable, ...parents];
 };
 
 export const guardFor = (
@@ -1351,6 +1385,29 @@ export const isIntTyped = (operand: PlanExpressionOperand): boolean => {
   }
 };
 
+const INEXACT_INTEGER = 2 ** 53;
+
+const isInexactInteger = (value: Value): boolean =>
+  isNumber(value)
+    ? Number.isInteger(value) && Math.abs(value) >= INEXACT_INTEGER
+    : Array.isArray(value) && value.some(isInexactInteger);
+
+/**
+ * Refuses a whole-number literal at or past 2^53 beside an int-typed operand: the plan carries it as
+ * a double, so it may not be the int the policy wrote.
+ */
+export const assertExactIntegers = (operand: PlanExpressionOperand): void => {
+  if (!isExpression(operand)) return;
+
+  if (operand.operands.some(isIntTyped) && operand.operands.some((o) => isValue(o) && isInexactInteger(o.value))) {
+    throw new UnsupportedQueryPlanError(
+      "A whole-number constant at or past 2^53 beside an int cannot be told apart from its neighbours once the plan carries it as a double",
+    );
+  }
+
+  operand.operands.forEach(assertExactIntegers);
+};
+
 /**
  * Whether `operand` may stand beside a CEL int: an int-typed expression, a numeric literal, or a
  * ternary whose branches all are, which CEL's checker types int beside an int.
@@ -1492,6 +1549,8 @@ const buildStringPredicate = (
  * The position of an index expression: a non-negative integer, or undefined for a numeric
  * constant CEL can never index with (negative, or fractional), which raises on every document.
  */
+const MAX_INT32 = 2 ** 31 - 1;
+
 const constantIndex = (
   operands: PlanExpressionOperand[],
 ): readonly [PlanExpressionOperand, number | undefined] => {
