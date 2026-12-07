@@ -533,6 +533,19 @@ const timestampColumnDigits = (column: AnyColumn): number | undefined => {
   return undefined;
 };
 
+/** A bare attribute typed "timestamp" over a PostgreSQL or MySQL timestamp column. */
+const readsNativeInstant = (operand: PlanExpressionOperand, mapper: ResolvedMapper): boolean => {
+  if (!isNameOperand(operand)) return false;
+  const { mapping } = resolveFieldReference(operand.name, mapper);
+
+  return (
+    isMappingConfig(mapping) &&
+    mapping.valueType === "timestamp" &&
+    mapping.column !== undefined &&
+    timestampColumnDigits(mapping.column) !== undefined
+  );
+};
+
 /** `timestamp(<field typed "timestamp">)` over a column, with how that column compares instants. */
 const timestampColumnOperand = (
   operand: PlanExpressionOperand,
@@ -814,6 +827,17 @@ const scalarType = (
 
 const SCALAR_TYPES = new Set(["string", "number", "boolean"]);
 
+/** A field reached through a to-many relation outside the lambda that iterates it. */
+const readsElementRows = (
+  operand: PlanExpressionOperand,
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+): boolean =>
+  isNameOperand(operand) &&
+  resolveFieldReference(operand.name, mapper).relations.some(
+    (relation) => relation.type === "many" && !options.skipRelations?.has(relation),
+  );
+
 const isOrdering = (operator: LeafComparisonOperator): boolean =>
   operator !== "eq" && operator !== "ne";
 
@@ -930,6 +954,15 @@ export const buildComparisonFilter = (
     }
 
     return buildMixedTypeComparison(context, left, right);
+  }
+
+  if (
+    [left, right].some((operand) => readsNativeInstant(operand, mapper)) &&
+    ![left, right].some((operand) => isValueOperand(operand) && operand.value === null)
+  ) {
+    throw new UnsupportedQueryPlanError(
+      "A timestamp attribute compared without timestamp() is a CEL string comparison, which a native timestamp column cannot reproduce: it compares instants, so two spellings of one instant are equal",
+    );
   }
 
   const indexed = [left, right].find((operand) =>
@@ -1073,6 +1106,12 @@ export const buildComparisonFilter = (
     }
   }
 
+  if ([left, right].some((operand) => readsElementRows(operand, mapper, options))) {
+    throw new UnsupportedQueryPlanError(
+      "A field read through a to-many relation is a list, or a missing key on one object, never a scalar: compare its elements inside exists() or all(), or test membership with in",
+    );
+  }
+
   // A string, number or boolean column never equals a list, which the heterogeneous-equality
   // arm below answers; only a field that might hold a list needs the whole-list refusal.
   if (
@@ -1165,7 +1204,11 @@ export const buildComparisonFilter = (
         ? exactPgOrdering(operandColumns([left, right], mapper), leftExpr, rightExpr)
         : [leftExpr, rightExpr];
 
-    filter = applyComparisonWithExpression(operator, l, r);
+    const explicitNull = (operand: PlanExpressionOperand): boolean =>
+      isNameOperand(operand) &&
+      mappingNullRepresentation(resolveFieldReference(operand.name, mapper).mapping) === "explicit";
+
+    filter = applyComparisonWithExpression(operator, l, r, explicitNull(left), explicitNull(right));
   } else if (isNameOperand(left) && isNameOperand(right)) {
     filter = buildFieldToFieldComparison(context, left, right);
   } else if (isNameOperand(left) && isValueOperand(right)) {

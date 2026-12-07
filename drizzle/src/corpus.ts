@@ -1073,7 +1073,9 @@ export function buildMapper(
     // off the root. subNames flattens the tail's name column for plain `in` membership.
     "request.resource.attr.mainCategory": {
       relation: {
-        ...join({ table: schema.categories }, "many", schema.categories, schema.resources.id, schema.categories.resourceId),
+        ...(mode === "inferred"
+          ? { table: schema.categories, type: "one" as const }
+          : join({ table: schema.categories }, "one", schema.categories, schema.resources.id, schema.categories.resourceId)),
         fields: {
           name: schema.categories.name,
           subCategories: { relation: subCategoriesRelation },

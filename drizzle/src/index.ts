@@ -2,7 +2,7 @@ import { PlanKind } from "@cerbos/core";
 
 import { UnsupportedQueryPlanError } from "./errors";
 import { unrollKnownValueMaps } from "./collections";
-import { buildFilterFromExpression, rejectNullConstructors } from "./filter";
+import { buildFilterFromExpression, rejectInexactIntLiterals, rejectNullConstructors } from "./filter";
 import { inferRelations } from "./inference";
 import { foldConstantConstructors } from "./operands";
 import { rewritePlan } from "./rewrite";
@@ -61,6 +61,7 @@ export function queryPlanToDrizzle({
       return { kind: PlanKind.ALWAYS_DENIED };
     case PlanKind.CONDITIONAL:
       rejectNullConstructors(queryPlan.condition, options);
+      rejectInexactIntLiterals(queryPlan.condition);
 
       return {
         kind: PlanKind.CONDITIONAL,

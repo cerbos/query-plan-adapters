@@ -162,7 +162,7 @@ const resolveRelationField = (
 
   if (path.length === 0) {
     if (!allowDefaultField) {
-      return { relations, mapping: { kind: "relation", relation } };
+      return { relations, mapping: { kind: "relation", relation }, endsAtRelation: true };
     }
 
     if (!relation.field) {
@@ -171,7 +171,7 @@ const resolveRelationField = (
       );
     }
 
-    return { relations, mapping: relationEntry(relation, relation.field, "") };
+    return { relations, mapping: relationEntry(relation, relation.field, ""), endsAtRelation: true };
   }
 
   const [segment, ...rest] = path;
@@ -328,6 +328,7 @@ export const resolveRelationDefaultField = (
   return {
     relations: resolved.relations,
     mapping: relationEntry(resolved.mapping.relation, defaultField, ""),
+    endsAtRelation: true,
   };
 };
 
@@ -572,4 +573,29 @@ export const isScalarColumnReference = (reference: string, mapper: ResolvedMappe
   const column = isMappingConfig(mapping) ? mapping.column : isColumn(mapping) ? mapping : undefined;
 
   return relations.length === 0 && ["string", "number", "boolean"].includes(dataTypeOf(column) ?? "");
+};
+
+/**
+ * Throws when `resolved` reads a field of a to-many relation that no enclosing lambda iterates:
+ * CEL's field selection on a list is an error, never "any element".
+ */
+export const assertNotPastToMany = (
+  resolved: ResolvedMapping,
+  reference: string,
+  skipRelations: ReadonlySet<RelationMapping> | undefined,
+): void => {
+  const last = resolved.relations.length - 1;
+
+  if (
+    resolved.relations.some(
+      (relation, index) =>
+        relation.type === "many" &&
+        !skipRelations?.has(relation) &&
+        !(index === last && resolved.endsAtRelation === true),
+    )
+  ) {
+    throw new UnsupportedQueryPlanError(
+      `${reference} selects a field of a to-many relation, which CEL reads as a list: compare its elements inside exists() or all()`,
+    );
+  }
 };

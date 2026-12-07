@@ -1,5 +1,5 @@
 import type { PlanExpressionOperand, Value } from "@cerbos/core";
-import { and, or, sql } from "drizzle-orm";
+import { aliasedTableColumn, and, or, sql } from "drizzle-orm";
 import { not } from "./compat";
 import type { SQL } from "drizzle-orm";
 
@@ -295,9 +295,15 @@ export const buildFilteredCount = (
     scope.alias,
   );
 
+  // A row condition reading only outer columns would make SQL aggregate at the outer level.
+  const local =
+    scope.alias === undefined
+      ? scope.primaryRelation.targetColumn
+      : aliasedTableColumn(scope.primaryRelation.targetColumn, scope.alias);
+
   return requireLeadingHops(
     scope.leadingRelations,
-    sql`(select case when coalesce(sum(case when (${rowCondition}) is null then 1 else 0 end), 0) > 0 then null else coalesce(sum(case when ${rowCondition} then 1 else 0 end), 0) end from ${source} where ${chainWhere})`,
+    sql`(select case when coalesce(sum(case when (${rowCondition}) is null and ${local} is not null then 1 else 0 end), 0) > 0 then null else coalesce(sum(case when ${rowCondition} and ${local} is not null then 1 else 0 end), 0) end from ${source} where ${chainWhere})`,
     scope.collectionName,
     options,
   );

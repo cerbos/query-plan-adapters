@@ -370,7 +370,7 @@ const isIntegerColumnDivisor = (operand: PlanExpressionOperand, mapper: Resolved
  * Whether the operand is certainly a CEL int: `int()`, `size()`, or `+ - * / %` over ints of which
  * at least one is such an expression (an integral constant beside one can only be an int).
  */
-const isCelIntExpression = (operand: PlanExpressionOperand): boolean => {
+export const isCelIntExpression = (operand: PlanExpressionOperand): boolean => {
   if (isOperatorCall(operand, "int") || isOperatorCall(operand, "size")) return true;
 
   if (!isExpressionOperand(operand) || !(operand.operator in ARITHMETIC_OPERATORS)) return false;
