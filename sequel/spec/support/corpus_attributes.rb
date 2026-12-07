@@ -32,6 +32,7 @@ module CorpusAttributes
     "request.resource.attr.coOwner" => field("scope", null_representation: :explicit),
     # Not a real nested column: it reuses aString's column, as other harnesses do.
     "request.resource.attr.obj.inner" => omitted("a_string"),
+    "request.resource.attr.obj.aString" => omitted("obj_a_string"),
 
     # `R.id` arrives as its own variable, not under `R.attr`, so it needs its own mapping.
     "request.resource.id" => field("id"),
@@ -88,6 +89,7 @@ module CorpusAttributes
     # Nested on purpose. A flat `many_to_many` cannot tell a missing parent from a parent
     # with no children, so `all`, `!exists` and counts would return the category-less rows the
     # PDP denies (#309).
+    "request.resource.attr.mainCategory.name" => omitted("main_category.name"),
     "request.resource.attr.mainCategory" => association(:categories, fields: {
       "subCategories" => association(:sub_categories, fields: {"name" => field("name")}),
       "subNames" => association(:sub_categories, member_field: "name")

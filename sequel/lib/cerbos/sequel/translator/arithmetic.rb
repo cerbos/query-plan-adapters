@@ -201,10 +201,10 @@ module Cerbos
         def int_operand(value)
           return value unless value.is_a?(Numeric)
 
-          if value.abs > 2**53
+          if value.abs >= 2**53
             raise UnsupportedOperatorError,
-              "int arithmetic with a constant past 2^53: the plan carries numbers as doubles, " \
-              "so the int the policy wrote is not known"
+              "An int compared or computed with a whole number of 2^53 or more: the plan carries " \
+              "numbers as doubles, so the int the policy wrote is not known"
           end
           value.to_i
         end

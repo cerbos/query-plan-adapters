@@ -199,6 +199,7 @@ module Cerbos
         # Always, and not only under `:omitted`. The option of the call is now the fallback:
         # an attribute can declare `:omitted` while the call declares `:explicit`.
         assert_no_null_operands(normalised.condition)
+        refuse_nul_constants(normalised.condition)
 
         @aliaser = Relations::Aliaser.new
         # The keys are object identities. Each column that the adapter resolves is a new Sequel
@@ -212,29 +213,32 @@ module Cerbos
         @now = nil
         @cel_errors = {}.compare_by_identity
         environment = Environment.new(translator: self, bindings: {})
-        filtered = SqlSupport.with_dialect(dialect, method(:column_type)) do
+        # A computed string (upperAscii(), a concatenation) collates like a string column.
+        string_typed = ->(node) { column_type(node) || ((cel_type(node) == :string) ? :string : nil) }
+        SqlSupport.with_dialect(dialect, string_typed) do
           dataset.where(predicate(normalised.condition, environment))
         end
-        refuse_nul_literal(filtered)
       end
 
-      # A string constant holding a NUL that reaches the SQL: PostgreSQL text cannot hold one,
-      # so binding it raises, and SQLite's parser stops reading the statement at it.
-      private def refuse_nul_literal(filtered)
-        return filtered if dialect.mysql?
+      # A string constant holding a NUL: PostgreSQL text cannot hold one, so binding it raises,
+      # SQLite's parser stops reading the statement at it, and MySQL's LIKE stops reading a
+      # pattern at it.
+      private def refuse_nul_constants(node)
+        case node
+        when Plan::Expression then node.operands.each { |operand| refuse_nul_constants(operand) }
+        when Plan::Value then refuse_nul_value(node.value)
+        end
+      end
 
-        sql =
-          begin
-            filtered.sql
-          rescue ArgumentError => e
-            raise unless e.message.include?("null byte")
+      private def refuse_nul_value(value)
+        case value
+        when ::String
+          return unless value.include?("\0")
 
-            "\0"
-          end
-        return filtered unless sql.include?("\0")
-
-        raise UnsupportedOperatorError,
-          "Cannot translate a string constant holding a NUL character on #{dialect.database_type}"
+          raise UnsupportedOperatorError, "Cannot translate a string constant holding a NUL character"
+        when Array then value.each { |element| refuse_nul_value(element) }
+        when Hash then value.each { |key, element| [key, element].each { |part| refuse_nul_value(part) } }
+        end
       end
 
       # @api private

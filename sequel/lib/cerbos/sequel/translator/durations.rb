@@ -87,9 +87,9 @@ module Cerbos
           in [Values::Duration, Values::TimeSince]
             compare(operator, right.timestamp, shifted(now, -left.seconds))
           in [Values::ShiftedTimestamp, ::Time]
-            in_timestamp_range(left, compare(operator, left.timestamp, shifted(right, -left.seconds)))
+            in_timestamp_range(left, compare_instant(operator, left.timestamp, shifted(right, -left.seconds)))
           in [::Time, Values::ShiftedTimestamp]
-            in_timestamp_range(right, compare(operator, shifted(left, -right.seconds), right.timestamp))
+            in_timestamp_range(right, compare_instant(MIRRORED.fetch(operator), right.timestamp, shifted(left, -right.seconds)))
           else
             raise UnsupportedOperatorError,
               "#{operator} between #{describe(left)} and #{describe(right)}: a duration compares " \
@@ -116,6 +116,23 @@ module Cerbos
           return comparison if checks.empty?
 
           SqlSupport.case_node([[SqlSupport.and_node(checks), comparison]])
+        end
+
+        # A column against an instant moved past CEL's range, which no store can bind (MySQL
+        # rejects year 10000): every stored instant lies on one side of it, so the comparison is
+        # made against the range's end, which gives the same answer.
+        def compare_instant(operator, column, instant)
+          digits = Timestamps.current_bindable_digits
+          last = ::Time.at(TIMESTAMP_MAX).utc.floor(digits)
+          first = ::Time.at(TIMESTAMP_MIN).utc
+          if instant > last
+            return compare(%w[lt le ne].include?(operator) ? "le" : "gt", column, last)
+          end
+          if instant < first
+            return compare(%w[gt ge ne].include?(operator) ? "ge" : "lt", column, first)
+          end
+
+          compare(operator, column, instant)
         end
 
         def shifted(instant, seconds)

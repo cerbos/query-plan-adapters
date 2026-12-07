@@ -40,6 +40,10 @@ module Cerbos
           reject_collection(operator, left)
           reject_collection(operator, right)
           assert_timestamp_wrapped(left, right)
+          assert_no_bare_temporal_string(left, right)
+          if [left, right].any? { |side| cel_type(side) == :int }
+            [left, right].each { |side| int_operand(side) if side.is_a?(Numeric) && side.finite? }
+          end
           if [left, right].any? { |value| value.is_a?(Array) || value.is_a?(Hash) }
             return compare_list_literal(operator, left, right)
           end
@@ -118,6 +122,20 @@ module Cerbos
 
           raise UnsupportedOperatorError,
             "Raw temporal column comparison loses RFC-3339 string spelling; wrap both operands in timestamp()"
+        end
+
+        # A temporal column not wrapped in timestamp() is the RFC-3339 string the caller sent,
+        # in a spelling the column does not keep, so comparing it with a string literal is
+        # refused: the store would compare instants where CEL compares text.
+        def assert_no_bare_temporal_string(left, right)
+          [[left, right], [right, left]].each do |column, other|
+            next unless other.is_a?(::String) && TEMPORAL_COLUMN_TYPES.include?(column_type(column))
+            next if timestamp_operand?(column)
+
+            raise UnsupportedOperatorError,
+              "A temporal column compared with a string literal: CEL compares the RFC-3339 text the " \
+              "request carried, whose spelling the column does not keep; wrap both sides in timestamp()"
+          end
         end
 
         # A constant that is not an instant, or a node of a known type that did not go through

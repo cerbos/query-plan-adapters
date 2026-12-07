@@ -56,8 +56,8 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 102 / 114 |
-| adversarial | 521 / 621 |
+| extended | 104 / 120 |
+| adversarial | 577 / 710 |
 
 Every other case is refused with a `Cerbos::Sequel::Error`, which the harness asserts.
 [`conformance-ledger.json`](conformance-ledger.json) gives the reason for each. None is a known

@@ -12,7 +12,19 @@
   refused, since the plan carries it as a double. On PostgreSQL, int arithmetic runs in `bigint`.
 - `timestamp(x) ± duration` compared with an instant is UNKNOWN where the shift leaves CEL's
   timestamp range (years 1 to 9999). Before, a row near either end was granted.
-- A string constant holding a NUL is refused on PostgreSQL and SQLite instead of failing the query.
+- **Breaking:** a string constant holding a NUL is refused on every store. It failed the query on
+  PostgreSQL and SQLite.
+- An `upperAscii()`/`lowerAscii()` needle in an association on MySQL compared under the column's
+  case-folding collation and over-granted; it now compares byte for byte.
+- `x in []` (an empty arm of a ternary) is UNKNOWN where `x` is a missing attribute, not FALSE,
+  which over-granted under a negation.
+- A shifted timestamp compared with an instant past year 9999 no longer fails the query on MySQL.
+- **Breaking:** an int (int(), size(), int arithmetic) compared or computed with a whole number of
+  2^53 or more is refused: the plan carries it as a double, so the policy's int is not known.
+- **Breaking:** a temporal column not wrapped in `timestamp()` compared with a string literal is
+  refused. CEL compares the RFC-3339 text the request carried, which the column does not keep.
+- **Breaking:** `hierarchy()` with a delimiter read from a column raises `UnsupportedOperatorError`
+  instead of `InvalidPlanError`.
 
 ### Changed
 
