@@ -168,8 +168,12 @@ final class ArithmeticTranslator {
             Supplier<Predicate> zeroDivisor = divisor instanceof NumericOperand.Constant
                     ? () -> cb.conjunction()
                     : () -> cb.equal(sqlOf(divisor), 0.0);
-            Supplier<Predicate> zeroDividend = () -> cb.equal(sqlOf(dividend), 0.0);
-            Supplier<Predicate> positiveDividend = () -> cb.gt(sqlOf(dividend), 0.0);
+            Supplier<Predicate> zeroDividend = dividend instanceof NumericOperand.Constant dc
+                    ? () -> dc.value() == 0.0 ? cb.conjunction() : cb.disjunction()
+                    : () -> cb.equal(sqlOf(dividend), 0.0);
+            Supplier<Predicate> positiveDividend = dividend instanceof NumericOperand.Constant dc
+                    ? () -> dc.value() > 0.0 ? cb.conjunction() : cb.disjunction()
+                    : () -> cb.gt(sqlOf(dividend), 0.0);
 
             return tri.ternary(
                     zeroDivisor,

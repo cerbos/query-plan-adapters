@@ -312,6 +312,32 @@ final class MembershipTranslator {
     private static List<?> comparableTo(Path<?> element, List<?> nonNullValues) {
         return nonNullValues.stream()
                 .filter(v -> LeafTranslator.compatibleTypes(element.getJavaType(), v.getClass()))
+                .filter(v -> representable(element.getJavaType(), v))
                 .toList();
+    }
+
+    /** A number an integral column cannot hold (2.5, or past its range) never equals it. */
+    private static boolean representable(Class<?> type, Object v) {
+        if (!(v instanceof Number n)) {
+            return true;
+        }
+        double min;
+        double max;
+        if (Integer.class.equals(type) || int.class.equals(type)) {
+            min = Integer.MIN_VALUE;
+            max = Integer.MAX_VALUE;
+        } else if (Long.class.equals(type) || long.class.equals(type)) {
+            if (v instanceof Long) {
+                return true;
+            }
+            min = -0x1p63;
+            max = 0x1p63;
+            double d = n.doubleValue();
+            return d == Math.rint(d) && d >= min && d < max;
+        } else {
+            return true;
+        }
+        double d = n.doubleValue();
+        return d == Math.rint(d) && d >= min && d <= max;
     }
 }

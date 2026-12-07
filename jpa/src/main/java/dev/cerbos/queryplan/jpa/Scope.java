@@ -10,6 +10,8 @@ import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Path;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import jakarta.persistence.metamodel.Bindable;
 import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.PluralAttribute;
@@ -98,7 +100,8 @@ sealed interface Scope permits Scope.RootScope, Scope.LambdaScope {
                 return new RootScope(correlated, sub, rs.mapper());
             }
             LambdaScope ls = (LambdaScope) scope;
-            return new LambdaScope(correlated, sub, ls.relation(), ls.lambdaVar(), ls.outer());
+            return new LambdaScope(correlated, sub, ls.relation(), ls.lambdaVar(),
+                    correlateInto(ls.outer(), sub));
         }
         if (scope instanceof LambdaScope ls && ls.outer() != null) {
             return new LambdaScope(ls.from(), sub, ls.relation(), ls.lambdaVar(),
@@ -107,6 +110,27 @@ sealed interface Scope permits Scope.RootScope, Scope.LambdaScope {
         // An adapter invariant, not a plan refusal. ScopeTest pins the exception type.
         throw new IllegalArgumentException(
                 "Relation owner scope is not on the current resolution chain");
+    }
+
+    /** Correlates {@code scope}'s chain into {@code sub}, so a path off it joins inside {@code sub}. */
+    private static Scope correlateInto(Scope scope, AbstractQuery<?> sub) {
+        if (scope == null || !(sub instanceof Subquery<?> sq)) {
+            return scope;
+        }
+        if (scope instanceof RootScope rs) {
+            return new RootScope(correlate(sq, rs.from()), sub, rs.mapper());
+        }
+        LambdaScope ls = (LambdaScope) scope;
+        return new LambdaScope(correlate(sq, ls.from()), sub, ls.relation(), ls.lambdaVar(),
+                correlateInto(ls.outer(), sub));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static From<?, ?> correlate(Subquery<?> sub, From<?, ?> from) {
+        if (from instanceof Root<?> r) {
+            return sub.correlate(r);
+        }
+        return sub.correlate((Join<Object, Object>) from);
     }
 
     record RootScope(From<?, ?> from, AbstractQuery<?> parentQuery, Map<String, AttributeMapping> mapper)

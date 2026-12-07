@@ -314,6 +314,20 @@ final class PlanWalker {
             }
         }
         Operand listVar = Operand.newBuilder().setVariable(variable).build();
+        Operand equality = projectedEquality(listVar, field, elements, scope, variable);
+        if (equality == null || field == null) {
+            return equality;
+        }
+        // map() errors on an element whose field is missing, whatever the list compares to.
+        Operand read = Operand.newBuilder().setVariable(LIST_ELEMENT + "." + field).build();
+        Operand projectable = expression("all", listVar, expression("lambda",
+                expression("eq", read, read), Operand.newBuilder().setVariable(LIST_ELEMENT).build()));
+        return expression("if", projectable, equality,
+                Operand.newBuilder().setValue(Value.newBuilder().setBoolValue(false)).build());
+    }
+
+    private static Operand projectedEquality(Operand listVar, String field, List<Value> elements,
+                                             Scope scope, String variable) {
         Operand equality = expression("eq", expression("size", listVar), number(elements.size()));
         if (elements.size() == 1) {
             Operand element = Operand.newBuilder().setVariable(

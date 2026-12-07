@@ -8,6 +8,8 @@ package dev.cerbos.queryplan.jpa;
 import dev.cerbos.api.v1.engine.Engine.PlanResourcesFilter.Expression;
 import dev.cerbos.api.v1.engine.Engine.PlanResourcesFilter.Expression.Operand;
 
+import com.google.protobuf.Value;
+
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
@@ -46,12 +48,35 @@ final class LambdaSubstitution {
                 for (int i = 0; i < count; i++) {
                     rebuilt.setOperands(i, substitute(ops.get(i), varName, replace));
                 }
-                return Operand.newBuilder().setExpression(rebuilt).build();
+                Operand folded = foldStringMatch(rebuilt);
+                return folded != null ? folded : Operand.newBuilder().setExpression(rebuilt).build();
             }
             default -> {
                 return operand;
             }
         }
+    }
+
+    /** Substitution can leave {@code "ab".contains("a")}, which the planner would have folded. */
+    private static Operand foldStringMatch(Expression.Builder expr) {
+        StringMatch match = StringMatch.of(expr.getOperator());
+        if (match == null || expr.getOperandsCount() != 2
+                || !(stringValue(expr.getOperands(0)) instanceof String haystack)
+                || !(stringValue(expr.getOperands(1)) instanceof String needle)) {
+            return null;
+        }
+        boolean result = switch (match) {
+            case CONTAINS -> haystack.contains(needle);
+            case STARTS_WITH -> haystack.startsWith(needle);
+            case ENDS_WITH -> haystack.endsWith(needle);
+        };
+        return Operand.newBuilder().setValue(Value.newBuilder().setBoolValue(result)).build();
+    }
+
+    private static Object stringValue(Operand o) {
+        return o.getNodeCase() == Operand.NodeCase.VALUE
+                && o.getValue().getKindCase() == Value.KindCase.STRING_VALUE
+                ? o.getValue().getStringValue() : null;
     }
 
     private static boolean bindsVariable(Operand lambdaOperand, String varName) {
