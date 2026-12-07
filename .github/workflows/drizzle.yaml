@@ -7,6 +7,7 @@ on:
       - "conformance/**"
       - "demo/**"
       - ".github/workflows/drizzle.yaml"
+      - "tools/ci/**"
       - ".github/workflows/drizzle-publish.yaml"
       # The domain stress kit is run by hand and never gates CI (conformance/domains/README.md).
       - "!conformance/domains/**"
@@ -84,10 +85,20 @@ jobs:
         if: matrix.node-version == '22'
         run: npm run test:adversarial:mysql
 
-  # The peer range also admits drizzle 1.0, whose column types, PostgreSQL arrays and relations
-  # differ from 0.45 at runtime. The unit suite and the corpus run again against it, the corpus on
-  # every store with defineRelations() and on SQLite with the legacy relations().
-  drizzle-1:
+  # The other versions the peer range admits: the lowest of each line, and the newest 1.x
+  # prerelease, which is resolved at run time because npm's `latest` tag is still 0.45.
+  # drizzle-orm 1.0.0-rc.6 is ESM-only, which Jest loads through require(esm) from Node 24.9.
+  peer-range:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - drizzle: "0.44.0"
+            node-version: "22"
+          - drizzle: "1.0.0-rc.5"
+            node-version: "22"
+          - drizzle: newest
+            node-version: "24"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,19 +106,38 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: ${{ matrix.node-version }}
           cache: npm
           cache-dependency-path: |
             drizzle/package-lock.json
             drizzle/example/package-lock.json
 
       - run: npm install
-      - run: npm install --no-save drizzle-orm@1.0.0-rc.5
+
+      - name: Resolve drizzle-orm ${{ matrix.drizzle }}
+        id: version
+        env:
+          DRIZZLE: ${{ matrix.drizzle }}
+        run: |
+          if [[ "$DRIZZLE" == newest ]]; then
+            range="$(node -p 'require("./package.json").peerDependencies["drizzle-orm"].split("||").pop().trim()')"
+            DRIZZLE="$(npm view "drizzle-orm@$range" version --json | jq -r 'if type == "array" then .[-1] else . end')"
+          else
+            ../tools/ci/assert-peer-floor.sh drizzle-orm "$DRIZZLE"
+          fi
+          echo "version=$DRIZZLE" >> "$GITHUB_OUTPUT"
+
+      - name: Install drizzle-orm ${{ steps.version.outputs.version }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: npm install --no-save "drizzle-orm@$VERSION"
+
       - run: npm run typecheck
       - run: npm run test
       - name: Run conformance harness (SQLite)
         run: npm run test:adversarial
       - name: Run conformance harness (SQLite, legacy relations)
+        if: matrix.drizzle != '0.44.0'
         run: npm run test:adversarial
         env:
           QPA_DRIZZLE_RELATIONS: legacy

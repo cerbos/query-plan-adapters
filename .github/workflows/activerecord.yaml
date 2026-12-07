@@ -37,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         ruby-version: ["3.3", "3.4", "4.0"]
-        activerecord-version: ["8.0"]
+        activerecord-version: ["8.1"]
         # The conformance suite's store (ADAPTER_TEST_DB). Every suite runs on SQLite; the
         # PostgreSQL, MySQL and MariaDB legs run only the conformance suite.
         database: [sqlite]
@@ -50,10 +50,10 @@ jobs:
           # length, concatenation, cast targets) execute nowhere else. Each ActiveRecord end
           # renders its own SQL, so both run on both stores.
           - ruby-version: "4.0"
-            activerecord-version: "8.0"
+            activerecord-version: "8.1"
             database: postgres
           - ruby-version: "4.0"
-            activerecord-version: "8.0"
+            activerecord-version: "8.1"
             database: mysql
           - ruby-version: "3.3"
             activerecord-version: "7.1"
@@ -62,7 +62,7 @@ jobs:
             activerecord-version: "7.1"
             database: mysql
           - ruby-version: "4.0"
-            activerecord-version: "8.0"
+            activerecord-version: "8.1"
             database: mariadb
           - ruby-version: "3.3"
             activerecord-version: "7.1"
@@ -90,7 +90,7 @@ jobs:
       # POSTGRES_IMAGE, MYSQL_IMAGE and MARIADB_IMAGE; PostgreSQL under ICU en-US, MySQL and MariaDB
       # on their default collations).
       - name: Run the conformance suite (${{ matrix.database }})
-        if: (matrix.ruby-version == '4.0' && matrix.activerecord-version == '8.0') || matrix.activerecord-version == '7.1'
+        if: (matrix.ruby-version == '4.0' && matrix.activerecord-version == '8.1') || matrix.activerecord-version == '7.1'
         env:
           RUBY_VERSION: ${{ matrix.ruby-version }}
           ACTIVERECORD_VERSION: ${{ matrix.activerecord-version }}
@@ -98,11 +98,11 @@ jobs:
         run: ./scripts/test.sh spec/conformance_spec.rb
 
       - name: Lint
-        if: matrix.ruby-version == '4.0' && matrix.activerecord-version == '8.0' && matrix.database == 'sqlite'
+        if: matrix.ruby-version == '4.0' && matrix.activerecord-version == '8.1' && matrix.database == 'sqlite'
         run: ./scripts/lint.sh
 
       - name: Docs
-        if: matrix.ruby-version == '4.0' && matrix.activerecord-version == '8.0' && matrix.database == 'sqlite'
+        if: matrix.ruby-version == '4.0' && matrix.activerecord-version == '8.1' && matrix.database == 'sqlite'
         run: ./scripts/docs.sh
 
   # Keep this job in this workflow. Renovate automerges non-major bumps, and this job is the

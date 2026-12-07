@@ -24,7 +24,7 @@ end
 
 group :test do
   # The trailing `.0` pins each CI leg to one minor series. `~> 7.1` would resolve to 7.2.
-  gem "activerecord", "~> #{ENV.fetch("ACTIVERECORD_VERSION", "8.0")}.0"
+  gem "activerecord", "~> #{ENV.fetch("ACTIVERECORD_VERSION", "8.1")}.0"
   # The official Cerbos Ruby SDK. The adapter is tested against its output types.
   gem "cerbos", "~> 0.13"
   # The conformance suite's stores (ADAPTER_TEST_DB): mysql2 and pg are ActiveRecord's own

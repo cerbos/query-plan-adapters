@@ -30,7 +30,8 @@ repositories {
 
 // The ORM versions to build and test against, chosen by ADAPTER_TEST_ORM (or -Dadapter.test.orm).
 // `baseline` is the Hibernate 6.6 line; `next` is the next major (Hibernate 7), a test-only leg that
-// runs every suite again. An unknown value fails. spring-data/build.gradle.kts pairs each set with a
+// runs every suite again; `floor` is Hibernate 6.6.0, the lowest release README.md claims. An
+// unknown value fails. spring-data/build.gradle.kts pairs each set with a
 // Spring Data JPA version. `baseline` compiles against Jakarta Persistence 3.1, the version Hibernate
 // 6.6 implements, so the adapter cannot reach for 3.2-only API (README.md "Install").
 val ormVersionSets = mapOf(
@@ -41,6 +42,10 @@ val ormVersionSets = mapOf(
     "next" to mapOf(
         "jakartaPersistence" to "3.2.0",
         "hibernate" to "7.4.8.Final",
+    ),
+    "floor" to mapOf(
+        "jakartaPersistence" to "3.1.0",
+        "hibernate" to "6.6.0.Final",
     ),
 )
 val adapterTestOrm = System.getProperty("adapter.test.orm")

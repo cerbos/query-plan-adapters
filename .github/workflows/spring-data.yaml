@@ -43,11 +43,14 @@ jobs:
       fail-fast: false
       matrix:
         java-version: ["17", "21"]
-        # ORM version sets declared in build.gradle.kts. `next` is Hibernate 7 / Spring Data JPA 4.
-        orm: [baseline, next]
-        # The ORM leg only needs the baseline JDK.
+        # ORM version sets declared in build.gradle.kts. `next` is Hibernate 7 / Spring Data JPA 4;
+        # `floor` is Spring Data JPA 3.5.2 / Hibernate 6.6.0, the lowest releases README.md claims.
+        orm: [baseline, next, floor]
+        # The ORM legs only need the baseline JDK.
         exclude:
           - orm: next
+            java-version: "21"
+          - orm: floor
             java-version: "21"
     runs-on: ubuntu-latest
     steps:

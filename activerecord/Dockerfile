@@ -5,7 +5,7 @@ ARG RUBY_VERSION=4.0
 FROM ruby:${RUBY_VERSION}-slim-bookworm
 
 # CI sets this to each end of the gemspec's range. The default is fine locally.
-ARG ACTIVERECORD_VERSION=8.0
+ARG ACTIVERECORD_VERSION=8.1
 ENV ACTIVERECORD_VERSION=${ACTIVERECORD_VERSION}
 
 # libpq-dev and default-libmysqlclient-dev build the pg and mysql2 gems, for the conformance

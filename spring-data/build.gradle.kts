@@ -30,7 +30,8 @@ repositories {
 
 // The ORM versions to build and test against, chosen by ADAPTER_TEST_ORM (or -Dadapter.test.orm).
 // `baseline` is the Hibernate 6.6 line; `next` is the next major (Hibernate 7 / Spring Data JPA 4),
-// a test-only leg that runs every suite again. An unknown value fails. Keep the Hibernate and
+// a test-only leg that runs every suite again; `floor` is Spring Data JPA 3.5.2, the consumer floor
+// below. An unknown value fails. Keep the Hibernate and
 // Jakarta Persistence versions equal to jpa/build.gradle.kts's.
 val ormVersionSets = mapOf(
     "baseline" to mapOf(
@@ -42,6 +43,11 @@ val ormVersionSets = mapOf(
         "springDataJpa" to "4.1.1",
         "jakartaPersistence" to "3.2.0",
         "hibernate" to "7.4.8.Final",
+    ),
+    "floor" to mapOf(
+        "springDataJpa" to "3.5.2",
+        "jakartaPersistence" to "3.1.0",
+        "hibernate" to "6.6.0.Final",
     ),
 )
 val adapterTestOrm = System.getProperty("adapter.test.orm")
@@ -61,8 +67,8 @@ dependencies {
     implementation("com.google.protobuf:protobuf-java:4.36.2")
     // The consumer brings Spring Data JPA, Jakarta Persistence and Hibernate, so they stay out of
     // the published POM. The consumer floor is spring-data-jpa 3.5.2, for
-    // `Specification.unrestricted()`; nothing tests that version, so re-check it when the adapter
-    // starts using new API (it is also stated in README.md "Install" and on of()).
+    // `Specification.unrestricted()`; the `floor` set tests it (also stated in README.md "Install"
+    // and on of()).
     // These follow the selected ORM set so the `next` leg also compiles against Spring Data JPA 4.
     compileOnly("org.springframework.data:spring-data-jpa:${orm["springDataJpa"]}")
     compileOnly("jakarta.persistence:jakarta.persistence-api:${orm["jakartaPersistence"]}")
