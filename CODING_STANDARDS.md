@@ -44,10 +44,9 @@ Three kinds of material live only there, and they are not equal:
 3. **A corpus gap wearing a unit test**: policy-reachable, and the corpus simply does not carry it
    yet. This one is a **bridge, not a home**: a shape parked here is asked of one adapter and none
    of the others, which is the condition every bug this repository exists to stop was living in.
-   Each instance says at the test that it is a corpus gap, names the issue tracking the port
-   ([#668](https://github.com/cerbos/query-plan-adapters/issues/668)), and is deleted when the case
-   lands. `ElasticsearchQueryPlanAdapterTest` and `JpaQueryPlanAdapterTest` are the worked
-   examples: a `KIND 3` banner over the block and a `Corpus gap.` lead on every test under it.
+   Each instance says at the test that it is a corpus gap, names the CEL the missing case would
+   carry, and is deleted when the case lands. exposed's `ColumnTypeGuardTest` is the worked
+   example: a `KIND 3` banner over the block and a `Corpus gap.` lead on every test under it.
 
 ## The conformance corpus and its harnesses
 

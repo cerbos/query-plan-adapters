@@ -121,10 +121,10 @@ class ComparisonTimestampTest {
     fun `a timestamp() pair is refused when EITHER column does not pin an absolute instant`() {
         // Corpus gap for the TEXT row. CEL: `timestamp(R.attr.createdBy) < timestamp(R.attr.createdAt)`
         // — the corpus already maps `createdBy` to a varchar and wraps it in `timestamp()`
-        // (`p-timestamp`), but only ever against a constant, so the PAIR is an action waiting to be
-        // written ([#414](https://github.com/cerbos/query-plan-adapters/issues/414)). The local
-        // date-time and date rows beside it are KIND 2 — the corpus maps no column of either type,
-        // so they have no action to become and stay when the text one is ported.
+        // (`cast/timestamp/malformed-string`), but only ever against a constant, so the PAIR
+        // is a case waiting to be written. The local date-time and date rows beside it are KIND 2 —
+        // the corpus maps no column of either type, so they have no case to become and stay when
+        // the text one is ported.
         //
         // All three carry no zone, so the reading they hold could mean any instant, and the pair is
         // refused on whichever side the ambiguous column lands.

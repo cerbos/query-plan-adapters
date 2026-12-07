@@ -18,8 +18,7 @@ import org.junit.jupiter.api.assertThrows
  * KIND 2 — a caller-supplied argument the corpus structurally cannot vary, and therefore permanent.
  * `actions.json` classifies every action against ONE `Options` per adapter, and `maxMacroDepth` is
  * an `Options` value, so nothing in `conformance/` asks what it bounds however many actions are
- * added. Nothing here is waiting on
- * [#414](https://github.com/cerbos/query-plan-adapters/issues/414).
+ * added.
  */
 class ReviewMacroDepthTest {
 
