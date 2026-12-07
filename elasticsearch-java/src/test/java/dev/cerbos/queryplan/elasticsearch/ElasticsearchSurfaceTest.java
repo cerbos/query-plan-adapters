@@ -447,14 +447,15 @@ class ElasticsearchSurfaceTest {
     /**
      * A null element in a flat array is not indexed: {@code ["a", null]} behaves like
      * {@code ["a"]}, and {@code exists} does not see {@code [null]}. CEL does see the element, so
-     * null membership is refused.
+     * null membership is refused. A term query matches any element, where CEL's
+     * {@code tagNames == "a"} compares the whole list, so that comparison is refused too.
      */
     @Test
     void aNullElementInAFlatArrayIsSelectableByNoEmittedQuery() throws Exception {
         Map<String, Object> present = clauseFor(nonEmpty(TAG_NAMES), FLAT_ARRAY_OPTIONS);
-        Map<String, Object> holdsA = clauseFor(
-                expression("eq", variable(TAG_NAMES), string("a")), FLAT_ARRAY_OPTIONS);
-        assertEquals(Map.of("term", Map.of("tagNames", Map.of("value", "a"))), holdsA);
+        Map<String, Object> holdsA = Map.of("term", Map.of("tagNames", Map.of("value", "a")));
+        assertRefused(expression("eq", variable(TAG_NAMES), string("a")), FLAT_ARRAY_OPTIONS,
+                UnsupportedPlanShapeException.class, "reads the collection 'tagNames' as a scalar");
 
         assertEquals(List.of("no-null", "null-element"),
                 search(SEMANTIC_SAFETY_INDEX, inScenario("flat-null", present)));

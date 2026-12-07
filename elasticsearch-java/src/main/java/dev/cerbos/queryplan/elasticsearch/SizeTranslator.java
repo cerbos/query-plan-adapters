@@ -238,6 +238,10 @@ final class SizeTranslator {
         if (value == null || !Double.isFinite(value)) {
             throw unsupported("size comparison requires a finite numeric value");
         }
+        if (value == Math.rint(value) && Math.abs(value) >= 0x1p53) {
+            throw unsupported("size() compared with " + value + ", a whole number at or past 2^53: "
+                    + "the plan carries it as a double, so the integer the policy wrote is lost");
+        }
         return new SizeComparison(sizeExpression, normalizedOperator, value);
     }
 }

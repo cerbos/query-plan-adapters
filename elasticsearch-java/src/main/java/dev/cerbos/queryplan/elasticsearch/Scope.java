@@ -5,7 +5,9 @@
 
 package dev.cerbos.queryplan.elasticsearch;
 
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Resolves a plan variable to an Elasticsearch field. At the top level the caller's field map is
@@ -39,10 +41,27 @@ sealed interface Scope permits Scope.Root, Scope.Lambda {
     }
 
     /** A lambda body: {@code <lambdaVariable>.<suffix>} maps to {@code <nestedPath>.<suffix>}. */
-    record Lambda(String nestedPath, String lambdaVariable) implements Scope {
+    record Lambda(String nestedPath, String lambdaVariable, Set<String> outerVariables) implements Scope {
+
+        /** The scope of a macro over {@code nestedPath} entered from {@code enclosing}. */
+        static Lambda within(Scope enclosing, String nestedPath, String lambdaVariable) {
+            Set<String> outer = new HashSet<>();
+            if (enclosing instanceof Lambda parent) {
+                outer.addAll(parent.outerVariables());
+                outer.add(parent.lambdaVariable());
+            }
+            return new Lambda(nestedPath, lambdaVariable, Set.copyOf(outer));
+        }
+
         @Override
         public String field(String variable) {
             String prefix = lambdaVariable + ".";
+            int dot = variable.indexOf('.');
+            if (!variable.startsWith(prefix) && dot > 0 && outerVariables.contains(variable.substring(0, dot))) {
+                throw Refusals.unsupported("Variable '" + variable + "' inside the lambda over "
+                        + nestedPath + " reads an enclosing macro's element: a nested query sees "
+                        + "only its own element's fields");
+            }
             if (!variable.startsWith(prefix) && variable.startsWith("request.")) {
                 throw Refusals.unsupported("Variable '" + variable + "' inside the lambda over "
                         + nestedPath + " reads outside the element: a nested query sees only "

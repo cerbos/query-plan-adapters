@@ -149,9 +149,16 @@ final class Corpus {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record LedgerEntry(String status, String reason, String issue, List<String> pdp) {}
 
+    private static final JsonNode LEDGER_FILE =
+            read(Path.of(System.getProperty("user.dir"), "conformance-ledger.json"));
+
     static final Map<String, LedgerEntry> LEDGER = JSON.convertValue(
-            read(Path.of(System.getProperty("user.dir"), "conformance-ledger.json")).get("cases"),
-            new TypeReference<LinkedHashMap<String, LedgerEntry>>() {});
+            LEDGER_FILE.get("cases"), new TypeReference<LinkedHashMap<String, LedgerEntry>>() {});
+
+    /** The store capabilities the ledger lacks; a seed requiring one is not indexed. */
+    static final Set<String> LACKS = LEDGER_FILE.has("lacks")
+            ? JSON.convertValue(LEDGER_FILE.get("lacks"), new TypeReference<Map<String, Object>>() {}).keySet()
+            : Set.of();
 
     /** The ledger entry for a case under one PDP tag, or null. */
     static LedgerEntry ledgerEntry(String caseId, String tag) {
@@ -183,6 +190,8 @@ final class Corpus {
             Map.entry("request.resource.attr.coOwner", "coOwner"),
             Map.entry("request.resource.attr.scope", "scope"),
             Map.entry("request.resource.attr.obj.inner", "obj.inner"),
+            // No document carries it: the corpus reads it only as a key absent from the map.
+            Map.entry("request.resource.attr.obj.aString", "obj.aString"),
             Map.entry("request.resource.attr.tags", "tags"),
             Map.entry("request.resource.attr.tagNames", "tagNames"),
             // Flat number and boolean arrays, like tagNames.
@@ -191,6 +200,8 @@ final class Corpus {
             Map.entry("request.resource.attr.categories", "categories"),
             Map.entry("request.resource.attr.mainCategory.subCategories", "mainCategory.subCategories"),
             Map.entry("request.resource.attr.mainCategory.subNames", "mainCategory.subNames"),
+            Map.entry("request.resource.attr.mainCategory.name", "mainCategory.name"),
+            Map.entry("request.resource.attr.categories.name", "categories.name"),
             // The corpus's to-one relation, indexed as plain objects because
             // Elasticsearch has no join.
             // The whole parent, an object in the index: only the `collection/exists/*map-keys`
@@ -200,6 +211,7 @@ final class Corpus {
             Map.entry("request.resource.attr.parent.aString", "parent.aString"),
             Map.entry("request.resource.attr.parent.aNumber", "parent.aNumber"),
             Map.entry("request.resource.attr.parent.aOptionalString", "parent.aOptionalString"),
+            Map.entry("request.resource.attr.parent.inner", "parent.inner"),
             Map.entry("request.resource.attr.parent.inner.aBool", "parent.inner.aBool"),
             Map.entry("request.resource.attr.parent.inner.aString", "parent.inner.aString"),
             Map.entry("request.resource.attr.parent.inner.aNumber", "parent.inner.aNumber"),
@@ -208,6 +220,7 @@ final class Corpus {
             Map.entry("request.resource.attr.peer.aString", "peer.aString"),
             Map.entry("request.resource.attr.peer.aNumber", "peer.aNumber"),
             Map.entry("request.resource.attr.peer.aOptionalString", "peer.aOptionalString"),
+            Map.entry("request.resource.attr.stepParent", "stepParent"),
             Map.entry("request.resource.attr.stepParent.aBool", "stepParent.aBool"),
             Map.entry("request.resource.attr.stepParent.aString", "stepParent.aString"),
             Map.entry("request.resource.attr.stepParent.aNumber", "stepParent.aNumber"),
@@ -261,6 +274,8 @@ final class Corpus {
         types.put("owner", string);
         types.put("coOwner", string);
         types.put("obj.inner", string);
+        types.put("obj.aString", string);
+        types.put("mainCategory.name", string);
         types.put("tagNames", string);
         types.put("aNumberList", number);
         types.put("aBoolList", bool);

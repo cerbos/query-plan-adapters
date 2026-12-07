@@ -145,7 +145,7 @@ final class CollectionTranslator {
 
         // Only positive exists and negated all reach here. Either way a document matches when
         // one nested element satisfies the body under this polarity.
-        Scope element = new Scope.Lambda(esField, lambda.variable());
+        Scope element = Scope.Lambda.within(scope, esField, lambda.variable());
         return Queries.nestedQuery(esField, walker.operand(lambda.body(), element, polarity));
     }
 
@@ -579,7 +579,7 @@ final class CollectionTranslator {
         if (lambda.body().getNodeCase() != Operand.NodeCase.VARIABLE) {
             throw unsupported("map lambda body must be a simple variable projection");
         }
-        String nestedField = new Scope.Lambda(esField, lambda.variable())
+        String nestedField = new Scope.Lambda(esField, lambda.variable(), Set.of())
                 .field(lambda.body().getVariable());
 
         if (valuesOperand.getNodeCase() != Operand.NodeCase.VALUE) {

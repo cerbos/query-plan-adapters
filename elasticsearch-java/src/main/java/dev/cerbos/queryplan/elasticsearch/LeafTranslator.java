@@ -103,6 +103,11 @@ final class LeafTranslator {
                             + "collection from an empty collection in Elasticsearch");
         }
         rejectNonScalarOperand(normalizedOperator, value, variableFirst);
+        if (variableFirst && comparison.variable().startsWith("request.") && (SCALAR_OPERAND_OPERATORS.contains(normalizedOperator) || "in".equals(normalizedOperator))
+                && (options.collectionFields().contains(field) || options.nestedPaths().contains(field))) {
+            throw unsupported(normalizedOperator + " reads the collection '" + field + "' as a scalar: a "
+                    + "term or range query matches any element, where CEL compares the whole list");
+        }
         if (value == null) {
             return nullLeafQuery(normalizedOperator, field, variableFirst, whenTrue);
         }
@@ -720,6 +725,11 @@ final class LeafTranslator {
      */
     private ScalarType declaredType(String field, String operator) {
         ScalarType type = options.scalarTypes().get(field);
+        if (type == null && isObjectPath(field)) {
+            throw unsupported(operator + " compares the object '" + field + "' with a scalar: an "
+                    + "object is not a term, and CEL's comparison of a map with a scalar is not a "
+                    + "field query");
+        }
         if (type == null) {
             throw unmapped("Field '" + field + "' has no declared scalar type: " + operator
                     + " lowers to a term or range query, and Elasticsearch coerces the query term "

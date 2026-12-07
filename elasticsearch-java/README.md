@@ -247,7 +247,8 @@ zero" is a query, the emptiness spellings `> 0`, `>= 1`, `!= 0` (count on either
 negations where the polarity is safe: Elasticsearch does not index an empty array, so "zero alone"
 and "every one" would match a missing collection, which CEL errors on. Any other threshold throws.
 A flat array holding only nulls (`[null]`) has size 1 in CEL but indexes nothing, so `exists` denies
-it: the non-empty check fails closed on such a document.
+it: the non-empty check fails closed on such a document, and the ledger lacks `null-element`.
+A count compared with a whole number at or past 2^53 is refused too.
 
 Over a field declared `STRING` in `scalarTypes`, zero is a `term` on the empty string, which
 Elasticsearch indexes, so all four answers translate: `size(s) > 0` is `exists` + `bool.must_not`
@@ -494,6 +495,8 @@ would change the security and performance profile of every filter.
   `timeSince()`, which is measured from the PDP's request time the plan does not carry
 - counts other than emptiness, and a string length other than zero; `size()` over an undeclared
   field; collection-empty checks
+- a collection or object field compared with a scalar (`R.attr.tagNames == "a"`): CEL compares the
+  whole value, where a `term` matches any element
 - ordered array indexing (`R.attr.tagNames[0] == "public"`) — a `term` matches any position
 - positive `all` and negated `exists` over a document collection; negated membership in, or
   negated `hasIntersection` over, a document collection
@@ -508,15 +511,15 @@ would change the security and performance profile of every filter.
 ## Conformance contract
 
 The adapter is proved against the shared [conformance corpus](../conformance/README.md): the harness
-indexes the corpus's 44 seed documents in a real Elasticsearch, translates every plan recorded from the
+indexes 57 of the corpus's 58 seed documents (all but `o4`, which requires `null-element`) in a real Elasticsearch, translates every plan recorded from the
 pinned PDPs, runs the query, and compares the returned ids with the ones `check()` allowed. Against
 the current PDP (0.58.0), where the total is every golden case in the tier:
 
 | Tier | Passed / total |
 | --- | --- |
 | core | 31 / 32 |
-| extended | 53 / 114 |
-| adversarial | 233 / 621 |
+| extended | 53 / 120 |
+| adversarial | 250 / 710 |
 
 Every case that does not pass is either refused with `UnsupportedPlanShapeException`, never answered
 with a wrong filter, or skipped as a planner divergence. The refused shapes are those in
