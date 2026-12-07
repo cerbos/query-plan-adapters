@@ -36,6 +36,7 @@ export function handleHasOperator(
   }
 
   const fieldRef = resolveFieldReference(operand.name, context);
+  assertMappedPresence(operand.name, fieldRef);
   const relations = fieldRef.relations ?? [];
 
   if (relations.some((relation) => relation.type === "many")) {
@@ -88,10 +89,28 @@ export function constantPresence(
   }
 
   const fieldRef = resolveFieldReference(operand.name, context);
+  assertMappedPresence(operand.name, fieldRef);
 
   if ((fieldRef.relations ?? []).length > 0) return undefined;
 
   return presenceFollowsColumn(operand.name, fieldRef, context) ? undefined : { value: true };
+}
+
+/**
+ * An attribute with no mapping resolves to a field named after the whole reference, which no
+ * model has. A comparison on it fails in Prisma, but a presence test emits no field at all, so
+ * it would read as present on every row.
+ */
+function assertMappedPresence(
+  reference: string,
+  fieldRef: ReturnType<typeof resolveFieldReference>
+): void {
+  if ((fieldRef.relations ?? []).length === 0 && fieldRef.path[0] === reference) {
+    throw new UnsupportedQueryPlanError(
+      `Cannot translate has(${reference}): the attribute is not mapped to a field, so no ` +
+        "column says whether it is present"
+    );
+  }
 }
 
 /** Whether a NULL column means the key is absent, rather than sent as an explicit null. */

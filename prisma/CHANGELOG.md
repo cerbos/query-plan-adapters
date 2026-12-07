@@ -6,6 +6,16 @@
 
 - **Breaking:** the `@cerbos/core` peer range is `^0.33.0`; 0.32 is dropped. No CI job ran 0.32, and every current `@cerbos/http` and `@cerbos/grpc` release depends on `@cerbos/core` 0.33, a copy the adapter must share.
 
+- Fixed an over-grant: an `Int` column `in` a list holding a fraction (`aNumber in [2.5, 5.0]`) matched the truncated value, because Prisma binds list members to the column type. Each fractional member is now an exact bracket that no integer satisfies.
+
+- Fixed an over-grant: a lambda body that reads an enclosing element or a column of the row (`categories.exists(c, c.subCategories.exists(s, c.name == "x"))`) read that field from the iterated element. Such a reference is now refused with `UnsupportedQueryPlanError` unless the existing hoisting rewrites move it out of the lambda; before, the shapes it did not move either over-granted or failed in Prisma.
+
+- Fixed an over-grant: a negated comparison on a column read through a to-many relation mapped as a dotted object (`!(mainCategory.name == "x")`) returned rows with no related row, which CEL denies. The relation is now required outside the negation.
+
+- Fixed an over-grant: `has()` on an attribute with no mapping (`has(R.attr.foo)`) matched every row under `nullAttributeRepresentation: "explicit"`. It is now refused with `UnsupportedQueryPlanError`.
+
+- `int(x) == k` (and `!=`) with `|k|` at or past 2^53 is now refused with `UnsupportedQueryPlanError`: the plan carries every number as a double, so the int literal the policy wrote is not known. Before, `int(x) == 9007199254740993` matched 9007199254740992.
+
 ## v6.0.2
 
 ### Changed

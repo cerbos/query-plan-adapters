@@ -8,6 +8,7 @@ import {
   assertStringField,
   buildComparisonFilter,
   buildFieldFilter,
+  buildImpossibleFilter,
   buildMembershipFilter,
   rejectConstantFalse,
 } from "./fields";
@@ -327,7 +328,10 @@ function tryHandleUpperAsciiComparison(
     }
   }
 
-  const filter = buildFieldFilter(fieldRef, "in", spellings);
+  const filter =
+    spellings.length === 0
+      ? buildImpossibleFilter(fieldRef)
+      : buildFieldFilter(fieldRef, "in", spellings);
 
   return operator === "eq" ? filter : { NOT: filter };
 }

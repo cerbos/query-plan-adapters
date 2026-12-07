@@ -15,6 +15,7 @@ import { rewriteTemporalComparison } from "./timestamp";
 import { COMPARISON_OPERATORS, isNamedOperand, isOperatorOperand, isValueOperand } from "./plan";
 import type { NamedOperand, OperatorOperand } from "./plan";
 import { isBoolean, isNumber, isString, pair, triple, typeofValue } from "./narrowing";
+import { UnsupportedQueryPlanError } from "./errors";
 
 /**
  * The CEL type an operand is known to have. Numbers are one family: CEL's heterogeneous equality
@@ -414,6 +415,13 @@ function rewriteCastComparison(
   }
 
   if (cast.operator === "int" && type === "number" && isNumber(value)) {
+    if (Math.abs(value) >= 2 ** 53) {
+      throw new UnsupportedQueryPlanError(
+        `int() compared with ${value}: the plan carries every number as a double, which cannot ` +
+          "hold the int literal exactly from 2^53"
+      );
+    }
+
     if ((operator === "eq") !== positive) return undefined;
 
     if (!Number.isInteger(value)) return unmatched;

@@ -92,11 +92,14 @@ function firstStringPastPrefix(prefix: string): string | undefined {
   return undefined;
 }
 
-/** A filter no row satisfies, spelled on a column the model is known to have. */
+/**
+ * A filter no row satisfies, spelled on a string column so that a NULL stays UNKNOWN under
+ * negation: Prisma renders `in: []` as a constant false that reads no column.
+ */
 export function buildImpossibleFilter(
   fieldRef: ResolvedFieldReference
 ): PrismaFilter {
-  return buildFieldFilter(fieldRef, "in", []);
+  return buildFieldFilter(fieldRef, "lt", "");
 }
 
 function buildDirectOrInLeaf(
@@ -113,6 +116,27 @@ function buildDirectOrInLeaf(
   }
 
   return { [fieldName]: { in: values } };
+}
+
+/**
+ * `field IN values`, with each fractional member spelled as an equality bracket: Prisma binds a
+ * filter value to the column's type, so on an Int column `in: [2.5]` matches 2.
+ */
+function buildMembershipLeaf(fieldRef: ResolvedFieldReference, values: Value[]): PrismaFilter {
+  const fractional = values.filter(
+    (value): value is number => isNumber(value) && !Number.isInteger(value)
+  );
+
+  if (fractional.length === 0) return buildDirectOrInLeaf(fieldRef, values);
+  const fieldName = getLeafField(fieldRef.path);
+  const rest = values.filter((value) => !(isNumber(value) && !Number.isInteger(value)));
+
+  const leaves = [
+    ...(rest.length > 0 ? [buildDirectOrInLeaf(fieldRef, rest)] : []),
+    ...fractional.map((value) => fractionalBracket(fieldName, "eq", value)!),
+  ];
+
+  return leaves.length === 1 ? leaves[0]! : { OR: leaves };
 }
 
 /**
@@ -209,7 +233,7 @@ export function buildMembershipFilter(
     // dropped by `{ in: [...] }` under BOTH polarities, while CEL compares a null VALUE against
     // each element and gets a definite false, so its negation is TRUE. With a null element the
     // `[null]` disjunct below already settles it.
-    const leaf = buildDirectOrInLeaf(fieldRef, nonNullValues);
+    const leaf = buildMembershipLeaf(fieldRef, nonNullValues);
     filters.push(
       carriesNull || !isExplicitNullReference(fieldRef)
         ? wrapInRelations(fieldRef.relations, leaf)

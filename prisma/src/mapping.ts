@@ -440,12 +440,15 @@ export function enterLambdaScope(
       return fieldConfig;
     }
 
-    // Keys not referencing the collection element resolve through the enclosing mapper.
-    if (isFunction(fullMapper)) {
-      return fullMapper(key);
+    if (key === variableName) {
+      return { field: key };
     }
 
-    return fullMapper[key] || { field: key };
+    throw new UnsupportedQueryPlanError(
+      `${key} inside a lambda over ${collectionPath}: a Prisma relation filter reads only the ` +
+        `fields of the element it iterates, so a column of the row or of an enclosing element ` +
+        "would be read from the element instead"
+    );
   };
 
   return { ...scopedContext, mapper: scopedMapper };
