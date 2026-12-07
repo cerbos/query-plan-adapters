@@ -35,6 +35,7 @@ RESOURCE_ID = "request.resource.id"
 
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
+_EXACT_INT = 2**53
 _CEL_TS_MIN = -62135596800 * 10**9
 _CEL_TS_MAX = 253402300799 * 10**9 + 999999999
 
@@ -50,7 +51,8 @@ class Op:
     ``map``, ``timestamp``, ``duration``, ``hierarchy``, or ``tsattr`` (a datetime column
     standing for an attribute CEL reads as an RFC 3339 string). ``err`` is None when a
     null ``expr`` always means an error. ``depth`` is the lambda nesting the expression is
-    valid at: 0 for the frame's own columns.
+    valid at: 0 for the frame's own columns. ``nanos`` is a shifted timestamp's Int128 epoch
+    nanoseconds, exact past the range a nanosecond Datetime holds, where ``expr`` is null.
     """
 
     expr: pl.Expr | None
@@ -65,6 +67,7 @@ class Op:
     delimiter: str | None = None
     unit: str | None = None
     intlike: bool = False
+    nanos: pl.Expr | None = None
 
     @property
     def is_const(self) -> bool:
@@ -104,7 +107,7 @@ def _error(op: Op) -> pl.Expr:
     if op.is_const:
         return pl.lit(False)
     if op.err is None:
-        return op.expr.is_null()
+        return (op.expr if op.nanos is None else op.nanos).is_null()
     return op.err.fill_null(True)
 
 
@@ -134,6 +137,13 @@ def _guard(result: pl.Expr, *ops: Op) -> pl.Expr:
     if any_error is None:
         return result
     return pl.when(any_error).then(None).otherwise(result)
+
+
+def _epoch_nanos(op: Op) -> pl.Expr:
+    if op.nanos is not None:
+        return op.nanos
+    assert op.expr is not None
+    return op.expr.cast(pl.Datetime("ns", "UTC")).dt.epoch("ns").cast(pl.Int128)
 
 
 def _strict(op: Op) -> Op:
@@ -177,6 +187,14 @@ def _integral_const(op: Op) -> bool:
     if isinstance(value, int):
         return True
     return isinstance(value, float) and math.isfinite(value) and value.is_integer()
+
+
+def _exact_int(op: Op) -> None:
+    if abs(op.const) >= _EXACT_INT:
+        raise _refuse(
+            f"An int beside the constant {op.const}: the plan carries numbers as doubles, "
+            "which cannot hold the int literal the policy wrote from 2^53"
+        )
 
 
 def _parse_timestamp(text: str) -> int | None:
@@ -588,6 +606,7 @@ class Translator:
             if op.kind == "int":
                 return op
             if op.is_const and _integral_const(op):
+                _exact_int(op)
                 return replace(
                     op,
                     expr=pl.lit(int(op.const), dtype=pl.Int64),
@@ -615,19 +634,11 @@ class Translator:
         assert a.expr is not None and b.expr is not None
         if a.kind == "int" and b.kind == "int":
             return a.expr, b.expr, None
-        if (
-            a.kind == "int"
-            and b.intlike
-            and b.is_const
-            and _INT64_MIN <= b.const <= _INT64_MAX
-        ):
+        if a.kind == "int" and b.is_const and _integral_const(b):
+            _exact_int(b)
             return a.expr, pl.lit(int(b.const), dtype=pl.Int64), None
-        if (
-            b.kind == "int"
-            and a.intlike
-            and a.is_const
-            and _INT64_MIN <= a.const <= _INT64_MAX
-        ):
+        if b.kind == "int" and a.is_const and _integral_const(a):
+            _exact_int(a)
             return pl.lit(int(a.const), dtype=pl.Int64), b.expr, None
         if a.kind == "int" or b.kind == "int":
             flip = b.kind == "int"
@@ -660,6 +671,8 @@ class Translator:
 
     def _same_unit(self, a: Op, b: Op) -> tuple[pl.Expr, pl.Expr]:
         assert a.expr is not None and b.expr is not None
+        if a.nanos is not None or b.nanos is not None:
+            return _epoch_nanos(a), _epoch_nanos(b)
         return a.expr.cast(pl.Datetime("ns", "UTC")), b.expr.cast(
             pl.Datetime("ns", "UTC")
         )
@@ -870,7 +883,7 @@ class Translator:
 
     def _shift(self, ts: Op, dur: Op, sign: int) -> Op:
         assert ts.expr is not None and dur.expr is not None
-        base = ts.expr.cast(pl.Datetime("ns", "UTC")).dt.epoch("ns").cast(pl.Int128)
+        base = _epoch_nanos(ts)
         delta = dur.expr.cast(pl.Duration("ns")).dt.total_nanoseconds().cast(pl.Int128)
         wide = base + delta * sign
         checked = (
@@ -878,13 +891,21 @@ class Translator:
             .then(None)
             .otherwise(wide)
         )
-        expr = checked.cast(pl.Int64).cast(pl.Datetime("ns", "UTC"))
+        held = (wide >= _INT64_MIN) & (wide <= _INT64_MAX)
+        expr = (
+            pl.when(held)
+            .then(checked)
+            .otherwise(None)
+            .cast(pl.Int64)
+            .cast(pl.Datetime("ns", "UTC"))
+        )
         return Op(
             expr,
             "timestamp",
             pl.Datetime("ns", "UTC"),
             depth=_depth(ts, dur),
             unit="ns",
+            nanos=checked,
         )
 
     def _duration_sum(self, a: Op, b: Op, sign: int) -> Op:
@@ -943,7 +964,8 @@ class Translator:
             return _const_null_bool()
         a, b = pair
         assert a.expr is not None and b.expr is not None
-        return _bool(a.expr.str.contains(b.expr, literal=True), a, b)
+        haystack = _per_element(a.expr) if a.depth < b.depth else a.expr
+        return _bool(haystack.str.contains(b.expr, literal=True), a, b)
 
     def _op_matches(self, node: Expr, env, depth) -> Op:
         pair = self._strings(node, env, depth)
@@ -1400,7 +1422,11 @@ class Translator:
                     else pl.lit(False),
                     needle,
                 )
-            fast = self._member_constants(needle, haystack.items)
+            fast = (
+                self._member_constants(needle, haystack.items)
+                if needle.depth == depth
+                else None
+            )
             if fast is not None:
                 return fast
             tests = [self.equals(needle, item) for item in haystack.items]

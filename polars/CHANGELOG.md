@@ -10,3 +10,18 @@
   Polars 2.2+.
 - `"key" in m` over a struct column translates as `has(m.key)`, and `== null` / `!= null` on a
   `Datetime` column translate instead of raising `UnsupportedPlanError`.
+
+### Fixed
+
+- A lambda body testing a resource column against a literal list, such as
+  `R.attr.tags.all(t, R.attr.aString in ["a", "b"])`, no longer fails the query with a Polars
+  `ShapeError` on a row whose list is empty.
+- A lambda body testing whether a resource column contains the element, such as
+  `R.attr.tags.exists(t, R.attr.aString.contains(t.name))`, no longer fails the query with a Polars
+  `ShapeError` when a row with an empty list has a null column.
+- An int beside a whole constant of 2^53 or more, such as `int(R.attr.aString) == 9007199254740992`,
+  raises `UnsupportedPlanError`: the plan carries numbers as doubles, which cannot hold the int
+  literal the policy wrote. A constant past int64 raised Polars' `InvalidOperationError` before.
+- A timestamp shifted by a duration past what a nanosecond `Datetime` holds (after 2262 or before
+  1677), such as `timestamp(R.attr.createdAt) + duration("2562047h")`, compares exactly instead of
+  failing the query with Polars' `InvalidOperationError`.

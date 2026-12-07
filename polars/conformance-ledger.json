@@ -37,6 +37,10 @@
       "status": "unsupported",
       "reason": "double() of a string is not translated: Go's ParseFloat accepts spellings (hex floats, underscores, Inf and NaN words) Polars' parser does not read the same way."
     },
+    "cast/int/string-beyond-double-precision": {
+      "status": "unsupported",
+      "reason": "An int beside a whole constant of 2^53 or more is refused: the plan carries numbers as doubles, which cannot hold the int literal the policy wrote (2^53 + 1 arrives as 2^53)."
+    },
     "cast/string/from-double": {
       "status": "unsupported",
       "reason": "string() of a double is not translated: CEL formats it as Go does, which Polars' cast to string does not reproduce."

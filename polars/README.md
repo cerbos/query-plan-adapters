@@ -126,7 +126,10 @@ kinds of null never meet in one column.
 - `matches()` runs on Polars' Rust regex engine, after the pattern is re-read by Go's RE2 rules and
   rewritten for it; see [Regular expressions](#regular-expressions).
 - `int()` arithmetic is checked in `Int128` and errors outside int64, as CEL does; int division
-  truncates toward zero.
+  truncates toward zero. An int beside a whole constant of 2^53 or more is refused: the plan carries
+  numbers as doubles, so `9007199254740993` arrives as 2^53.
+- A timestamp shifted by a duration keeps its exact nanoseconds, so it compares correctly past the
+  1677 to 2262 range a nanosecond `Datetime` holds.
 - `timestamp()` and `duration()` are nanosecond `Datetime` and `Duration`, checked against CEL's
   year 0001 to 9999 range.
 
@@ -191,7 +194,7 @@ recorded in that tier:
 | --- | --- |
 | core | 32 / 32 |
 | extended | 107 / 114 |
-| adversarial | 555 / 621 |
+| adversarial | 554 / 621 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` or skipped because its
 golden file records a planner divergence, which no adapter can pass.
