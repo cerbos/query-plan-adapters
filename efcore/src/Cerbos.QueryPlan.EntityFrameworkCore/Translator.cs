@@ -356,8 +356,22 @@ internal sealed class Translator
         return Cases([(condition.True, then), (condition.False, otherwise)]);
     }
 
+    /// <summary>
+    /// A plan number read as an int. The plan carries every number as a double, so an int at or past
+    /// 2^53 may have lost its exact value on the wire: such a literal is refused.
+    /// </summary>
+    private static bool IntLiteral(double d, out long value)
+    {
+        if (!Cel.IsIntLiteral(d, out value)) return false;
+        if (Math.Abs(d) >= 9007199254740992.0)
+        {
+            throw Refuse("An int literal at or past 2^53 has no translation: the plan carries it as a double, which may not hold its exact value.");
+        }
+        return true;
+    }
+
     private static Term IntLiteralBeside(Term term, Term other) =>
-        term is ConstTerm { Value: double d } && KindOf(other) == ScalarKind.Int && Cel.IsIntLiteral(d, out var i) ? new ConstTerm(i) : term;
+        term is ConstTerm { Value: double d } && KindOf(other) == ScalarKind.Int && IntLiteral(d, out var i) ? new ConstTerm(i) : term;
 
     private static bool IsBoolean(Term t) => t is BoolTerm or ConstTerm { Value: bool } or ScalarTerm { Kind: ScalarKind.Bool };
 
@@ -483,7 +497,7 @@ internal sealed class Translator
                 {
                     var strict = s.Strict();
                     if (double.IsNaN(d)) return op == "ne" ? new BoolTerm(strict.Defined, Ex.False) : new BoolTerm(Ex.False, strict.Defined);
-                    if (Cel.IsIntLiteral(d, out var exact)) return Compare(op, s, new ConstTerm(exact));
+                    if (IntLiteral(d, out var exact)) return Compare(op, s, new ConstTerm(exact));
                     if (d >= IntUpper || d < IntLower)
                     {
                         var below = d >= IntUpper;
@@ -736,7 +750,7 @@ internal sealed class Translator
         switch (a, b)
         {
             case (NumberTextTerm text, ConstTerm { Value: string literal }):
-                if (op is not ("eq" or "ne")) return BoolTerm.Error;
+                if (op is not ("eq" or "ne")) throw Refuse("Ordering string() of a number has no translation: CEL orders its rendering by code point, which no provider's number formatting reproduces.");
                 return op == "eq" ? TextEquals(text, literal) : TextEquals(text, literal).Negate();
             case (NumberTextTerm text, ConstTerm):
                 return Unequal(op, text.Number.Strict().Defined);
@@ -750,6 +764,13 @@ internal sealed class Translator
                     var inRange = shifted.Nanos > 0
                         ? Compare("le", ts, new ConstTerm(CelTimestamp.Max + new CelDuration(-shifted.Nanos))).True
                         : Compare("ge", ts, new ConstTerm(CelTimestamp.Min + new CelDuration(-shifted.Nanos))).True;
+                    if (bound.CompareTo(CelTimestamp.Max) > 0 || bound.CompareTo(CelTimestamp.Min) < 0)
+                    {
+                        // The solved bound lies outside the range a column can hold, so every row falls on one side of it.
+                        var below = bound.CompareTo(CelTimestamp.Max) > 0;
+                        var holds = op switch { "lt" or "le" => below, "gt" or "ge" => !below, "ne" => true, _ => false };
+                        return holds ? new BoolTerm(inRange, Ex.False) : new BoolTerm(Ex.False, inRange);
+                    }
                     var solved = Compare(op, ts, new ConstTerm(bound));
                     return new BoolTerm(Ex.And(inRange, solved.True), Ex.And(inRange, solved.False));
                 }
@@ -1250,7 +1271,14 @@ internal sealed class Translator
                 return new ScalarTerm(Expression.Convert(c.Count, typeof(double?)), c.Defined, ScalarKind.Double, false);
             case ConcatList c:
                 {
-                    var sizes = c.Parts.Select(Size).Cast<ScalarTerm>().ToList();
+                    var parts = c.Parts.Select(Size).ToList();
+                    if (parts.Any(p => p is ErrorTerm)) return ErrorTerm.Instance;
+                    var sizes = parts.Select(p => p switch
+                    {
+                        ScalarTerm s => s,
+                        ConstTerm { Value: double n } => new ScalarTerm(Expression.Constant((double?)n, typeof(double?)), Ex.True, ScalarKind.Double, false),
+                        _ => throw Refuse("size() of a concatenation of conditional lists has no translation."),
+                    }).ToList();
                     return new ScalarTerm(
                         sizes.Skip(1).Aggregate(sizes[0].Value, (sum, s) => Expression.Add(sum, s.Value)),
                         Ex.And([.. sizes.Select(s => s.Defined)]), ScalarKind.Double, false);
@@ -1431,7 +1459,10 @@ internal sealed class Translator
         }
         if (owners.Count == 0) return null;
         var present = Ex.Or([.. owners]);
-        return new BoolTerm(present, Ex.Not(present));
+        // CEL's has() errors when the object holding the tested field is itself absent.
+        var enclosing = name[..name.LastIndexOf('.')];
+        var defined = enclosing.Count(c => c == '.') < 2 ? Ex.True : HasPrefix(enclosing)?.True ?? Ex.True;
+        return new BoolTerm(Ex.And(defined, present), Ex.And(defined, Ex.Not(present)));
     }
 
     // -- arithmetic -----------------------------------------------------------------------------
@@ -1467,6 +1498,7 @@ internal sealed class Translator
             throw Refuse("Arithmetic over string() of a number, a shifted timestamp or timeSince() has no translation.");
         }
         // A whole-number literal beside an int is an int: CEL has no int + double overload, so the policy compiled with an int literal.
+        (left, right) = (CountAsInt(left), CountAsInt(right));
         (left, right) = (IntLiteralBeside(left, right), IntLiteralBeside(right, left));
         var kind = KindOf(left);
         if (kind != KindOf(right) || kind is null)
@@ -1500,7 +1532,25 @@ internal sealed class Translator
             "mult" => Expression.Multiply(l, r),
             _ => Expression.Divide(l, r),
         };
-        return new ScalarTerm(value, Ex.And(ld, rd), ScalarKind.Double, false);
+        var fits = _provider == DatabaseProvider.Sqlite ? null : FitsInDouble(op, l, r, right);
+        if (fits is null) return new ScalarTerm(value, Ex.And(ld, rd), ScalarKind.Double, false);
+        return new ScalarTerm(Expression.Condition(fits, value, Expression.Constant(null, typeof(double?))), Ex.And(ld, rd, fits), ScalarKind.Double, false);
+    }
+
+    /// <summary>
+    /// PostgreSQL and SQL Server fail the whole query on a double that overflows, where CEL yields an
+    /// infinity: an operation whose operands could overflow is left unknown instead.
+    /// </summary>
+    private static Expression? FitsInDouble(string op, Expression l, Expression r, Term right)
+    {
+        Expression Within(Expression x, double bound) =>
+            Expression.LessThanOrEqual(Expression.Call(typeof(Math).GetMethod(nameof(Math.Abs), [typeof(double)])!, Expression.Convert(x, typeof(double))), Expression.Constant(bound));
+        return op switch
+        {
+            "add" or "sub" => Ex.And(Within(l, 8e307), Within(r, 8e307)),
+            "mult" => Ex.Or(Within(l, 1), Within(r, 1), Ex.And(Within(l, 1e154), Within(r, 1e154))),
+            _ => right is ConstTerm { Value: double c } && Math.Abs(c) < 1 ? Within(l, 1.7e308 * Math.Abs(c)) : null,
+        };
     }
 
     private Term Concatenate(Term left, Term right)
@@ -1597,7 +1647,8 @@ internal sealed class Translator
         var fits = Ex.And(
             Expression.GreaterThanOrEqual(approximate, Expression.Constant(-IntOverflowMargin, typeof(double?))),
             Expression.LessThanOrEqual(approximate, Expression.Constant(IntOverflowMargin, typeof(double?))));
-        return new ScalarTerm(value, Ex.And(defined, fits), ScalarKind.Int, false);
+        // A CASE, so a store that evaluates every conjunct never computes the overflowing product.
+        return new ScalarTerm(Expression.Condition(fits, value, Expression.Constant(null, typeof(long?))), Ex.And(defined, fits), ScalarKind.Int, false);
     }
 
     private static Term Concat(Term left, Term right)
@@ -1618,6 +1669,13 @@ internal sealed class Translator
         ScalarTerm s => new ShiftedTimestampTerm(s.Strict(), nanos),
         _ => throw new InvalidOperationException(),
     };
+
+    /// <summary>A size() is a CEL int, carried as a double: arithmetic reads it as an int again.</summary>
+    private static Term CountAsInt(Term t) =>
+        t is ScalarTerm { Kind: ScalarKind.Double, Value: UnaryExpression { NodeType: ExpressionType.Convert, Operand: var count } } s
+            && count.Type == typeof(int)
+            ? s with { Value = Expression.Convert(count, typeof(long?)), Kind = ScalarKind.Int }
+            : t;
 
     private static ScalarKind? KindOf(Term t) => t switch
     {
@@ -1640,9 +1698,9 @@ internal sealed class Translator
                 });
             case (long x, long y):
                 return FoldInt(op, x, y);
-            case (long x, double y) when Cel.IsIntLiteral(y, out var yi):
+            case (long x, double y) when IntLiteral(y, out var yi):
                 return FoldInt(op, x, yi);
-            case (double x, long y) when Cel.IsIntLiteral(x, out var xi):
+            case (double x, long y) when IntLiteral(x, out var xi):
                 return FoldInt(op, xi, y);
             case (string x, string y) when op == "add":
                 return new ConstTerm(x + y);
@@ -1782,7 +1840,8 @@ internal sealed class Translator
         }
         return args[0] switch
         {
-            ConstTerm { Value: string } or ScalarTerm { Kind: ScalarKind.String } => new HierarchyTerm(args[0], delimiter),
+            ConstTerm { Value: string } => new HierarchyTerm(args[0], delimiter),
+            ScalarTerm { Kind: ScalarKind.String } s => new HierarchyTerm(s.Strict(), delimiter),
             ConstTerm { Value: List<object> } or TermList => new HierarchyTerm(args[0], delimiter),
             ScalarTerm { Kind: ScalarKind.TimestampString } => throw Refuse("hierarchy() over a timestamp column has no translation."),
             CaseTerm c => Cases(c.Arms.Select(a => (a.When, HierarchyOf([a.Then, .. args.Skip(1)])))),
