@@ -581,7 +581,7 @@ func declaredMapper() cerbosent.Mapper {
 		"request.resource.attr.peer":                       {ScalarRelation: peerRel},
 		"request.resource.attr.peer.aBool":                 {ScalarRelation: peerRel, Column: "a_bool", ValueType: cerbosent.ValueBool, NullConvention: cerbosent.NullConventionOmitted},
 		"request.resource.attr.peer.aString":               {ScalarRelation: peerRel, Column: "a_string", ValueType: cerbosent.ValueString, NullConvention: cerbosent.NullConventionOmitted},
-		"request.resource.attr.peer.aNumber":               {ScalarRelation: peerRel, Column: "a_number", NullConvention: cerbosent.NullConventionOmitted},
+		"request.resource.attr.peer.aNumber":               {ScalarRelation: peerRel, Column: "a_number", ValueType: cerbosent.ValueNumber, NullConvention: cerbosent.NullConventionOmitted},
 		"request.resource.attr.peer.aOptionalString":       {ScalarRelation: peerRel, Column: "a_optional_string", ValueType: cerbosent.ValueString, NullConvention: cerbosent.NullConventionOmitted},
 		"request.resource.attr.stepParent":                 {ScalarRelation: stepParentRel},
 		"request.resource.attr.stepParent.aBool":           {ScalarRelation: stepParentRel, Column: "a_bool", ValueType: cerbosent.ValueBool, NullConvention: cerbosent.NullConventionOmitted},

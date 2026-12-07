@@ -299,7 +299,7 @@ func buildMapper() cerbospgx.Mapper {
 		"request.resource.attr.peer":                       {ScalarRelation: peerRel},
 		"request.resource.attr.peer.aBool":                 {ScalarRelation: peerRel, Column: "a_bool", ValueType: cerbospgx.ValueBool, NullConvention: cerbospgx.NullConventionOmitted},
 		"request.resource.attr.peer.aString":               {ScalarRelation: peerRel, Column: "a_string", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
-		"request.resource.attr.peer.aNumber":               {ScalarRelation: peerRel, Column: "a_number", NullConvention: cerbospgx.NullConventionOmitted},
+		"request.resource.attr.peer.aNumber":               {ScalarRelation: peerRel, Column: "a_number", ValueType: cerbospgx.ValueNumber, NullConvention: cerbospgx.NullConventionOmitted},
 		"request.resource.attr.peer.aOptionalString":       {ScalarRelation: peerRel, Column: "a_optional_string", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
 		"request.resource.attr.stepParent":                 {ScalarRelation: stepParentRel},
 		"request.resource.attr.stepParent.aBool":           {ScalarRelation: stepParentRel, Column: "a_bool", ValueType: cerbospgx.ValueBool, NullConvention: cerbospgx.NullConventionOmitted},

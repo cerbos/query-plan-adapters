@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Breaking:** `string()` over a column with no declared `ValueType`, and a comparison between such a
+  column and one declared `ValueBool` or `ValueNumber`, are refused. The store coerced them: CEL spells
+  the number 2147483647 `2.147483647e+09`, and MySQL reads `"a2"` as 0, equal to a stored `false`.
+- **Breaking:** a whole-number literal from 2^53 to 2^63 is refused. The plan carries a CEL int as a
+  double, which rounds it in that range.
+- Fixed an over-grant: arithmetic over `size()` is CEL int arithmetic, but was lowered over doubles.
+  `size(R.attr.name) / 2 > 1` now refuses instead of skipping CEL's truncation, and a product with a
+  constant past 2^31, or a sum with one past 2^53, refuses instead of missing CEL's int64 overflow error.
+- Fixed an over-grant: `+` between two string columns read through to-one relations, such as
+  `R.attr.parent.name + R.attr.peer.name == "ab"`, was lowered as numeric addition. MySQL then
+  compared 0 with the coerced constant and allowed rows CEL denies; PostgreSQL failed the query and
+  SQLite returned no rows. A column declared `ValueString` keeps its type through a to-one hop.
 - Raised the minimum `golang.org/x/crypto` (v0.59.0) and `github.com/klauspost/compress` (v1.20.5) in the module graph to clear GO-2026-5932 and GO-2026-6865.
 
 ## v0.2.1

@@ -1326,6 +1326,12 @@ func (b *builder) arithmetic(n *node, m Mapper) (value, error) {
 
 	op := arithmeticOps[n.operator]
 
+	if intTyped(n.operands[0]) || intTyped(n.operands[1]) {
+		if err := intArithmetic(n.operator, lv, rv); err != nil {
+			return nil, err
+		}
+	}
+
 	if op != OpAdd && (nonNumericOperand(lv) || nonNumericOperand(rv)) {
 		return nil, fmt.Errorf("'%s' over a string, boolean or bare timestamp operand is a CEL no-overload error", n.operator)
 	}
@@ -1353,6 +1359,42 @@ func (b *builder) arithmetic(n *node, m Mapper) (value, error) {
 	}
 
 	return numericArith(op, lv, rv)
+}
+
+// intTyped reports whether n is a CEL int: size(), or arithmetic or a ternary over one.
+func intTyped(n *node) bool {
+	if !n.isExpr() {
+		return false
+	}
+	switch n.operator {
+	case "size":
+		return true
+	case "add", "sub", "mult", "div", "mod":
+		return len(n.operands) == binaryOperands && (intTyped(n.operands[0]) || intTyped(n.operands[1]))
+	case "if":
+		return len(n.operands) == ternaryOperands && (intTyped(n.operands[1]) || intTyped(n.operands[2]))
+	}
+	return false
+}
+
+// intArithmetic refuses the int arithmetic a double cannot stand in for. CEL's int `/` truncates,
+// and an int result past int64 is an error, where SQL over doubles rounds on. A size() stays
+// below 2^31, so a product with a smaller constant, or a sum with one below 2^53, cannot overflow.
+func intArithmetic(operator string, lv, rv value) error {
+	const exactSum, exactProduct = 1 << 53, 1 << 31
+	if operator == "div" {
+		return errors.New("int division truncates in CEL and is lowered over doubles, which do not")
+	}
+	limit := float64(exactSum)
+	if operator == "mult" {
+		limit = exactProduct
+	}
+	for _, v := range []value{lv, rv} {
+		if f, ok := asFloat(v); ok && math.Abs(f) > limit {
+			return fmt.Errorf("int arithmetic with %v can overflow int64, a CEL error SQL does not raise", f)
+		}
+	}
+	return nil
 }
 
 // numericArith lowers the numeric reading of a binary arithmetic operator.
@@ -1468,37 +1510,48 @@ func isStringOperand(v value) bool {
 	if _, ok := v.(string); ok {
 		return true
 	}
-	c, ok := v.(Column)
+	c, ok := scalarColumn(v)
 	return ok && c.Type == ValueString
+}
+
+// scalarColumn returns the column v reads, directly or projected by a to-one hop.
+func scalarColumn(v value) (Column, bool) {
+	switch t := v.(type) {
+	case Column:
+		return t, true
+	case Subquery:
+		if c, ok := t.Select.(Column); ok && t.Kind == SubqueryScalar {
+			return c, true
+		}
+	}
+	return Column{}, false
 }
 
 // nonNumericOperand reports whether an operand is known to be a string, a boolean or a bare
 // timestamp attribute, none of which CEL's arithmetic accepts.
 func nonNumericOperand(v value) bool {
-	switch t := v.(type) {
+	switch v.(type) {
 	case string, bool:
 		return true
-	case Column:
-		return t.Type == ValueString || t.Type == ValueBool || t.Type == ValueTimestamp
 	}
-	return false
+	c, ok := scalarColumn(v)
+	return ok && (c.Type == ValueString || c.Type == ValueBool || c.Type == ValueTimestamp)
 }
 
 // nonStringOperand reports whether an operand is known not to be a string.
 func nonStringOperand(v value) bool {
-	switch t := v.(type) {
+	switch v.(type) {
 	case float64, int64, bool:
 		return true
-	case Column:
-		return t.Type == ValueNumber || t.Type == ValueBool || t.Type == ValueTimestamp
 	}
-	return false
+	c, ok := scalarColumn(v)
+	return ok && (c.Type == ValueNumber || c.Type == ValueBool || c.Type == ValueTimestamp)
 }
 
-// isUntypedColumn reports whether an operand is a bare column the caller declared no type for.
+// isUntypedColumn reports whether an operand is a column the caller declared no type for.
 // Two of them on one `+` is the only shape whose overload cannot be resolved.
 func isUntypedColumn(v value) bool {
-	c, ok := v.(Column)
+	c, ok := scalarColumn(v)
 	return ok && c.Type != ValueString && c.Type != ValueBool
 }
 
@@ -1581,6 +1634,9 @@ func rendersNumericConstant(n *node) bool {
 // and PostgreSQL say 'true' (#376) — so boolOperand picks out every operand known to be boolean and
 // it is spelled through boolText before it is cast.
 func castValue(v value) (value, error) {
+	if c, ok := scalarColumn(v); ok && c.Type == ValueDefault {
+		return nil, errors.New("string() over a column with no declared ValueType: CEL spells a number as %g, which no CAST prints, so declare the column's type")
+	}
 	e, err := asExpr(v)
 	if err != nil {
 		return nil, err

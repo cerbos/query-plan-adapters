@@ -571,6 +571,10 @@ func applyComparison(op CmpOp, l, r value) (Expr, error) {
 		}
 	}
 
+	if coercedAgainstUndeclared(l, r) {
+		return nil, errCoercedComparison
+	}
+
 	lExpr, err := asExpr(l)
 	if err != nil {
 		return nil, err
@@ -593,6 +597,26 @@ func undeclaredColumn(e Expr) bool {
 		return t.Kind == SubqueryScalar && undeclaredColumn(t.Select)
 	}
 	return false
+}
+
+// errCoercedComparison refuses a comparison between a column declared ValueBool or ValueNumber and
+// a column with no declared type. The store coerces one side to the other's type, MySQL reading
+// "a2" as 0 and so equal to a stored false, where CEL answers values of different types unequal.
+var errCoercedComparison = errors.New(
+	"a comparison between a boolean or number column and a column with no declared ValueType " +
+		"is coerced by the store; declare the other column's ValueType",
+)
+
+func coercedAgainstUndeclared(l, r value) bool {
+	declared := func(v value) bool {
+		c, ok := scalarColumn(v)
+		return ok && (c.Type == ValueBool || c.Type == ValueNumber)
+	}
+	undeclared := func(v value) bool {
+		c, ok := scalarColumn(v)
+		return ok && c.Type == ValueDefault
+	}
+	return (declared(l) && undeclared(r)) || (declared(r) && undeclared(l))
 }
 
 // errListOperand refuses a list literal compared with an operand whose type is not declared. CEL
