@@ -572,8 +572,10 @@ internal sealed class Translator
             {
                 return new BoolTerm(Ex.False, s.Defined);
             }
-            if (c.Value is double d && !double.IsFinite(d) || (c.Value is CelTimestamp ts && ts.ToDateTime(TicksPerUnit).Truncated))
+            if (c.Value is double d && !double.IsFinite(d) || (c.Value is CelTimestamp ts && ts.ToDateTime(TicksPerUnit).Truncated)
+                || (_provider == DatabaseProvider.PostgreSql && c.Value is string text && text.Contains('\0', StringComparison.Ordinal)))
             {
+                // A value the store cannot hold: PostgreSQL text holds no NUL.
                 return new BoolTerm(Ex.False, s.Defined);
             }
             var equal = ValueEquals(s, ConstExpression(c.Value, s.Value.Type));
@@ -909,8 +911,10 @@ internal sealed class Translator
                 }
             case ConcatList c:
                 {
+                    // A concatenation errors when any part does, so a hit in one part needs every part defined.
                     var parts = c.Parts.Select(p => In(needle, p)).ToList();
-                    return new BoolTerm(Ex.Or([.. parts.Select(p => p.True)]), Ex.And([.. parts.Select(p => p.False)]));
+                    var defined = Ex.And([.. c.Parts.Select(TermList.DefinedOf)]);
+                    return new BoolTerm(Ex.And(defined, Ex.Or([.. parts.Select(p => p.True)])), Ex.And([defined, .. parts.Select(p => p.False)]));
                 }
             case ListTerm l:
                 {

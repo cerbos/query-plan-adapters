@@ -2,25 +2,29 @@
 
 ## Unreleased
 
+- Fixes an over-grant: membership in a concatenation (`R.attr.scope in (R.attr.mainCategory.subNames + ["dept.eng"])`)
+  allowed a row whose stored list is absent when the needle was in the literal part. CEL errors on the
+  absent part, so the row is now denied.
+
 - Fixes an over-grant: `!hierarchy(R.attr.owner).ancestorOf(...)` allowed rows whose explicit-null
   `owner` makes CEL's `hierarchy()` error.
 
 - Fixes an over-grant: `!has(R.attr.parent.inner)` allowed rows with no `parent`, where CEL's
   `has()` errors because the object holding the field is absent.
 
-- Fixes an over-grant: arithmetic over `size()` ran in doubles, so `!(size(x) * 4611686018427387904 < 2)`
-  and `!(size(x) * R.attr.aDouble > 5.0)` allowed rows where CEL errors on int overflow or on int times
-  double. `size()` is a CEL int, so it now takes int arithmetic, and `int(x) + size(y)` no longer makes
-  the whole condition false.
+- Fixes an over-grant: arithmetic over `size()` ran in doubles, so `!(size(x) * R.attr.aDouble > 5.0)`
+  allowed rows where CEL errors on int times double, and an int64 overflow went unnoticed. `size()`
+  is a CEL int, so it now takes int arithmetic, and `int(x) + size(y)` no longer makes the whole
+  condition false.
 
-- On PostgreSQL, int arithmetic that overflows (`int(x) * 4611686018427387904`) is unknown instead of
-  failing the whole query with "bigint out of range".
+- On PostgreSQL, int arithmetic that overflows int64 is unknown instead of failing the whole query
+  with "bigint out of range".
 
-- An int literal at or past 2^53 (`int(x) * 4611686018427387904`, `int(x) == 9007199254740993`) is
+- **Breaking:** an int literal at or past 2^53 (`int(x) * 4611686018427387904`, `int(x) == 9007199254740993`) is
   refused with `QueryPlanRefusedException`: the plan carries every number as a double, which may not
   hold the literal's exact value.
 
-- Ordering `string()` of a number against a literal (`string(int(x)) <= "lse"`) is refused with
+- **Breaking:** ordering `string()` of a number against a literal (`string(int(x)) <= "lse"`) is refused with
   `QueryPlanRefusedException`; it was read as an error, which denied rows CEL allows.
 
 - `size()` of a list concatenated with a literal list (`size(R.attr.tagNames + ["a"])`) no longer
@@ -33,7 +37,8 @@
 - On PostgreSQL and SQL Server, double arithmetic whose operands could overflow (past about 1e154
   for `*`) is unknown, so the row is denied, instead of failing the whole query.
 
-- On PostgreSQL, a string literal holding a NUL is refused with `QueryPlanRefusedException`
+- On PostgreSQL, equality or membership with a string literal holding a NUL is false on every row
+  (text cannot hold NUL). Any other use of such a literal is refused with `QueryPlanRefusedException`
   instead of failing the whole query.
 
 - Translating a conditional plan now reuses the parts of its protobuf expression tree that need no set-function rewrite.
