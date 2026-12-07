@@ -100,7 +100,7 @@
     "mysql2": "^3.26.1",
     "mariadb": "$mariadb",
     "cross-spawn": "^7.1.2",
-    "glob": "^14.0.7",
+    "glob": "^14.0.8",
     "test-exclude": {
       ".": "^8.0.0",
       "minimatch": "^11.0.10"

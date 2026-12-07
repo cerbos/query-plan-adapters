@@ -7,6 +7,7 @@ on:
       - "conformance/**"
       - "demo/**"
       - ".github/workflows/chromadb.yaml"
+      - "tools/ci/**"
       - ".github/workflows/chromadb-publish.yaml"
       # The domain stress kit is run by hand and never gates CI (conformance/domains/README.md).
       - "!conformance/domains/**"
@@ -78,7 +79,7 @@ jobs:
             langchain-chromadb/package-lock.json
             langchain-chromadb/example/package-lock.json
 
-      - run: npm install
+      - run: npm ci
       - run: npm run typecheck
       - run: npm test
 
@@ -93,6 +94,28 @@ jobs:
       - name: Stop ChromaDB
         if: always() && matrix.node-version == '22'
         run: docker rm -f chromadb
+
+  # chromadb 3.2.2, the lowest release the peer range admits. The adapter imports only its `Where`
+  # type, so the published sources must compile against it. The harness writes list metadata,
+  # which 3.2.2's types do not accept, so it keeps the locked client.
+  floor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            langchain-chromadb/package-lock.json
+            langchain-chromadb/example/package-lock.json
+
+      - run: npm ci
+      - run: ../tools/ci/assert-peer-floor.sh chromadb 3.2.2
+      - run: npm install --no-save chromadb@3.2.2
+      - run: npm run build
+      - run: npm test
 
   # The example application: the published package, installed from `npm pack`'s tarball and used
   # the way a consumer uses it, against the shared demo domain. It covers the two things the job
@@ -137,7 +160,7 @@ jobs:
             langchain-chromadb/package-lock.json
             langchain-chromadb/example/package-lock.json
 
-      - run: npm install
+      - run: npm ci
 
       # The PDP is a container started by the runner from demo/docker-compose.yml, pinned to
       # `current` in conformance/pdp-versions.json (tag and digest) — no cerbos-setup-action
