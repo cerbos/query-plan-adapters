@@ -66,7 +66,7 @@ jobs:
         run: pdm run lint
 
       - name: Check repo status
-        uses: cerbos/actions/check-repo-status@19e204e7bafa58a693eff12f5e95a09763723be5 # main
+        uses: cerbos/actions/check-repo-status@c44e96f2fc96e490b4727d68dcb773ac64d3ee41 # main
 
       # Checks `get_filter`'s signature and the package's annotations.
       - name: Type-check

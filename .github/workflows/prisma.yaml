@@ -58,7 +58,7 @@ jobs:
             prisma/package-lock.json
             prisma/example/package-lock.json
 
-      - run: npm install
+      - run: npm ci
 
       - name: Generate Prisma clients
         run: npm run prisma:generate
@@ -140,7 +140,7 @@ jobs:
             prisma/package-lock.json
             prisma/example/package-lock.json
 
-      - run: npm install
+      - run: npm ci
 
       # The PDP is a container started by the runner from demo/docker-compose.yml, pinned to
       # `current` in conformance/pdp-versions.json (tag and digest) — no cerbos-setup-action

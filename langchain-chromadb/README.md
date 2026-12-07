@@ -7,15 +7,16 @@ LangChain.js Chroma vector store.
 ## Install
 
 ```bash
-npm install @cerbos/langchain-chromadb @cerbos/core
+npm install @cerbos/langchain-chromadb @cerbos/core chromadb
 npm install @cerbos/grpc   # or @cerbos/http — whichever client your deployment uses
 ```
 
-- `@cerbos/core` (`^0.32.0 || ^0.33.0`) is a peer dependency. Install it yourself so your Cerbos
-  client and the adapter share one copy of the query plan types (npm 7+ adds it automatically;
-  pnpm and Yarn need it declared).
-- The adapter depends on no Cerbos client. It depends on the `chromadb` 3.x JS client for its
-  `Where` type.
+- `@cerbos/core` (`^0.32.0 || ^0.33.0`) and `chromadb` (`^3.2.2`) are peer dependencies. Install
+  them yourself so your Cerbos client and the adapter share one copy of the query plan types, and
+  the `Where` the adapter returns is the type your Chroma client takes (npm 7+ adds them
+  automatically; pnpm and Yarn need them declared).
+- The adapter depends on no Cerbos client, and imports only types from `chromadb`, so nothing
+  from it loads at runtime.
 - Requirements: Node.js >= 22, Cerbos > v0.16.
 
 ## Quick start

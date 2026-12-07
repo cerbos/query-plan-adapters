@@ -27,8 +27,7 @@ import java.nio.file.Path
  * that decides whether the emitted subquery matches a NULL member against a NULL element.
  *
  * KIND 2, and therefore permanent: the convention is a property of the MAPPING and of `Options`,
- * and `actions.json` classifies every action against one of each per adapter. Nothing here is
- * waiting on [#414](https://github.com/cerbos/query-plan-adapters/issues/414).
+ * and `actions.json` classifies every action against one of each per adapter.
  */
 class ReviewNullConventionTest {
 
