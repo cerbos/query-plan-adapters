@@ -43,9 +43,7 @@
     "n1",
     "o1",
     "o3",
-    "o4",
-    "o5",
-    "o6"
+    "o4"
   ],
   "degenerateReason": null,
   "id": "comparison/less-or-equal/string-code-point-order",

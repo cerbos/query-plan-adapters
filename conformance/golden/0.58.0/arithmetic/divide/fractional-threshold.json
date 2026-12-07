@@ -48,9 +48,7 @@
     "o1",
     "o2",
     "o3",
-    "o4",
-    "o5",
-    "o6"
+    "o4"
   ],
   "degenerateReason": null,
   "id": "arithmetic/divide/fractional-threshold",

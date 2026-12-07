@@ -285,7 +285,7 @@ total is every golden case in that tier:
 | --- | --- |
 | core | 32 / 32 |
 | extended | 115 / 120 |
-| adversarial | 674 / 712 |
+| adversarial | 672 / 710 |
 
 Cases the golden marks as a planner divergence are skipped, not compared: no adapter can pass
 them, because the plan and `check()` disagree. On 0.58.0 there are seven, three extended and four

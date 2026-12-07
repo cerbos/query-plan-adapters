@@ -1,7 +1,6 @@
 {
   "allowed": [
-    "a6",
-    "o5"
+    "a6"
   ],
   "degenerateReason": null,
   "id": "regex/matches/anchored-prefix",

@@ -57,9 +57,7 @@
     "o1",
     "o2",
     "o3",
-    "o4",
-    "o5",
-    "o6"
+    "o4"
   ],
   "degenerateReason": "P.attr.emptyTeams is an empty list, so exists() over it is false and its negation true for every seed; the planner folds the plan. The case pins that macro identity and the fold.",
   "id": "principal/exists/negated-empty-list",

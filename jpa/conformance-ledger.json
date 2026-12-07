@@ -73,17 +73,9 @@
       "status": "unsupported",
       "reason": "Unexpected size() expression inside an arithmetic comparison operand."
     },
-    "cast/double/go-float-spellings": {
-      "status": "unsupported",
-      "reason": "Unexpected double() expression in leaf operand of gt."
-    },
     "cast/double/malformed-string": {
       "status": "unsupported",
       "reason": "SQL CAST reads a numeric prefix where CEL requires the whole string and raises otherwise, so double() over a string column is refused rather than lowered to CAST."
-    },
-    "cast/double/negated-go-float-spellings": {
-      "status": "unsupported",
-      "reason": "Unexpected double() expression in leaf operand of gt."
     },
     "cast/double/negated-malformed-string": {
       "status": "unsupported",

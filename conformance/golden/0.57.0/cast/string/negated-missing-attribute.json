@@ -17,13 +17,7 @@
     "f1",
     "g1",
     "h6",
-    "h7",
-    "o1",
-    "o2",
-    "o3",
-    "o4",
-    "o5",
-    "o6"
+    "h7"
   ],
   "degenerateReason": null,
   "id": "cast/string/negated-missing-attribute",

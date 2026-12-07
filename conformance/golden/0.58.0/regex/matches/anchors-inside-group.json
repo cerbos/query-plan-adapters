@@ -10,8 +10,7 @@
     "k2",
     "l1",
     "l2",
-    "o3",
-    "o6"
+    "o3"
   ],
   "degenerateReason": null,
   "id": "regex/matches/anchors-inside-group",

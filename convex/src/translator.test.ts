@@ -870,9 +870,9 @@ describe("an ordering against a value of another type, on a non-nullable field",
     expect(outOfRange).toEqual([]);
   });
 
-  // KIND 3. Corpus gap: `double(R.attr.aOptionalString) > 0.0` over Go float spellings JavaScript's
-  // Number() does not read. cast/double/go-float-spellings covers six of them; the rest have no
-  // seed. The allowed set is Cerbos 0.58.0's check().
+  // KIND 3. Corpus gap: `double(R.attr.aOptionalString) > 0.0` over seeds holding Go float spellings
+  // JavaScript's Number() does not read. The allowed set is Cerbos 0.58.0's check(). Delete when
+  // those seeds land.
   test("Corpus gap. double() reads a string as Go's strconv.ParseFloat does", () => {
     const allowed = ["1_000", "inf", "Infinity", "+Inf", "0x1p4", "0X1P-2", "0x1.8p1", "0x_1p0", ".5", "5.", "1E5", "1_0.5", "1.5_0", "1e1_0", "0_1", "infinity", "iNf", "00012", "0x1p4_0"];
     const denied = ["-INF", "nan", "NaN", "0x10", "1e400", "_1", "1__0", "1_", " 1", "+nan"];

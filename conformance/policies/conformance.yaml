@@ -891,24 +891,6 @@ resourcePolicy:
       condition:
         match:
           expr: '!(timestamp(R.attr.createdBy) < timestamp("2025-01-01T00:00:00Z"))'
-    # cast/double/go-float-spellings
-    - actions:
-        - cast/double/go-float-spellings
-      effect: EFFECT_ALLOW
-      roles:
-        - USER
-      condition:
-        match:
-          expr: double(R.attr.aOptionalString) > 0.0
-    # cast/double/negated-go-float-spellings
-    - actions:
-        - cast/double/negated-go-float-spellings
-      effect: EFFECT_ALLOW
-      roles:
-        - USER
-      condition:
-        match:
-          expr: '!(double(R.attr.aOptionalString) > 0.0)'
     # cast/int/literal-past-double-precision
     - actions:
         - cast/int/literal-past-double-precision

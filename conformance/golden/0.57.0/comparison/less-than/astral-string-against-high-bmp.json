@@ -28,9 +28,7 @@
     "k4",
     "k5",
     "l1",
-    "l4",
-    "o5",
-    "o6"
+    "l4"
   ],
   "degenerateReason": null,
   "id": "comparison/less-than/astral-string-against-high-bmp",

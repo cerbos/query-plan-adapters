@@ -49,9 +49,7 @@
     "m2",
     "n1",
     "o2",
-    "o3",
-    "o5",
-    "o6"
+    "o3"
   ],
   "degenerateReason": null,
   "id": "collection/has-only/null-element",

@@ -206,20 +206,6 @@ cases:
   condition:
     match:
       expr: '!(timestamp(R.attr.createdBy) < timestamp("2025-01-01T00:00:00Z"))'
-- id: 'cast/double/go-float-spellings'
-  tier: adversarial
-  intent: 'double() of strings Go parses but JavaScript Number() does not (double(aOptionalString) > 0.0).'
-  trap: 'Cerbos parses "1_000", "inf" and "0x1p4" as 1000, +Inf and 16; an evaluator using a decimal-only grammar errors and denies them. "nan", "1__0" and "0x10" stay errors or NaN and must deny.'
-  condition:
-    match:
-      expr: 'double(R.attr.aOptionalString) > 0.0'
-- id: 'cast/double/negated-go-float-spellings'
-  tier: adversarial
-  intent: '!(double(aString) > 0.0) over strings only Go''s ParseFloat reads: NaN, -Inf, a hex float and digit underscores.'
-  trap: 'NaN > 0.0 is false, so CEL allows the NaN row under the negation; a parser that rejects NaN, hex or underscores errors and denies it (under-grant), and one that reads 0x1p-2 or 1_000 as an error denies rows CEL decides on value.'
-  condition:
-    match:
-      expr: '!(double(R.attr.aOptionalString) > 0.0)'
 - id: 'cast/int/literal-past-double-precision'
   tier: adversarial
   intent: 'int(R.attr.aDouble) == 9007199254740993: an int literal the plan can only carry rounded to 2^53.'

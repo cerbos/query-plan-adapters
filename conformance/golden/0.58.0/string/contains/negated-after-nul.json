@@ -45,8 +45,7 @@
     "m2",
     "o1",
     "o2",
-    "o4",
-    "o6"
+    "o4"
   ],
   "degenerateReason": null,
   "id": "string/contains/negated-after-nul",
