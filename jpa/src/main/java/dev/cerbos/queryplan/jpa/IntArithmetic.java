@@ -16,6 +16,7 @@ import jakarta.persistence.criteria.Predicate;
 import com.google.protobuf.Value;
 
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -515,11 +516,23 @@ final class IntArithmetic {
             throw Refusals.unsupported("int " + op + " whose result may overflow int64 is not"
                     + " supported: CEL errors on the overflow");
         }
-        Supplier<Expression<Long>> guarded = () -> cb.<Long>selectCase()
-                .when(cb.or(cb.lt(e.build().get(), safe[0].longValue()),
-                                cb.gt(e.build().get(), safe[1].longValue())),
-                        cb.nullLiteral(Long.class))
-                .otherwise(apply(op, l, r));
+        boolean guardLo = safe[0].compareTo(INT64_MIN) > 0;
+        boolean guardHi = safe[1].compareTo(INT64_MAX) < 0;
+        Supplier<Expression<Long>> guarded = () -> {
+            List<Predicate> overflows = new ArrayList<>();
+            if (guardLo) {
+                overflows.add(cb.lt(e.build().get(), safe[0].longValue()));
+            }
+            if (guardHi) {
+                overflows.add(cb.gt(e.build().get(), safe[1].longValue()));
+            }
+            if (overflows.isEmpty()) {
+                return apply(op, l, r);
+            }
+            return cb.<Long>selectCase()
+                    .when(cb.or(overflows.toArray(Predicate[]::new)), cb.nullLiteral(Long.class))
+                    .otherwise(apply(op, l, r));
+        };
         return new IntNode.Sql(guarded, lo.max(INT64_MIN), hi.min(INT64_MAX));
     }
 
