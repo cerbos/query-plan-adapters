@@ -217,11 +217,13 @@ MAPPER: dict[str, Entry] = {
         "sub_categories", join=MAIN_CATEGORY, list=ListOf(element=Entry("name", S))
     ),
     **_to_one(PARENT, _ATTR + "parent"),
-    **{
-        k: v
-        for k, v in _to_one(INNER, _ATTR + "parent.inner").items()
-        if k != _ATTR + "parent.inner"
-    },
+    **_to_one(INNER, _ATTR + "parent.inner"),
+    # No row carries obj.aString; the column stays NULL.
+    _ATTR + "obj.aString": Entry("obj_a_string", S, OMITTED),
+    _ATTR + "mainCategory": Entry(join=MAIN_CATEGORY),
+    _ATTR + "mainCategory.name": Entry("name", S, OMITTED, join=MAIN_CATEGORY),
+    # A field of a list read outside a macro is a CEL error: no column answers it.
+    _ATTR + "categories.name": Entry(),
     **_to_one(PEER, _ATTR + "peer"),
     **_to_one(STEP_PARENT, _ATTR + "stepParent"),
 }
@@ -320,6 +322,7 @@ def _seed(con: duckdb.DuckDBPyConnection, naive: bool) -> None:
                         f"{seed['id']}-parent",
                     ],
                 )
+    con.execute("ALTER TABLE adversarial_resource ADD COLUMN obj_a_string VARCHAR")
     for seed in seeds:
         if seed.get("peerSeedId"):
             con.execute(

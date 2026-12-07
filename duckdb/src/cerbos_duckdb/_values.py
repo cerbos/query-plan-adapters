@@ -1016,8 +1016,19 @@ def _matching(l: Any, r: Any) -> tuple[HierarchyValue, HierarchyValue]:
     return l, r
 
 
+def _hierarchy_defined(result: Expr, *values: Any) -> Expr:
+    present = [IsNull(as_expr(v), True) for v in values if not isinstance(v, str)]
+    return when(and_(*present), result) if present else result
+
+
 def ancestor_of(l: Any, r: Any) -> Expr:
     ancestor, descendent = _matching(l, r)
+    return _hierarchy_defined(
+        _ancestor_of(ancestor, descendent), ancestor.value, descendent.value
+    )
+
+
+def _ancestor_of(ancestor: HierarchyValue, descendent: HierarchyValue) -> Expr:
     a, d, delim = ancestor.value, descendent.value, ancestor.delimiter
     if isinstance(a, str) and isinstance(d, str):
         if delim == "":
@@ -1046,8 +1057,14 @@ def descendent_of(l: Any, r: Any) -> Expr:
 
 def hierarchy_overlaps(l: Any, r: Any) -> Expr:
     lh, rh = _matching(l, r)
-    return or_(
-        compare(CmpOp.EQ, lh.value, rh.value), ancestor_of(lh, rh), ancestor_of(rh, lh)
+    return _hierarchy_defined(
+        or_(
+            compare(CmpOp.EQ, lh.value, rh.value),
+            _ancestor_of(lh, rh),
+            _ancestor_of(rh, lh),
+        ),
+        lh.value,
+        rh.value,
     )
 
 

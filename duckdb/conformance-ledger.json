@@ -13,13 +13,29 @@
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
     },
+    "arithmetic/add/int-plus-size": {
+      "status": "unsupported",
+      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+    },
     "arithmetic/add/negated-int-beside-double-field": {
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
     },
+    "arithmetic/add/negated-size-plus-double-attribute": {
+      "status": "unsupported",
+      "reason": "Arithmetic between an int, such as size(), and a double is a CEL no-overload error, and Cerbos sends every attribute number as a double."
+    },
+    "arithmetic/add/size-plus-int-past-2-53": {
+      "status": "unsupported",
+      "reason": "Int literal 9007199254740994.0 is at or past 2^53: the plan carries it as a double, so its exact value is already lost."
+    },
     "arithmetic/add/ternary-selecting-double-beside-int": {
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+    },
+    "arithmetic/divide/column-by-to-one-field": {
+      "status": "unsupported",
+      "reason": "Non-finite numeric constants can only be compared with numeric constants."
     },
     "arithmetic/divide/field-by-field": {
       "status": "unsupported",
@@ -85,6 +101,10 @@
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
     },
+    "arithmetic/multiply/int-overflow-past-int64": {
+      "status": "unsupported",
+      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+    },
     "arithmetic/multiply/nan-times-zero-plus-column": {
       "status": "unsupported",
       "reason": "arithmetic combines a non-finite value with a column, which SQL cannot carry."
@@ -92,6 +112,14 @@
     "arithmetic/multiply/negated-int-of-double-overflows": {
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+    },
+    "arithmetic/multiply/negated-size-times-double": {
+      "status": "unsupported",
+      "reason": "Arithmetic between an int, such as size(), and a double is a CEL no-overload error, and Cerbos sends every attribute number as a double."
+    },
+    "arithmetic/multiply/size-int64-overflow": {
+      "status": "unsupported",
+      "reason": "Int literal 4.611686018427388e+18 is at or past 2^53: the plan carries it as a double, so its exact value is already lost."
     },
     "cast/double/malformed-string": {
       "status": "unsupported",
@@ -104,6 +132,10 @@
     "cast/int/double-truncation-bounds": {
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+    },
+    "cast/int/literal-past-double-precision": {
+      "status": "unsupported",
+      "reason": "Int literal 9007199254740992.0 is at or past 2^53: the plan carries it as a double, so its exact value is already lost."
     },
     "cast/int/malformed-string": {
       "status": "unsupported",
@@ -153,6 +185,10 @@
       "status": "unsupported",
       "reason": "string() over a numeric constant cannot be lowered: the plan ships an int and a double constant as the same number, which CEL renders differently (\"1000000\" and \"1e+06\")."
     },
+    "cast/string/integer-column-negative-zero": {
+      "status": "unsupported",
+      "reason": "String() over a number compared with \"-0\": CEL spells 0.0 \"0\" and -0.0 \"-0\", and SQL cannot read the sign of a stored zero."
+    },
     "cast/string/negated-from-int-past-exponent-threshold": {
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
@@ -169,9 +205,21 @@
       "status": "unsupported",
       "reason": "timestamp() over a column requires that column to be mapped with ValueType.TIMESTAMP."
     },
+    "cast/timestamp/non-timestamp-string-not-equal": {
+      "status": "unsupported",
+      "reason": "Timestamp() over a column requires that column to be mapped with ValueType.TIMESTAMP."
+    },
     "collection/add/literal-list-plus-attribute-list": {
       "status": "unsupported",
       "reason": "a list literal compares only against an operand with a declared scalar ValueType, which it never equals; SQL has no list operand to compare an undeclared column with."
+    },
+    "collection/except/variable-list-over-empty-list": {
+      "status": "unsupported",
+      "reason": "IsSubset translates only a stored list against a literal list: SQL has no set containment between two stored collections or over a computed list."
+    },
+    "collection/exists/body-reads-to-one-map-key": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.stepParent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns, and SQL has no form for the set of a row's present columns."
     },
     "collection/exists/map-keys": {
       "status": "unsupported",
@@ -201,17 +249,45 @@
       "status": "unsupported",
       "reason": "isSubset translates only a stored list against a literal list: SQL has no set containment between two stored collections or over a computed list."
     },
+    "collection/map/negated-membership-missing-parent-needle": {
+      "status": "unsupported",
+      "reason": "Membership in a map() result translates only for a constant string, number or boolean needle."
+    },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",
       "reason": "a quotient whose divisor can be zero is CEL's signed infinity or NaN there, which DuckDB cannot hold; it translates only where it is compared directly."
+    },
+    "comparison/equals/number-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.aNumberList\" maps to a collection and cannot be used as a scalar value."
+    },
+    "comparison/equals/projected-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.tagNames\" maps to a collection and cannot be used as a scalar value."
+    },
+    "comparison/less-than/number-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.aNumberList\" maps to a collection and cannot be used as a scalar value."
+    },
+    "comparison/not-equals/bool-list-against-scalar": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.aBoolList\" maps to a collection and cannot be used as a scalar value."
     },
     "conditional/ternary/nested-over-parent-fields": {
       "status": "unsupported",
       "reason": "attribute \"request.resource.attr.parent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns, and SQL has no form for the set of a row's present columns."
     },
+    "hierarchy/ancestor-of/delimiter-from-field": {
+      "status": "unsupported",
+      "reason": "Hierarchy() delimiter must be a string constant."
+    },
     "hierarchy/ancestor-of/mismatched-delimiters-negated": {
       "status": "unsupported",
       "reason": "hierarchy operands must use the same delimiter."
+    },
+    "hierarchy/overlaps/computed-path": {
+      "status": "unsupported",
+      "reason": "String() over a ValueType.NUMBER column translates only as == or != against a string constant: CEL spells a double with Go's %g (\"1e+06\", \"-0\") and no SQL CAST prints that spelling."
     },
     "hierarchy/overlaps/field-to-field": {
       "status": "unsupported",
@@ -241,6 +317,14 @@
       "status": "unsupported",
       "reason": "attribute \"request.resource.attr.parent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns, and SQL has no form for the set of a row's present columns."
     },
+    "null/equals/to-one-relation-against-null": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.parent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns, and SQL has no form for the set of a row's present columns."
+    },
+    "null/not-equals/to-one-relation-against-string": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.stepParent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns, and SQL has no form for the set of a row's present columns."
+    },
     "principal/all/left-unresolved-in-ternary-branch": {
       "status": "unsupported",
       "reason": "no mapping for collection attribute \"request.principal.attr.allowedTags\"."
@@ -257,17 +341,41 @@
       "status": "unsupported",
       "reason": "cannot translate matches(\"^a{2147483648}$\"): DuckDB's RE2 reads a count past 1000 that overflows 32 bits as literal text, where CEL's rejects the pattern."
     },
+    "relation/in/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "A field read off a list (categories.name) outside a macro is a CEL error; the harness maps it to no column, so the adapter refuses it."
+    },
+    "relation/starts-with/field-of-to-many-relation": {
+      "status": "unsupported",
+      "reason": "A field read off a list (categories.name) outside a macro is a CEL error; the harness maps it to no column, so the adapter refuses it."
+    },
+    "size/greater-than/concatenated-list-with-literal": {
+      "status": "unsupported",
+      "reason": "Attribute \"request.resource.attr.tagNames\" maps to a collection and cannot be used as a scalar value."
+    },
     "size/greater-than/map-projection": {
       "status": "unsupported",
       "reason": "size() over map() is not supported; project with filter() instead."
+    },
+    "size/greater-than/timestamp-attribute-length": {
+      "status": "unsupported",
+      "reason": "Size() of a timestamp attribute counts the characters of its RFC 3339 spelling, which a stored timestamp has lost."
     },
     "string/concatenate/negated-null-principal-attribute": {
       "status": "unsupported",
       "reason": "`+` with a null operand is a CEL no-overload error."
     },
+    "timestamp/equals/bare-attribute-against-another-spelling": {
+      "status": "unsupported",
+      "reason": "A bare timestamp attribute compares as its RFC 3339 string in CEL, and a stored timestamp has lost that spelling; use timestamp() on both operands."
+    },
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "bare temporal attributes compare RFC 3339 strings in CEL; stored timestamps lose the original spelling; use timestamp() on both operands."
+    },
+    "timestamp/less-than/bare-attribute-string-order": {
+      "status": "unsupported",
+      "reason": "A bare timestamp attribute compares as its RFC 3339 string in CEL, and a stored timestamp has lost that spelling; use timestamp() on both operands."
     },
     "type-mismatch/add/negated-boolean-plus-number": {
       "status": "unsupported",

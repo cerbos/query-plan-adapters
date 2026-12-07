@@ -471,7 +471,19 @@ class Builder:
             return self.predicate(rewritten, m, negated)
         rewritten = self._whole_list_equality(n, m)
         if rewritten is not None:
-            return self.predicate(rewritten, m, negated)
+            out = self.predicate(rewritten, m, negated)
+            stored = next((o for o in n.operands if o.is_variable), None)
+            coll = self.relation_for(m, stored) if stored is not None else None
+            entry = m.resolve(stored.variable) if stored is not None else None
+            if (
+                coll is not None
+                and self.null_representation == NullRepresentation.EXPLICIT
+                and entry.join is None
+                and entry.null_convention != NullConvention.OMITTED
+            ):
+                null_list = BoolConst((n.operator == "ne") != negated)
+                return when(IsNull(coll.source), null_list, else_=out)
+            return out
         if n.operator in _COMPARISON:
             out = self._map_literal_lookup(_COMPARISON[n.operator], n, m)
             if out is not None:
@@ -518,6 +530,13 @@ class Builder:
             left, right = right, left
             cmp_op = cmp_op.mirror()
 
+        if comparison and isinstance(right.value, str) and left.is_variable:
+            entry = m.resolve(left.variable)
+            if entry is not None and entry.value_type == ValueType.TIMESTAMP:
+                raise Unsupported(
+                    "a bare timestamp attribute compares as its RFC 3339 string in CEL, and a stored "
+                    "timestamp has lost that spelling; use timestamp() on both operands"
+                )
         if comparison:
             out = self._bare_temporal_against_timestamp(cmp_op, left, right, m)
             if out is not None:
@@ -566,6 +585,8 @@ class Builder:
         result = self.tri_state_exists(coll, alias, body, True, negated)
         if isinstance(needle_value, Expr) and omitted:
             return when(IsNull(needle_value, True), result)
+        if not needle.is_variable and not is_constant(needle_value):
+            return when(IsNull(as_expr(needle_value), True), result)
         return result
 
     def collection_macro(self, n: Node, m: _Mapper, negated: bool) -> Expr:
@@ -998,6 +1019,11 @@ class Builder:
         if isinstance(v, ListValue):
             return v.when_defined(Lit(float(len(v.elements))))
         e = as_expr(v)
+        if _value_type(v) == ValueType.TIMESTAMP:
+            raise Unsupported(
+                "size() of a timestamp attribute counts the characters of its RFC 3339 spelling, "
+                "which a stored timestamp has lost"
+            )
         if known_non_string(v):
             return Lit(None)
         return Call("length", (e,))
@@ -1008,6 +1034,13 @@ class Builder:
         lv = self.value(n.operands[0], m)
         rv = self.value(n.operands[1], m)
         op = _ARITHMETIC[n.operator]
+        out, ok = temporal_arith(op, lv, rv)
+        if ok:
+            if n.operands[0].is_variable or n.operands[1].is_variable:
+                raise Unsupported(
+                    "a duration shifts only a timestamp() value, not a bare attribute, which CEL holds as a string"
+                )
+            return out
         if op != ArithOp.ADD and (_non_numeric(lv) or _non_numeric(rv)):
             raise Unsupported(
                 f"'{n.operator}' over a string, boolean or bare timestamp operand is a CEL no-overload error"
@@ -1023,13 +1056,6 @@ class Builder:
                 return _int_div(lv, rv)
         if op == ArithOp.DIV:
             return float_div(lv, rv)
-        out, ok = temporal_arith(op, lv, rv)
-        if ok:
-            if n.operands[0].is_variable or n.operands[1].is_variable:
-                raise Unsupported(
-                    "a duration shifts only a timestamp() value, not a bare attribute, which CEL holds as a string"
-                )
-            return out
         if op == ArithOp.ADD:
             return _add_value(lv, rv)
         return _numeric_arith(op, lv, rv)
