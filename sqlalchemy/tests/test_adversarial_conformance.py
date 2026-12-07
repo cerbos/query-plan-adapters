@@ -494,9 +494,6 @@ def _assert_fitness(store, mapping, tag, case, renderings_under_another_hash_see
             == renderings_under_another_hash_seed[f"{mapping} {tag} {case['id']}"]
         ), "translating the same plan in another process gave different SQL"
 
-    # Only the collection columns reach a translation, so the other legs repeat these.
-    if store not in ("sqlite", "postgresql-pgArray"):
-        return
     unrefused = []
     for mutant in operator_mutants(_plan(case)):
         try:
