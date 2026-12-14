@@ -209,7 +209,7 @@ in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 110 / 120 |
+| extended | 111 / 121 |
 | adversarial | 601 / 710 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` (105 cases) or is skipped

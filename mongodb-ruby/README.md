@@ -214,7 +214,7 @@ case in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 114 / 120 |
+| extended | 115 / 121 |
 | adversarial | 656 / 710 |
 
 Cases marked as a planner divergence in their golden file are skipped, not compared: no adapter can

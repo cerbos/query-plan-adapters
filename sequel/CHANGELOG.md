@@ -28,6 +28,10 @@
 
 ### Changed
 
+- `exists`, `all` and `exists_one` over an association whose body cannot be NULL (comparisons and
+  `in` between columns the schema reports `allow_null: false` and constants, joined by `&&`, `||`
+  and `!`) are a plain `EXISTS`, `NOT EXISTS` or count, without the subquery that looked for an
+  erroring element. The associated table is no longer scanned for it (#801).
 - `matches()` checks its 256-literal expansion limit before allocating prefix and suffix pairs, reducing memory use when a pattern exceeds that limit.
 
 - Translates `hasAll`, `hasAny`, `hasOnly` and `hasExactly` (CEL list functions from Cerbos

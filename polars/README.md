@@ -194,7 +194,7 @@ recorded in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 109 / 120 |
+| extended | 110 / 121 |
 | adversarial | 630 / 710 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` or skipped because its

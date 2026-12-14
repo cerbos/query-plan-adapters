@@ -199,7 +199,7 @@ passed:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 112 / 120 |
+| extended | 113 / 121 |
 | adversarial | 623 / 710 |
 
 Every case that does not pass is listed with its reason in

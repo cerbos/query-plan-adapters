@@ -600,7 +600,7 @@ total but not as passed:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 112 / 120 |
+| extended | 113 / 121 |
 | adversarial | 601 / 710 |
 
 The same cases pass on all four stores, and under both MySQL prepared-statement modes. Every case

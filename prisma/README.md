@@ -514,7 +514,7 @@ current PDP, 0.58.0, identical on all six combinations, out of every golden case
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 88 / 120 |
+| extended | 89 / 121 |
 | adversarial | 444 / 710 |
 
 Every case that does not pass is refused with `UnsupportedQueryPlanError`; none returns wrong rows

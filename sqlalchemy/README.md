@@ -413,6 +413,8 @@ attr_map["request.resource.attr.tagNames"] = Relation(
   enclosing lambda's table for a nested collection (`c.subCategories` inside `categories`).
   SQLAlchemy auto-correlates only with the immediately enclosing `SELECT`.
 - `member` is the element column `in` and `hasIntersection` compare.
+- A macro whose body compares only `nullable=False` columns with constants cannot error, so it
+  is a plain `EXISTS`, `NOT EXISTS` or count, with no subquery looking for an erroring element.
 - `hop_correlation` names the predicates that cross a to-one parent; see
   [`require_hops`](#require_hops-the-one-hazard-with-a-library-helper).
 
@@ -573,7 +575,7 @@ recorded in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 94 / 120 |
+| extended | 95 / 121 |
 | adversarial | 495 / 710 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` (227 cases) or is

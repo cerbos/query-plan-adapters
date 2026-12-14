@@ -505,7 +505,7 @@ case in the tier; planner-divergence cases are skipped, not run, and count as no
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 112 / 120 |
+| extended | 113 / 121 |
 | adversarial | 552 / 710 |
 
 Every case that runs and does not pass is refused with `UnsupportedQueryPlanError`; none returns

@@ -454,7 +454,7 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 113 / 120 |
+| extended | 114 / 121 |
 | adversarial | 618 / 710 |
 
 Every other case is either refused with a `Cerbos::ActiveRecord::Error`, which the harness
