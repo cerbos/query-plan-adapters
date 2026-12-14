@@ -2,6 +2,7 @@ import { Column, Param, SQL, StringChunk, getTableName, is } from "drizzle-orm";
 import type { SQLChunk } from "drizzle-orm";
 
 import { columnTable } from "./compat";
+import { isBoolean, isNumber, isString } from "./narrowing";
 
 type Token =
   | { kind: "symbol"; text: string }
@@ -12,18 +13,10 @@ type Token =
 const LEXEME = /\s+|(<>|<=|>=|=|<|>|\(|\)|,)|([A-Za-z_][A-Za-z0-9_]*)|(\d+)|(.)/gs;
 const COMPARISONS = new Set(["=", "<>", "<", "<=", ">", ">="]);
 
-const valueToken = (value: unknown): Token => {
-  switch (typeof value) {
-    case "string":
-    case "boolean":
-    case "bigint":
-      return { kind: "value" };
-    case "number":
-      return Number.isFinite(value) ? { kind: "value" } : { kind: "other" };
-    default:
-      return { kind: "other" };
-  }
-};
+const valueToken = <T>(value: T): Token =>
+  isString(value) || isBoolean(value) || (isNumber(value) && Number.isFinite(value))
+    ? { kind: "value" }
+    : { kind: "other" };
 
 const tokenize = (chunk: SQLChunk, tokens: Token[]): Token[] => {
   if (Array.isArray(chunk)) {
