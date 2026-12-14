@@ -23,6 +23,8 @@ RSpec.describe "conformance" do
     )
   end
 
+  PLAIN_MACRO_CASE = "collection/exists/object-field-in-literal-list"
+
   def ids(plan) = dataset(plan).select_map(:id).sort
 
   # Two properties "refuse, never best-effort" rests on, checked without running a query
@@ -79,6 +81,11 @@ RSpec.describe "conformance" do
           end
 
           expect_fitness(plan)
+
+          if golden.fetch("id") == PLAIN_MACRO_CASE
+            # The outer query and the macro's one subquery.
+            expect(dataset(plan).sql.scan(/\bselect\b/i).size).to eq(2)
+          end
 
           case ConformanceCorpus.ledger_entry(golden.fetch("id"), tag)&.fetch("status")
           when nil then expect(ids(plan)).to eq(allowed)
