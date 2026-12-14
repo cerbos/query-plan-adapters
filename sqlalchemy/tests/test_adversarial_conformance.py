@@ -487,12 +487,21 @@ def renderings_under_another_hash_seed() -> dict[str, str]:
     return json.loads(child.stdout.splitlines()[-1])
 
 
+PLAIN_MACRO_CASE = "collection/exists/object-field-in-literal-list"
+
+
 def _assert_fitness(store, mapping, tag, case, renderings_under_another_hash_seed):
     if store == "sqlite" and not reads_clock(case):
         assert (
             _rendered(mapping, case)
             == renderings_under_another_hash_seed[f"{mapping} {tag} {case['id']}"]
         ), "translating the same plan in another process gave different SQL"
+
+    if store == "sqlite" and case["id"] == PLAIN_MACRO_CASE:
+        # The outer query and the macro's one subquery.
+        assert _rendered(mapping, case).upper().count("SELECT") == 2, (
+            "a macro whose body cannot be NULL looks for no erroring element"
+        )
 
     unrefused = []
     for mutant in operator_mutants(_plan(case)):
