@@ -1065,9 +1065,11 @@ const translatePlan = (queryPlan: PlanResourcesResponse, mapper: Mapper) => {
   return queryPlanToDrizzle(args);
 };
 
+const PLAIN_MACRO_CASE = "collection/exists/object-field-in-literal-list";
+
 // Two properties "refuse, never best-effort" rests on, checked without running a query
 // (conformance/README.md, "The harness contract").
-function assertFitness(queryPlan: PlanResourcesResponse, mapper: Mapper): void {
+function assertFitness(id: string, queryPlan: PlanResourcesResponse, mapper: Mapper): void {
   const render = () => {
     const result = translatePlan(queryPlan, mapper);
 
@@ -1075,6 +1077,11 @@ function assertFitness(queryPlan: PlanResourcesResponse, mapper: Mapper): void {
   };
 
   if (!readsClock(queryPlan)) expect(rendered(render)).toEqual(rendered(render));
+
+  // The outer query and the macro's one subquery.
+  if (id === PLAIN_MACRO_CASE) {
+    expect(JSON.stringify(render()).match(/\bselect\b/gi)).toHaveLength(2);
+  }
 
   expect(
     unrefusedMutants(queryPlan, (mutant) => translatePlan(mutant, mapper), UnsupportedQueryPlanError),
@@ -1185,7 +1192,7 @@ describe(`conformance (${STORE_NAME})`, () => {
         const entry = ledgerEntry(golden, tag);
 
         for (const mapper of MAPPERS) {
-          assertFitness(await planOf(golden), mapper);
+          assertFitness(golden.id, await planOf(golden), mapper);
 
           if (entry?.status === "unsupported") {
             const queryPlan = await planOf(golden);
