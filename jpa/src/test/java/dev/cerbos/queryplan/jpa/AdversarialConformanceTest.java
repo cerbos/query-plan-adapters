@@ -43,6 +43,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -226,6 +227,8 @@ class AdversarialConformanceTest {
     // conformance/README.md, "The harness contract". Neither runs a query.
 
     /** Hibernate numbers the aliases it generates from a counter every query shares. */
+    private static final String PLAIN_MACRO_CASE = "collection/exists/object-field-in-literal-list";
+
     private static final Pattern GENERATED_ALIAS = Pattern.compile("\\balias_\\d+\\b");
 
     /** The query Hibernate holds for the plan's filter, as HQL, with its aliases numbered from 0. */
@@ -253,6 +256,11 @@ class AdversarialConformanceTest {
     private static void assertFitness(String id, PlanResourcesResponse plan) {
         if (!Corpus.readsClock(plan)) {
             assertEquals(rendered(plan), rendered(plan), id + ": translating the same plan twice differed");
+        }
+        if (PLAIN_MACRO_CASE.equals(id)) {
+            String hql = hql(plan).toLowerCase(Locale.ROOT);
+            assertTrue(hql.contains("exists") && !hql.contains("max("),
+                    id + ": a body that cannot be NULL must translate to a plain EXISTS, got " + hql);
         }
         List<String> unrefused = new ArrayList<>();
         for (PlanResourcesResponse mutant : Corpus.operatorMutants(plan)) {

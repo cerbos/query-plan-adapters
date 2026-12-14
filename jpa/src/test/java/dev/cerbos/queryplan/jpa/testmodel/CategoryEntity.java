@@ -5,6 +5,7 @@
 
 package dev.cerbos.queryplan.jpa.testmodel;
 
+import jakarta.persistence.Basic;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -24,7 +25,8 @@ public class CategoryEntity {
     @Column(name = "id")
     private String id;
 
-    @Column(name = "name")
+    @Basic(optional = false)
+    @Column(name = "name", nullable = false)
     private String name;
 
     @ManyToMany(mappedBy = "categories")

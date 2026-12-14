@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- Through the jpa core, `exists`, `all` and `exists_one` over a direct `Relation` whose body
+  compares `@Basic(optional = false)` `String` attributes of the element with string constants
+  are a plain `EXISTS`, `NOT EXISTS` or count, not an aggregate run once per outer row (#801).
+
 ### Added
 
 - `hasAll`, `hasAny`, `hasOnly` and `hasExactly` (CEL list functions from Cerbos 0.58) translate

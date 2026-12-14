@@ -57,7 +57,7 @@ final class PlanWalker {
         this.presence = new PresenceTranslator(cb, tri, options.nullAttributeRepresentation());
         this.objects = new ObjectAttributeTranslator(cb, tri, presence, this);
         this.membership = new MembershipTranslator(cb, tri, leaf, subqueries, objects);
-        this.collections = new CollectionTranslator(cb, this, subqueries, objects);
+        this.collections = new CollectionTranslator(cb, this, subqueries, objects, leaf, tri);
     }
 
     /**

@@ -452,7 +452,7 @@ total but not as passed:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 112 / 120 |
+| extended | 113 / 121 |
 | adversarial | 593 / 710 |
 
 Every case that does not pass is listed with its reason in
@@ -584,7 +584,11 @@ A CEL evaluation error denies, and the adapter reproduces this with SQL three-va
 
 - Collection macros are tri-state: `items.all(t, t.qty > 0)` with a NULL `qty` is UNKNOWN under both
   `all` and `!all`; `exists` is still true if any element matches, `all` still false if any fails,
-  `exists_one` errors on any unknown element.
+  `exists_one` errors on any unknown element. A macro over a direct relation whose body cannot be
+  UNKNOWN skips the score and is a plain `EXISTS`, `NOT EXISTS` or count, which the store can
+  answer without visiting the relation once per row: `==`, `!=` and `in` between a `String`
+  attribute of the element that is the id or `@Basic(optional = false)` and string constants,
+  joined by `&&`, `||` and `!`. `@Column(nullable = false)` alone is not read.
 - A ternary with a NULL condition column is UNKNOWN, so `!(ternary)` can't include the row.
 - `ne` against an unsolvable string concatenation reduces to `IS NOT NULL`, not `TRUE`.
 
