@@ -55,15 +55,19 @@ func FromGraph(graph *gen.Graph) (*cerbosent.Schema, error) {
 	schema := &cerbosent.Schema{}
 	nodes := slices.SortedFunc(slices.Values(graph.Nodes), func(a, b *gen.Type) int { return strings.Compare(a.Name, b.Name) })
 	for _, t := range nodes {
-		st := cerbosent.SchemaType{Name: t.Name, Columns: map[string]string{}, Fields: map[string]string{}}
+		st := cerbosent.SchemaType{Name: t.Name, Columns: map[string]string{}, Fields: map[string]string{}, NotNull: map[string]bool{}}
 		if t.HasOneFieldID() {
 			st.ID = t.ID.StorageKey()
 			st.Columns[st.ID] = t.ID.Type.Type.String()
 			st.Fields[t.ID.Name] = st.ID
+			st.NotNull[st.ID] = true
 		}
 		for _, f := range t.Fields {
 			st.Columns[f.StorageKey()] = f.Type.Type.String()
 			st.Fields[f.Name] = f.StorageKey()
+			if !f.Optional {
+				st.NotNull[f.StorageKey()] = true
+			}
 		}
 		for _, e := range t.Edges {
 			edge, err := readEdge(t, e)
@@ -164,6 +168,15 @@ func Source(pkg string, schema *cerbosent.Schema) ([]byte, error) {
 		sort.Strings(names)
 		for _, n := range names {
 			fmt.Fprintf(&b, "%q: %q,", n, t.Fields[n])
+		}
+		b.WriteString("}, NotNull: map[string]bool{")
+		required := make([]string, 0, len(t.NotNull))
+		for c := range t.NotNull {
+			required = append(required, c)
+		}
+		sort.Strings(required)
+		for _, c := range required {
+			fmt.Fprintf(&b, "%q: true,", c)
 		}
 		b.WriteString("}")
 		if len(t.Edges) > 0 {
