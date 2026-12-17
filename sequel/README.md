@@ -56,7 +56,7 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 104 / 120 |
+| extended | 105 / 121 |
 | adversarial | 577 / 710 |
 
 Every other case is refused with a `Cerbos::Sequel::Error`, which the harness asserts.
@@ -94,6 +94,10 @@ attribute is missing), a list or map needle is never a member of a mapped associ
 members, or constants, minus a list), and `in` over `map()` of a list of constants are
 translated element by element; an element's error makes the whole list UNKNOWN, as it does in
 CEL.
+
+`exists`, `all` and `exists_one` over an association look for an element whose body errors with a
+second subquery. A body that compares only columns the schema reports `allow_null: false` with
+constants cannot error, and is a plain `EXISTS`, `NOT EXISTS` or count.
 
 `intersect`, `except` and `isSubset` over an association of scalar members become `EXISTS` and
 `COUNT` subqueries, held until `size()` or a comparison with `[]` gives them a meaning that needs

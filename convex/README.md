@@ -284,7 +284,7 @@ total is every golden case in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 115 / 120 |
+| extended | 116 / 121 |
 | adversarial | 672 / 710 |
 
 Cases the golden marks as a planner divergence are skipped, not compared: no adapter can pass

@@ -195,6 +195,13 @@ cases:
   condition:
     match:
       expr: '(R.attr.tagNames.exists(tagName, tagName in ["public", "other"]))'
+- id: 'collection/exists/object-field-in-literal-list'
+  tier: extended
+  intent: 'exists() over an object list whose body tests a field of the element for membership in a literal list (categories.exists(c, c.name in ["business", "other"])).'
+  trap: 'The body reads only a field every element has, so no element can raise an error; a store looking for one anyway reads every related row (#801).'
+  condition:
+    match:
+      expr: 'R.attr.categories.exists(c, c.name in ["business", "other"])'
 - id: 'collection/exists/has-in-lambda'
   tier: adversarial
   intent: 'tags.exists(t, has(t.name)): a presence test on a field of each element.'

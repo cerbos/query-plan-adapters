@@ -200,6 +200,9 @@ type Entry struct {
 	ValueType ValueType
 	// NullConvention declares this column's NULL representation. See NullConvention.
 	NullConvention NullConvention
+	// NotNull declares that the store enforces NOT NULL on Column. A collection macro whose body
+	// reads only such columns looks for no erroring element, so it is one subquery.
+	NotNull bool
 }
 
 // Mapper resolves a plan variable — the full reference as the planner emits it, e.g.

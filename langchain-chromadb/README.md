@@ -384,7 +384,7 @@ caller must. Passed cases on the current PDP, 0.58.0, out of every golden case i
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 103 / 120 |
+| extended | 104 / 121 |
 | adversarial | 633 / 710 |
 
 Without `allowPostFilter`, the 383 cases the post-filter answers throw `UnsupportedOperatorError`

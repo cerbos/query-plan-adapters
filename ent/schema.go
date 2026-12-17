@@ -24,7 +24,9 @@ type SchemaType struct {
 	Columns map[string]string
 	// Fields maps each ent field name, the id's included, to its column.
 	Fields map[string]string
-	Name   string
+	// NotNull holds the columns ent creates NOT NULL: the id and every field that is not Optional.
+	NotNull map[string]bool
+	Name    string
 	// ID is the id column, empty for a composite id.
 	ID    string
 	Edges []SchemaEdge
@@ -77,6 +79,9 @@ type SchemaEntry struct {
 	// ValueType is inferred from the column's ent field type when left as ValueDefault.
 	ValueType      queryplan.ValueType
 	NullConvention NullConvention
+	// NotNull declares the column NOT NULL, as Entry.NotNull does. An inferred column reads it
+	// from the schema.
+	NotNull bool
 }
 
 // SchemaOption configures Schema.Mapper.
@@ -383,7 +388,10 @@ func column(typ *SchemaType, entry SchemaEntry) (Entry, error) {
 	if valueType == ValueDefault {
 		valueType = valueTypeOf(fieldType)
 	}
-	return Entry{Column: entry.Column, ValueType: valueType, NullConvention: entry.NullConvention}, nil
+	return Entry{
+		Column: entry.Column, ValueType: valueType, NullConvention: entry.NullConvention,
+		NotNull: entry.NotNull || typ.NotNull[entry.Column],
+	}, nil
 }
 
 // valueTypeOf reads a ValueType from an ent field type name. A type with no CEL counterpart the

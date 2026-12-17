@@ -42,6 +42,8 @@ module Cerbos
         # * +all+ ignores the errors if one element gives false;
         # * +exists_one+ never ignores them, because it must count all the elements.
         def quantifier(operator, scope, body)
+          return scope.guarded(total_quantifier(operator, scope, body)) if never_null?(body)
+
           error_witness = scope.exists(SqlSupport.is_null(body))
 
           quantified =
@@ -67,6 +69,64 @@ module Cerbos
           # A chain must require its parent hops. Without that, `all` over an absent parent is
           # vacuously TRUE and gives back a row that the PDP denies. See {Relations::Scope#guarded}.
           scope.guarded(quantified)
+        end
+
+        # A body that is never NULL has no erroring element, so each quantifier is one subquery.
+        def total_quantifier(operator, scope, body)
+          case operator
+          when "exists" then scope.exists(body)
+          when "all" then SqlSupport.not_node(scope.exists(SqlSupport.not_node(body)))
+          when "exists_one" then SqlSupport.comparison("eq", scope.count(body), 1)
+          else raise UnsupportedOperatorError, "Unsupported collection macro: #{operator}"
+          end
+        end
+
+        COMPARISONS = %i[= != < > <= >=].freeze
+
+        # True when a predicate is proven never to be NULL: comparisons and IN between NOT NULL
+        # columns and constants, IS [NOT] NULL, and AND, OR and NOT of those. A conjunct after
+        # `column IS NOT NULL` may read that column. An unrecognised node proves nothing.
+        def never_null?(node, known = [])
+          case node
+          when true, false then true
+          when SqlSupport::BooleanExpression then boolean_never_null?(node, known)
+          when ::Sequel::SQL::PlaceholderLiteralString
+            node.str == ["(NOT ", ")"] && never_null?(node.args.first, known)
+          else false
+          end
+        end
+
+        def boolean_never_null?(node, known)
+          args = node.args
+          case node.op
+          when :AND
+            known = known.dup
+            args.all? do |arg|
+              never_null?(arg, known).tap { known << arg.args.first if null_test?(arg) && arg.op == :"IS NOT" }
+            end
+          when :OR then args.all? { |arg| never_null?(arg, known) }
+          when :NOT then never_null?(args.first, known)
+          when :IS, :"IS NOT" then args.last.nil?
+          when :IN
+            args.last.is_a?(Array) && !args.last.empty? && [args.first, *args.last].all? { |arg| value_never_null?(arg, known) }
+          else COMPARISONS.include?(node.op) && args.all? { |arg| value_never_null?(arg, known) }
+          end
+        end
+
+        def null_test?(node)
+          node.is_a?(SqlSupport::BooleanExpression) && [:IS, :"IS NOT"].include?(node.op) && node.args.last.nil?
+        end
+
+        def value_never_null?(value, known)
+          case value
+          when ::Sequel::LiteralString then false
+          when ::String, true, false, ::Integer then true
+          when ::Float then value.finite?
+          when ::Sequel::SQL::PlaceholderLiteralString
+            wrapper = value.is_a?(SqlSupport::Collated) || value.str == "CONVERT(? USING utf8mb4)"
+            wrapper && value.args.size == 1 && value_never_null?(value.args.first, known)
+          else @not_null_columns.key?(value) || known.any? { |column| column.equal?(value) || column == value }
+          end
         end
 
         # A macro over a list of constants. The planner sends the list itself when the collection

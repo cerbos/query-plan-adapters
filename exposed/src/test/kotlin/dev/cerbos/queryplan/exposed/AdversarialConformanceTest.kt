@@ -322,10 +322,16 @@ class AdversarialConformanceTest {
         private fun rendered(plan: PlanResourcesResponse, mapping: AttributeMappings): String =
             runCatching { sql(plan, mapping) }.getOrElse { "${it.javaClass.name}: ${it.message}" }
 
+        private const val PLAIN_MACRO_CASE = "collection/exists/object-field-in-literal-list"
+
         fun assertFitness(id: String, plan: PlanResourcesResponse) {
             for (mapping in listOf(MAPPING, DECLARED_MAPPING)) {
                 if (!Corpus.readsClock(plan)) {
                     assertEquals(rendered(plan, mapping), rendered(plan, mapping), "$id: translating the same plan twice differed")
+                }
+                if (id == PLAIN_MACRO_CASE) {
+                    val selects = Regex("\\bselect\\b", RegexOption.IGNORE_CASE).findAll(sql(plan, mapping)).count()
+                    assertEquals(2, selects, "$id: a macro whose body cannot be NULL looks for no erroring element")
                 }
                 val unrefused = Corpus.operatorMutants(plan).mapNotNull { mutant ->
                     runCatching { sql(mutant, mapping) }.fold(

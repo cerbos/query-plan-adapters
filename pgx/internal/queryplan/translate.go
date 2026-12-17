@@ -525,6 +525,7 @@ func elementColumn(alias string, field *Entry) Column {
 	return Column{
 		Qualifier: alias, Name: field.Column, Type: field.ValueType,
 		ExplicitNull: field.NullConvention == NullConventionExplicit,
+		NotNull:      field.NotNull,
 	}
 }
 
@@ -702,6 +703,15 @@ func (b *builder) requireHops(rel *Relation, parent string, expr Expr) Expr {
 func (b *builder) triStateExists(rel *Relation, alias, parent string, body Expr, sem macroSemantics, negated bool) Expr {
 	s := b.relationScope(rel, alias, parent)
 
+	// A body that is never NULL has no erroring element to look for.
+	if neverNullExpr(body, nil) {
+		var plain Expr = s.exists(body)
+		if sem.witness == TruthFalse {
+			plain = Not{X: s.exists(Not{X: body})}
+		}
+		return negate(b.requireHops(rel, parent, plain), negated)
+	}
+
 	triState := Case{
 		Whens: []When{
 			{Cond: s.exists(TruthTest{X: body, Want: sem.witness}), Then: BoolConst{V: sem.witnessResult}},
@@ -781,6 +791,10 @@ func (b *builder) collectionMacro(n *node, m Mapper, negated bool) (Expr, error)
 		// exists_one never absorbs an erroring element, so the UNKNOWN witness is checked first
 		// and only then is the exact-one count decided.
 		count := s.count(TruthTest{X: bodyExpr, Want: TruthTrue})
+		if neverNullExpr(bodyExpr, nil) {
+			one := Cmp{Op: OpEq, L: s.count(bodyExpr), R: Lit{V: float64(1)}}
+			return negate(b.requireHops(rel, entry.Qualifier, one), negated), nil
+		}
 		triState := Case{
 			Whens: []When{
 				{Cond: s.exists(TruthTest{X: bodyExpr, Want: TruthUnknown}), Then: Lit{V: nil}},
@@ -1801,6 +1815,7 @@ func (b *builder) resolveVariable(reference string, m Mapper) (value, error) {
 		Name:         entry.Column,
 		ExplicitNull: entry.NullConvention == NullConventionExplicit,
 		Type:         entry.ValueType,
+		NotNull:      entry.NotNull,
 	}, nil
 }
 

@@ -146,10 +146,17 @@ public sealed class ConformanceTests(Store store)
     /// Translating the same plan twice renders the same query, and renaming any one operator to one no
     /// plan holds is refused rather than translated around.
     /// </summary>
+    private const string PlainMacroCase = "collection/exists/object-field-in-literal-list";
+
     private void AssertFitness(JsonNode golden)
     {
         var plan = Corpus.Plan(golden);
         if (!Corpus.ReadsClock(golden)) Assert.Equal(Rendered(plan), Rendered(plan));
+        if (golden["id"]!.GetValue<string>() == PlainMacroCase)
+        {
+            var sql = Rendered(plan);
+            Assert.True(System.Text.RegularExpressions.Regex.Count(sql, @"\bSELECT\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) == 2, "a body that cannot be NULL must translate to one subquery, got " + sql);
+        }
         foreach (var mutant in Corpus.OperatorMutants(plan))
         {
             var rendered = Rendered(mutant);

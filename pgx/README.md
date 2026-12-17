@@ -130,6 +130,7 @@ error, never a guessed column name.
 | `Column` | Column on the row being read (the resource row, or the element row inside a collection). |
 | `ValueType` | `ValueTimestamp`, `ValueBool`, `ValueString`, `ValueNumber`, or `ValueDefault`. The plan carries no types; declare them where storage needs it (see [Declaring value types](#declaring-value-types)). |
 | `NullConvention` | Per-attribute NULL convention. See [NULL representation](#null-representation). |
+| `NotNull` | The column is `NOT NULL`. A macro whose body compares only such columns of the element with constants is a plain `EXISTS`, `NOT EXISTS` or count, with no subquery looking for an erroring element. |
 | `Relation` | A collection- or object-valued attribute stored in another table. |
 | `ScalarRelation` | A scalar read through a **to-one** relation (`R.attr.parent.name`), rendered as a correlated scalar subquery. Declaring it asserts your schema makes the match unique. |
 | `Qualifier` | Table or alias to read `Column` from. Normally left empty; the translator fills it in. |
@@ -273,7 +274,7 @@ PDP's goldens (0.55.0) are replayed too.
 | Tier | Passed / total (PDP 0.58.0) |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 109 / 120 |
+| extended | 110 / 121 |
 | adversarial | 574 / 710 |
 
 The total is every golden case in the tier for PDP 0.58.0. A case whose golden records a

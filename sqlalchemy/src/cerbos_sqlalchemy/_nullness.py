@@ -7,10 +7,39 @@ SQLAlchemy gives ``NOT`` and ``IS`` the same precedence, so ``not_(x).is_(None)`
 ``NOT x IS NULL``, which PostgreSQL reads as ``NOT (x IS NULL)``.
 """
 
+import math
 from typing import Any
 
 from sqlalchemy.orm import InstrumentedAttribute
-from sqlalchemy.sql.elements import BindParameter, ColumnClause, Grouping, Null
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.elements import (
+    BinaryExpression,
+    BindParameter,
+    BooleanClauseList,
+    Case,
+    ColumnClause,
+    False_,
+    Grouping,
+    Null,
+    True_,
+    TypeCoerce,
+    UnaryExpression,
+)
+from sqlalchemy.sql.functions import FunctionElement
+
+_COMPARISONS = frozenset(
+    {
+        operators.eq,
+        operators.ne,
+        operators.lt,
+        operators.le,
+        operators.gt,
+        operators.ge,
+        operators.in_op,
+        operators.not_in_op,
+    }
+)
+_NULL_TESTS = frozenset({operators.is_, operators.is_not})
 
 
 def _grouped(expression: Any) -> Any:
@@ -29,3 +58,95 @@ def is_null(expression: Any) -> Any:
 
 def is_not_null(expression: Any) -> Any:
     return _grouped(expression).isnot(None)
+
+
+def _plain(value: Any) -> bool:
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, (list, tuple)):
+        return bool(value) and all(_plain(member) for member in value)
+    return isinstance(value, (str, bool, int))
+
+
+def _guarded_column(expression: Any) -> Any:
+    """The column ``expression`` tests as ``column IS NOT NULL``, or None."""
+    while isinstance(expression, Grouping):
+        expression = expression.element
+    if (
+        isinstance(expression, BinaryExpression)
+        and expression.operator is operators.is_not
+        and isinstance(expression.right, Null)
+        and isinstance(expression.left, ColumnClause)
+    ):
+        return expression.left
+    return None
+
+
+def _operand_never_null(expression: Any, known: tuple[Any, ...]) -> bool:
+    if isinstance(expression, (Grouping, TypeCoerce)):
+        inner = (
+            expression.element
+            if isinstance(expression, Grouping)
+            else expression.clause
+        )
+        return _operand_never_null(inner, known)
+    if isinstance(expression, FunctionElement):
+        clauses = list(expression.clauses)
+        return (
+            expression.name.startswith("cerbos_exact")
+            and len(clauses) == 1
+            and _operand_never_null(clauses[0], known)
+        )
+    if isinstance(expression, BindParameter):
+        return expression.callable is None and _plain(expression.value)
+    if isinstance(expression, ColumnClause):
+        return getattr(expression, "nullable", None) is False or any(
+            expression.compare(column) for column in known
+        )
+    return False
+
+
+def never_null(expression: Any, known: tuple[Any, ...] = ()) -> bool:
+    """Whether a predicate is proven never to be SQL NULL: comparisons and ``IN`` over NOT NULL
+    columns and bound non-null constants, ``IS [NOT] NULL``, and ``AND`` / ``OR`` / ``NOT`` of
+    those. A conjunct after ``column IS NOT NULL`` may read that column. Anything else proves
+    nothing.
+    """
+    if isinstance(expression, Grouping):
+        return never_null(expression.element, known)
+    if isinstance(expression, (True_, False_)):
+        return True
+    if isinstance(expression, BooleanClauseList):
+        conjunction = expression.operator is operators.and_
+        for clause in expression.clauses:
+            if not never_null(clause, known):
+                return False
+            guarded = _guarded_column(clause) if conjunction else None
+            if guarded is not None:
+                known = (*known, guarded)
+        return True
+    if isinstance(expression, UnaryExpression):
+        return expression.operator is operators.inv and never_null(
+            expression.element, known
+        )
+    if isinstance(expression, Case):
+        if expression.value is not None or expression.else_ is not None:
+            return False
+        if len(expression.whens) != 1:
+            return False
+        condition, result = expression.whens[0]
+        guarded = _guarded_column(condition)
+        return (
+            guarded is not None
+            and _operand_never_null(guarded, known)
+            and never_null(result, known)
+        )
+    if isinstance(expression, BinaryExpression):
+        if expression.operator in _NULL_TESTS:
+            return isinstance(expression.right, Null)
+        return (
+            expression.operator in _COMPARISONS
+            and _operand_never_null(expression.left, known)
+            and _operand_never_null(expression.right, known)
+        )
+    return False

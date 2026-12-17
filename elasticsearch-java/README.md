@@ -518,7 +518,7 @@ the current PDP (0.58.0), where the total is every golden case in the tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 31 / 32 |
-| extended | 53 / 120 |
+| extended | 54 / 121 |
 | adversarial | 250 / 710 |
 
 Every case that does not pass is either refused with `UnsupportedPlanShapeException`, never answered

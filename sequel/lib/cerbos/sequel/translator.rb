@@ -206,6 +206,7 @@ module Cerbos
         # expression, and that same object goes through the translation without a change. Thus
         # identity is the correct comparison here.
         @column_types = {}.compare_by_identity
+        @not_null_columns = {}.compare_by_identity
         @timestamp_operands = {}.compare_by_identity
         @cel_types = {}.compare_by_identity
         @null_representations = {}.compare_by_identity
@@ -249,6 +250,9 @@ module Cerbos
         column = owner_model&.db_schema&.[](column_name.to_sym)
         type = column && (column[:type] || fractional_temporal_type(column[:db_type]))
         @column_types[node] = type if type
+        # A column read through a to-one hop is NULL where the hop is absent.
+        plain = node.is_a?(::Sequel::SQL::QualifiedIdentifier) || node.is_a?(::Sequel::SQL::Identifier)
+        @not_null_columns[node] = true if plain && column && column[:allow_null] == false
         node
       end
 

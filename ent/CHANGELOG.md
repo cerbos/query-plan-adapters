@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `exists`, `all` and `exists_one` over a relation whose body cannot be NULL (comparisons and `in`
+  between columns declared `NotNull` and constants, joined by `&&`, `||` and `!`) are a plain
+  `EXISTS`, `NOT EXISTS` or count, without the subquery that looked for an erroring element. The
+  related table is no longer scanned for it (#801).
+- Added `Entry.NotNull`, `SchemaEntry.NotNull` and `SchemaType.NotNull`, which declare a column NOT
+  NULL. `entcerbos` writes `SchemaType.NotNull` from the ent schema (the id and every field that is
+  not `Optional`): regenerate `cerbos_schema.go` to pick it up.
+
 ## v0.4.0
 
 - **Breaking:** `string()` over a column with no declared `ValueType`, and a comparison between such a

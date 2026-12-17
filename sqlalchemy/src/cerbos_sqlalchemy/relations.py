@@ -23,7 +23,7 @@ from sqlalchemy import (
     true,
 )
 
-from cerbos_sqlalchemy._nullness import is_null
+from cerbos_sqlalchemy._nullness import is_null, never_null
 from cerbos_sqlalchemy._operators import OPERATOR_FNS, exact_pair, require_lowerable
 from cerbos_sqlalchemy.errors import UnsupportedPlanError
 
@@ -178,6 +178,8 @@ def _default(operator: str, left: Any, right: Any) -> Any:
 
 def _exists_fn(collection: Any, body: Any) -> Any:
     relation = _relation("exists", collection)
+    if never_null(body):
+        return relation._guarded(relation._exists(body))
     return relation._guarded(
         case(
             (relation._exists(body), true()),
@@ -189,6 +191,8 @@ def _exists_fn(collection: Any, body: Any) -> Any:
 
 def _all_fn(collection: Any, body: Any) -> Any:
     relation = _relation("all", collection)
+    if never_null(body):
+        return relation._guarded(not_(relation._exists(not_(body))))
     return relation._guarded(
         case(
             (relation._exists(not_(body)), false()),
@@ -200,6 +204,8 @@ def _all_fn(collection: Any, body: Any) -> Any:
 
 def _exists_one_fn(collection: Any, body: Any) -> Any:
     relation = _relation("exists_one", collection)
+    if never_null(body):
+        return relation._guarded(relation._count(body) == 1)
     return relation._guarded(
         case(
             (relation._errors(body), null()),

@@ -483,7 +483,7 @@ func declaredMapper() cerbosent.Mapper {
 		Table:        categoryTable,
 		SourceColumn: "id", TargetColumn: "resource_id",
 		Fields: map[string]cerbosent.Entry{
-			"name":          {Column: "name", ValueType: cerbosent.ValueString},
+			"name":          {Column: "name", ValueType: cerbosent.ValueString, NotNull: true},
 			"subCategories": {Relation: subCategories},
 		},
 	}
@@ -872,6 +872,8 @@ func (s *store) query(mapper cerbosent.Mapper, plan *responsev1.PlanResourcesRes
 // (conformance/README.md, "The harness contract"): translating the plan twice gives the same SQL
 // and arguments, and the plan with any one operator renamed to one the adapter cannot know is
 // refused.
+const plainMacroCase = "collection/exists/object-field-in-literal-list"
+
 func (s *store) fitness(t *testing.T, mapper cerbosent.Mapper, golden Golden) {
 	t.Helper()
 	plan, err := golden.PlanResponse(time.Now())
@@ -883,6 +885,14 @@ func (s *store) fitness(t *testing.T, mapper cerbosent.Mapper, golden Golden) {
 		require.Equal(t, firstErr, secondErr, "translating the same plan twice failed differently")
 		require.Equal(t, first, second, "translating the same plan twice gave different SQL")
 		require.Equal(t, firstArgs, secondArgs, "translating the same plan twice gave different arguments")
+	}
+
+	if golden.ID == plainMacroCase {
+		query, _, err := s.query(mapper, plan)
+		require.NoError(t, err)
+		// The outer query and the macro's one subquery.
+		require.Equal(t, 2, strings.Count(strings.ToUpper(query), "SELECT"),
+			"a macro whose body cannot be NULL looks for no erroring element\nSQL: %s", query)
 	}
 
 	for _, mutant := range operatorMutants(plan) {

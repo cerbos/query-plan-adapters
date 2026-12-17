@@ -144,6 +144,11 @@ Each adapter implements this once, in its own language. It needs no PDP.
        subtrees refuse any operator outside the set a Cerbos plan holds before translating. That
        set is the operators the goldens hold, which the generator writes into each of those
        adapters, so a PDP pin that brings a new operator changes every copy in one regeneration.
+     - *Plain macro.* The body of `collection/exists/object-field-in-literal-list` compares a NOT
+       NULL column with constants, so it cannot error. A harness whose adapter translates a
+       relation macro to SQL asserts the rendered filter for that case is one plain `EXISTS`
+       subquery: no second subquery looking for an erroring element, and no aggregate scored per
+       outer row. Either makes the store visit the related table for every row (#801).
    - Look the case up in the adapter's ledger. An entry applies unless its `pdp` list excludes this tag.
    - Where the adapter's language has a Cerbos SDK that reshapes the `PlanResources` response
      (JavaScript, Python's HTTP client, Ruby), hand the adapter what that SDK returns: serve the

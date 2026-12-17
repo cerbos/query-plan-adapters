@@ -179,7 +179,7 @@ func buildMapper() cerbospgx.Mapper {
 		Table:        categoryTable,
 		SourceColumn: "id", TargetColumn: "resource_id",
 		Fields: map[string]cerbospgx.Entry{
-			"name":          {Column: "name", ValueType: cerbospgx.ValueString},
+			"name":          {Column: "name", ValueType: cerbospgx.ValueString, NotNull: true},
 			"subCategories": {Relation: subCategories},
 		},
 	}
@@ -557,6 +557,8 @@ func translateGolden(mapper cerbospgx.Mapper, plan *responsev1.PlanResourcesResp
 // (conformance/README.md, "The harness contract"): translating the plan twice gives the same SQL
 // and arguments, and the plan with any one operator renamed to one the adapter cannot know is
 // refused.
+const plainMacroCase = "collection/exists/object-field-in-literal-list"
+
 func fitness(t *testing.T, mapper cerbospgx.Mapper, golden Golden) {
 	t.Helper()
 	plan, err := golden.PlanResponse(time.Now())
@@ -568,6 +570,13 @@ func fitness(t *testing.T, mapper cerbospgx.Mapper, golden Golden) {
 		require.Equal(t, firstErr, secondErr, "translating the same plan twice failed differently")
 		require.Equal(t, first.Where, second.Where, "translating the same plan twice gave different SQL")
 		require.Equal(t, first.Args, second.Args, "translating the same plan twice gave different arguments")
+	}
+
+	if golden.ID == plainMacroCase {
+		result, err := translateGolden(mapper, plan)
+		require.NoError(t, err)
+		require.Equal(t, 1, strings.Count(strings.ToUpper(result.Where), "SELECT"),
+			"a macro whose body cannot be NULL looks for no erroring element\nSQL: %s", result.Where)
 	}
 
 	for _, mutant := range operatorMutants(plan) {

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `exists`, `all` and `exists_one` over a relation whose body cannot be NULL (comparisons and `in`
+  between columns declared `NotNull` and constants, joined by `&&`, `||` and `!`) are a plain
+  `EXISTS`, `NOT EXISTS` or count, without the subquery that looked for an erroring element. The
+  related table is no longer scanned for it (#801).
+- Added `Entry.NotNull`, which declares a column NOT NULL.
+
 ## v0.3.0
 
 - **Breaking:** refuses int arithmetic beside an attribute (`size(R.attr.tags) + R.attr.aDouble`), a CEL no-overload error since every attribute number is a double; `size()` of a `ValueTimestamp` column; and a bare `ValueTimestamp` column compared with a string literal, which CEL compares by the spelling the attribute was sent with.

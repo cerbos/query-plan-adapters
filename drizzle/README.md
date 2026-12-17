@@ -220,6 +220,11 @@ still reads that column by position.
   the TRUE ones that is NULL if any element's condition is UNKNOWN, since CEL's `exists_one`
   absorbs no error. `size(filter(...))` over a literal list counts the same way, and `map()` over a
   literal list is unrolled into the list of its substituted bodies.
+- A relation macro looks for an element whose body is UNKNOWN (CEL's error) with a second
+  subquery, which no index serves. It is left out when the body cannot be NULL: comparisons and
+  `in` between `.notNull()` columns and constants, joined by `&&`, `||` and `!`. The macro is then
+  one `EXISTS` the store plans as a join, so declare `.notNull()` on the columns a body reads
+  wherever the database enforces it.
 - `size(a.except(b))` is `size(a.filter(t, !(t in b)))`, as Cerbos keeps each element `b` does not
   contain. `b` must be constant unless `a` is a non-empty literal list, because an erroring `b` makes
   `except()` raise even when `a` is empty.
@@ -500,7 +505,7 @@ case in the tier; planner-divergence cases are skipped, not run, and count as no
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 112 / 120 |
+| extended | 113 / 121 |
 | adversarial | 552 / 710 |
 
 Every case that runs and does not pass is refused with `UnsupportedQueryPlanError`; none returns

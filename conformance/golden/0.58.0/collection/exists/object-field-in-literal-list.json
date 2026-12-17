@@ -1,0 +1,74 @@
+{
+  "allowed": [
+    "a1",
+    "a6",
+    "a8",
+    "c1",
+    "i9"
+  ],
+  "degenerateReason": null,
+  "id": "collection/exists/object-field-in-literal-list",
+  "intent": "exists() over an object list whose body tests a field of the element for membership in a literal list (categories.exists(c, c.name in [\"business\", \"other\"])).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.categories"
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "c.name"
+                      },
+                      {
+                        "value": [
+                          "business",
+                          "other"
+                        ]
+                      }
+                    ],
+                    "operator": "in"
+                  }
+                },
+                {
+                  "variable": "c"
+                }
+              ],
+              "operator": "lambda"
+            }
+          }
+        ],
+        "operator": "exists"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/exists/object-field-in-literal-list",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.categories.exists(c, c.name in [\"business\", \"other\"])"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "extended",
+  "trap": "The body reads only a field every element has, so no element can raise an error; a store looking for one anyway reads every related row (#801)."
+}

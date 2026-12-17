@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- `exists`, `all` and `exists_one` over a direct `Relation` whose body cannot be UNKNOWN (`==`,
+  `!=` and `in` between a `String` attribute of the element that is the id or declared
+  `@Basic(optional = false)` and string constants, joined by `&&`, `||` and `!`) are a plain
+  `EXISTS`, `NOT EXISTS` or count. The scoring aggregate they replace ran once per outer row
+  (#801).
+
 ### Added
 
 - Translates `hasAll`, `hasAny`, `hasOnly` and `hasExactly` (CEL list functions from Cerbos

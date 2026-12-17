@@ -176,7 +176,7 @@ divergence is skipped, and counts toward the total but not as passed:
 | Tier | Passed / total |
 | --- | --- |
 | core | 32 / 32 |
-| extended | 112 / 120 |
+| extended | 113 / 121 |
 | adversarial | 593 / 710 |
 
 Every case that does not pass is listed with its reason in

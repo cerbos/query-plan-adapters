@@ -86,6 +86,8 @@ type Column struct {
 	ExplicitNull bool
 	// Type retains the caller's scalar declaration for casts, concatenation and coercion guards.
 	Type ValueType
+	// NotNull is the caller's declaration that the column is NOT NULL in the store.
+	NotNull bool
 }
 
 // Lit is a value bound as a query parameter. A nil V renders as SQL NULL.

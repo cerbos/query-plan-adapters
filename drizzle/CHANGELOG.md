@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `exists`, `all` and `exists_one` over a relation whose body cannot be NULL (comparisons and `in` between `.notNull()` columns and constants, joined by `&&`, `||` and `!`) are a plain `EXISTS`, `NOT EXISTS` or count, without the second subquery that looked for an erroring element. That subquery read the whole related table; on PostgreSQL 18 with 10⁶ resources and 2 × 10⁶ tags, a first page under `R.attr.tags.exists(t, t.owner in P.attr.groups)` went from about 120 ms to 3 ms. The rows returned are unchanged.
+- The matching subquery of a relation `exists` tests its body bare, not as `(body) is true`, so an index on the column the body compares can serve it.
+
 ## v0.7.0
 
 - Fixed an over-grant: a timestamp attribute shifted by a duration and compared with a literal (`!(timestamp(R.attr.updatedAt) + duration("48h") < timestamp("2000-01-01T00:00:00Z"))`) matched rows whose shift passes year 9999, which CEL raises on. The comparison now requires the shift to stay in range under either polarity.

@@ -1170,6 +1170,15 @@ resourcePolicy:
       condition:
         match:
           expr: (R.attr.tagNames.exists(tagName, tagName in ["public", "other"]))
+    # collection/exists/object-field-in-literal-list
+    - actions:
+        - collection/exists/object-field-in-literal-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.categories.exists(c, c.name in ["business", "other"])
     # collection/exists/has-in-lambda
     - actions:
         - collection/exists/has-in-lambda

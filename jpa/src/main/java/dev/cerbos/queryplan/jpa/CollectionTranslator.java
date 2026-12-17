@@ -27,10 +27,15 @@ final class CollectionTranslator {
     private final PlanWalker walker;
     private final ChainSubqueries subqueries;
     private final ObjectAttributeTranslator objects;
+    private final LeafTranslator leaf;
+    private final TriPredicate tri;
 
     CollectionTranslator(CriteriaBuilder cb, PlanWalker walker, ChainSubqueries subqueries,
-                         ObjectAttributeTranslator objects) {
+                         ObjectAttributeTranslator objects, LeafTranslator leaf,
+                         TriPredicate tri) {
         this.cb = cb;
+        this.leaf = leaf;
+        this.tri = tri;
         this.walker = walker;
         this.subqueries = subqueries;
         this.objects = objects;
@@ -95,6 +100,14 @@ final class CollectionTranslator {
         SubqueryBodyBuilder bodyBuilder = (sub, tailJoin, rebased) -> walker.traverse(body,
                 Scope.lambda(tailJoin, sub, ref.tail(), lambdaVarName, rebased));
 
+        if (!ref.isChained() && NeverNullBody.holds(body, lambdaVarName, null, leaf)) {
+            Predicate plain = walker.enterMacro(op,
+                    () -> plainMacro(op, scope, ref, body, lambdaVarName));
+            if (plain != null) {
+                return plain;
+            }
+        }
+
         return walker.enterMacro(op, () -> switch (op) {
             case "exists" ->
                     cb.equal(subqueries.requireLeadingHops(scope, ref,
@@ -110,6 +123,30 @@ final class CollectionTranslator {
                             Long.class), 1L);
             default -> throw Refusals.internal("Unsupported collection operator: " + op);
         });
+    }
+
+    /**
+     * A macro whose body {@link NeverNullBody} proves never UNKNOWN needs no element score:
+     * {@code EXISTS}, {@code NOT EXISTS} of the negated body, or a count. Null when unproven.
+     */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private Predicate plainMacro(String op, Scope scope, Scope.ResolvedRelation ref,
+                                 Operand body, String lambdaVarName) {
+        boolean counted = "exists_one".equals(op);
+        ChainSubquery<?> cs = counted ? subqueries.countSubquery(scope, ref)
+                : subqueries.chainSubquery(Integer.class, scope, ref);
+        Scope element = Scope.lambda(cs.tailJoin(), cs.sub(), ref.tail(), lambdaVarName,
+                cs.rebasedOuter());
+        if (!NeverNullBody.holds(body, lambdaVarName, element, leaf)) {
+            return null;
+        }
+        Predicate matches = walker.traverse(body, element);
+        subqueries.restrict(cs, "all".equals(op) ? tri.not(matches) : matches);
+        if (counted) {
+            return cb.equal(cs.sub(), 1L);
+        }
+        cs.sub().select((Expression) cb.literal(1));
+        return "all".equals(op) ? cb.not(cb.exists(cs.sub())) : cb.exists(cs.sub());
     }
 
     /** Folds a macro over a literal list into {@code or}/{@code and}; {@code exists_one} is the strict count equal to 1. */
