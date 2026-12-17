@@ -21,6 +21,7 @@ import {
   isRecord,
   isSegmentPrefix,
   isStrictAncestor,
+  listMembership,
   parseGoDuration,
   parseRfc3339Timestamp,
   temporalArithmetic,
@@ -1167,27 +1168,28 @@ const OPERATORS = {
 
   hasIntersection: strict(2, "other", ([left, right]) =>
     Array.isArray(left) && Array.isArray(right)
-      ? left.some((l) => right.some((r) => valuesEqual(l, r)))
+      ? left.some(listMembership(right))
       : EVALUATION_ERROR,
   ),
   // Cerbos's list functions (internal/conditions/cerbos_lib.go): `except` keeps the elements of
   // the first list the second does not contain, `intersect` the elements of the shorter list the
   // longer contains, duplicates included, and `isSubset` holds when the second contains every
   // element of the first.
-  except: strict(2, "other", ([left, right]) =>
-    Array.isArray(left) && Array.isArray(right)
-      ? left.filter((l) => !right.some((r) => valuesEqual(l, r)))
-      : EVALUATION_ERROR,
-  ),
+  except: strict(2, "other", ([left, right]) => {
+    if (!Array.isArray(left) || !Array.isArray(right)) return EVALUATION_ERROR;
+    const contains = listMembership(right);
+
+    return left.filter((value) => !contains(value));
+  }),
   intersect: strict(2, "other", ([left, right]) => {
     if (!Array.isArray(left) || !Array.isArray(right)) return EVALUATION_ERROR;
     const [shorter, longer] = left.length > right.length ? [right, left] : [left, right];
 
-    return shorter.filter((s) => longer.some((l) => valuesEqual(s, l)));
+    return shorter.filter(listMembership(longer));
   }),
   isSubset: strict(2, "other", ([left, right]) =>
     Array.isArray(left) && Array.isArray(right)
-      ? left.every((l) => right.some((r) => valuesEqual(l, r)))
+      ? left.every(listMembership(right))
       : EVALUATION_ERROR,
   ),
 

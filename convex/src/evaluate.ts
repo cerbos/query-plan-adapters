@@ -23,6 +23,7 @@ import {
   hierarchiesOverlap,
   isRecord,
   isStrictAncestor,
+  listMembership,
   parseCelDuration,
   parseRfc3339Timestamp,
   splitHierarchy,
@@ -897,9 +898,6 @@ const listOperation =
       : EVALUATION_ERROR;
   };
 
-const listContains = (list: CelValue[], value: CelValue): boolean =>
-  list.some((member) => valuesEqual(member, value));
-
 /** A struct literal's entries: `set-field` nodes, each a constant string key and a value. */
 const validateStruct = ({ operands }: PlanExpression): void => {
   for (const entry of operands) {
@@ -948,7 +946,7 @@ const OPERATORS = {
 
       // CEL's `in` over a map tests its keys. Only a map-valued attribute reaches here as a map:
       // the planner rewrites a map literal, or a principal map, into its key list first.
-      if (Array.isArray(haystack)) return listContains(haystack, needle);
+      if (Array.isArray(haystack)) return haystack.some((value) => valuesEqual(value, needle));
 
       if (isRecord(haystack)) {
         return isString(needle) && Object.prototype.propertyIsEnumerable.call(haystack, needle);
@@ -988,11 +986,16 @@ const OPERATORS = {
     validate: validatePattern,
   },
 
+  hasIntersection: {
+    evaluate: listOperation((left, right) => left.some(listMembership(right))),
+  },
   // Cerbos's `except`: the elements of the first list absent from the second, duplicates kept.
   except: {
-    evaluate: listOperation((left, right) =>
-      left.filter((value) => !listContains(right, value)),
-    ),
+    evaluate: listOperation((left, right) => {
+      const contains = listMembership(right);
+
+      return left.filter((value) => !contains(value));
+    }),
   },
   // Cerbos's `intersect`: the elements of the SHORTER list (the first, on a tie) present in the
   // longer one, in order and with the shorter list's duplicates kept.
@@ -1001,14 +1004,12 @@ const OPERATORS = {
       const [shorter, longer] =
         left.length > right.length ? [right, left] : [left, right];
 
-      return shorter.filter((value) => listContains(longer, value));
+      return shorter.filter(listMembership(longer));
     }),
   },
   // `isSubset(a, b)`: every element of `a` is in `b`. An empty `a` is a subset of anything.
   isSubset: {
-    evaluate: listOperation((left, right) =>
-      left.every((value) => listContains(right, value)),
-    ),
+    evaluate: listOperation((left, right) => left.every(listMembership(right))),
   },
   // A list literal holding an expression; any element's error is the list's.
   list: {
@@ -1074,21 +1075,6 @@ const OPERATORS = {
           "has requires exactly one attribute reference",
         );
       }
-    },
-  },
-
-  hasIntersection: {
-    evaluate: (call) => {
-      const left = arg(call, 0, "left");
-      const right = arg(call, 1, "right");
-
-      if (!Array.isArray(left) || !Array.isArray(right)) {
-        return EVALUATION_ERROR;
-      }
-
-      return left.some((leftValue) =>
-        right.some((rightValue) => valuesEqual(leftValue, rightValue)),
-      );
     },
   },
 

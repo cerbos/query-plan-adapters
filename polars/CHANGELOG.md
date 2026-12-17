@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Performance
+
+- Wide Boolean plans and list comparisons now use Polars' row-wise reductions so the expression
+  tree no longer grows one level deeper for every rule or list element.
+
 ### Added
 
 - First release: `get_filter(plan, schema, attr_map)` translates a Cerbos query plan into one Polars

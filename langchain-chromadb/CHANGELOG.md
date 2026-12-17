@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Speeds up post-filtering large lists by reusing a lookup table within each `hasIntersection`,
+  `intersect`, `except` or `isSubset` evaluation.
+
 ## v0.4.0
 
 - `chromadb` is now a peer dependency (`^3.2.2`) instead of a dependency. The adapter imports

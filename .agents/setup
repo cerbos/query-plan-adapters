@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+system_packages() {
+  local packages=(acl docker-compose-plugin openjdk-21-jdk-headless ruby-dev ruby-bundler
+    default-libmysqlclient-dev libpq-dev libsqlite3-dev libyaml-dev pkg-config)
+  local missing=() package
+  for package in "${packages[@]}"; do
+    if [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) != installed ]]; then
+      missing+=("$package")
+    fi
+  done
+  if ((${#missing[@]})); then
+    sudo apt-get -qq update
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+  fi
+}
+
+fetch() { curl --compressed -fsSL --retry 3 "$@"; }
+
+go_modules() {
+  local version archive hash module
+  version=$(awk '/^go / {print $2}' ent/go.mod)
+  if [[ ! -x $HOME/.local/go/bin/go ]] || [[ $(head -1 "$HOME/.local/go/VERSION") != "go$version" ]]; then
+    archive="go$version.linux-amd64.tar.gz"
+    hash=$(fetch 'https://go.dev/dl/?mode=json&include=all' |
+      jq -er --arg file "$archive" '.[].files[] | select(.filename == $file).sha256')
+    fetch "https://dl.google.com/go/$archive" -o "$tmp/$archive"
+    echo "$hash  $tmp/$archive" | sha256sum -c -
+    tar -xzf "$tmp/$archive" -C "$tmp"
+    rm -rf "$HOME/.local/go"
+    mv "$tmp/go" "$HOME/.local/go"
+  fi
+  ln -sf "$HOME/.local/go/bin/"{go,gofmt} "$HOME/.local/bin/"
+  for module in ent pgx conformance/{generator,mutation,domains/kit,domains/harnesses/{ent,pgx}}; do
+    go -C "$module" mod download
+  done
+}
+
+efcore() {
+  local version hash
+  version=$(jq -r .sdk.version efcore/global.json)
+  if [[ ! -d $HOME/.dotnet/sdk/$version ]]; then
+    hash=$(fetch "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/${version%.*}/releases.json" |
+      jq -er --arg version "$version" '.releases[].sdks[]? | select(.version == $version).files[] | select(.rid == "linux-x64").hash')
+    fetch "https://dotnetcli.blob.core.windows.net/dotnet/Sdk/$version/dotnet-sdk-$version-linux-x64.tar.gz" -o "$tmp/sdk.tar.gz"
+    echo "$hash  $tmp/sdk.tar.gz" | sha512sum -c -
+    mkdir -p "$HOME/.dotnet"
+    tar -xzf "$tmp/sdk.tar.gz" -C "$HOME/.dotnet"
+  fi
+  ln -sf "$HOME/.dotnet/dotnet" "$HOME/.local/bin/dotnet"
+  (cd efcore && dotnet restore)
+}
+
+python_packages() {
+  command -v pdm >/dev/null || uv tool install pdm
+  for dir in duckdb polars sqlalchemy; do
+    (cd "$dir" && pdm sync -G :all)
+  done
+}
+
+node_packages() {
+  local runtime fingerprint marker
+  runtime="$(node -v) $(npm -v)"
+  for dir in convex drizzle langchain-chromadb mongoose prisma tools/oxlint; do
+    # npm ci deletes the restored tree, including the compiled SQLite bindings.
+    marker="$dir/node_modules/.orb-install"
+    fingerprint="$runtime $(sha256sum "$dir"/package{,-lock}.json)"
+    if [[ ! -f $marker || $(<"$marker") != "$fingerprint" ]]; then
+      npm ci --prefix "$dir" --prefer-offline --no-audit --no-fund
+      echo "$fingerprint" > "$marker"
+    else
+      npm --prefix "$dir" run build --if-present
+    fi
+  done
+}
+
+ruby_packages() {
+  for dir in mongodb-ruby activerecord sequel; do
+    (cd "$dir" && bundle config set --local path "$HOME/.cache/qpa-gems" &&
+      { bundle check >/dev/null 2>&1 || bundle install --jobs 3; })
+  done
+}
+
+jvm_packages() {
+  # All four wrappers use the same distribution. Spring Data already includes JPA.
+  cat > "$tmp/resolve.gradle" <<'EOF'
+allprojects {
+    tasks.register('orbDependencies') {
+        doLast {
+            configurations.compileClasspath.resolve()
+            configurations.testCompileClasspath.resolve()
+            configurations.testRuntimeClasspath.resolve()
+        }
+    }
+}
+EOF
+  (cd spring-data && ./gradlew --no-daemon --max-workers=3 --parallel -I "$tmp/resolve.gradle" \
+    --include-build ../elasticsearch-java --include-build ../exposed \
+    orbDependencies :jpa:orbDependencies :elasticsearch-java:orbDependencies :exposed:orbDependencies)
+}
+
+mkdir -p "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+echo '==> System packages'
+time system_packages
+
+# Independent package managers can fetch in parallel. Wait for every job, even on failure.
+pids=()
+for step in jvm_packages ruby_packages go_modules efcore python_packages node_packages; do
+  (echo "==> $step"; time "$step"; echo "==> $step ready") &
+  pids+=("$!")
+done
+status=0
+for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+exit "$status"

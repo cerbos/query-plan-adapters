@@ -1,7 +1,7 @@
 import type { Value as ConvexValue } from "convex/values";
 
 import type { ComparisonOperator } from "./operands";
-import { isBigint, isBoolean, isNumber, isString, lookup } from "./narrowing";
+import { isBigint, isBoolean, isNumber, isObject, isString, lookup } from "./narrowing";
 
 // CEL's value semantics, as the in-memory evaluator needs them. Every function here is total: a
 // value CEL would raise on comes back as `EVALUATION_ERROR`, which the evaluator propagates the way
@@ -112,19 +112,45 @@ export const valuesEqual = (left: CelValue, right: CelValue): boolean => {
   }
 
   if (isRecord(left) && isRecord(right)) {
-    const leftKeys = Object.keys(left).sort();
-    const rightKeys = Object.keys(right).sort();
+    const keys = Object.keys(left);
 
     return (
-      leftKeys.length === rightKeys.length &&
-      leftKeys.every(
-        (key, index) =>
-          key === rightKeys[index] && valuesEqual(left[key], right[key]),
+      keys.length === Object.keys(right).length &&
+      keys.every(
+        (key) =>
+          Object.prototype.propertyIsEnumerable.call(right, key) &&
+          valuesEqual(left[key], right[key]),
       )
     );
   }
 
   return false;
+};
+
+/** Build an index only after scans have cost at least one full pass over the list. */
+export const listMembership = (list: CelValue[]) => {
+  let remaining = list.length;
+  let index: Set<CelValue> | undefined;
+
+  return (value: CelValue): boolean => {
+    // Objects need structural equality. CEL also equates a bigint with its exact number.
+    if (list.length < 16 || isObject(value) || isBigint(value) || value === undefined) {
+      return list.some((member) => valuesEqual(member, value));
+    }
+
+    if (remaining <= 0 && !index) {
+      if (list.some(isBigint)) remaining = Infinity;
+      else index = new Set(list);
+    }
+
+    if (index) return !Number.isNaN(value) && index.has(value);
+
+    return list.some((member) => {
+      remaining--;
+
+      return valuesEqual(member, value);
+    });
+  };
 };
 
 export const compareValues = (
