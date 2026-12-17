@@ -12,4 +12,6 @@ coverage/
 *.pyc
 .pdm.toml
 
+.amp/portals/*
+mongodb-ruby/.bundle/
 .claude/settings.local.json

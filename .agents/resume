@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Each conformance harness starts and tears down its own stores.
+if docker info >/dev/null 2>&1; then exit 0; fi
+
+if ! sudo docker info >/dev/null 2>&1; then
+  sudo service docker start
+  # The init script returns before the daemon creates its socket.
+  timeout 7 bash -c 'until sudo docker info >/dev/null 2>&1; do sleep 0.2; done'
+fi
+
+# The executor may predate the orb's docker group membership.
+if [[ ! -w /var/run/docker.sock ]]; then
+  sudo setfacl -m "u:$(id -u):rw" /var/run/docker.sock
+fi
+docker info >/dev/null
