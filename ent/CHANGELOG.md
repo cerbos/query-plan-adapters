@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.5.0
+
 - `exists`, `all` and `exists_one` over a relation whose body cannot be NULL (comparisons and `in`
   between columns declared `NotNull` and constants, joined by `&&`, `||` and `!`) are a plain
   `EXISTS`, `NOT EXISTS` or count, without the subquery that looked for an erroring element. The
