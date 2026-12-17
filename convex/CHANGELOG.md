@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.5.1
+
 - Speeds up post-filtering large lists. `hasAll` and `hasExactly` no longer expand into a separate
   check for each literal, and repeated membership checks can reuse a lookup table within a row.
 

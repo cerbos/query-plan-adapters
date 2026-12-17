@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.8.1
+
 ### Changed
 
 - `exists`, `all` and `exists_one` over a `Relation` whose body cannot be NULL (comparisons and `in` between `nullable=False` columns and constants, joined by `&&`, `||` and `!`) are a plain `EXISTS`, `NOT EXISTS` or count, without the subquery that looked for an erroring element. The related table is no longer scanned for it (#801).
