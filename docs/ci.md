@@ -69,4 +69,4 @@ needs a row in its `table`, naming its tag prefix and where its manifest keeps t
    remote, checks each against its manifest, asks before tagging, and pushes the tags three per push: a push carrying more
    than three tags creates no push events, so no publish workflow would start.
 3. ent and pgx have no publish workflow, so create their GitHub releases by hand:
-   `gh release create ent/v<version> --verify-tag --title "ent v<version>" --notes "$(tools/release/release.sh notes ent <version>)"`.
+   `gh release create ent/v<version> --verify-tag --latest=false --title "ent v<version>" --notes "$(tools/release/release.sh notes ent <version>)"`.
