@@ -126,10 +126,7 @@ def _any_error(*ops: Op) -> pl.Expr | None:
     checks = [check for op in ops for check in _checks(op)]
     if not checks:
         return None
-    any_error = checks[0]
-    for check in checks[1:]:
-        any_error = any_error | check
-    return any_error
+    return pl.any_horizontal(checks)
 
 
 def _guard(result: pl.Expr, *ops: Op) -> pl.Expr:
@@ -453,20 +450,17 @@ class Translator:
         raise _refuse(f"Unsupported literal: {value!r}")
 
     def _op_and(self, node: Expr, env, depth) -> Op:
-        return self._logic(node, env, depth, lambda a, b: a & b)
+        return self._logic(node, env, depth, pl.all_horizontal)
 
     def _op_or(self, node: Expr, env, depth) -> Op:
-        return self._logic(node, env, depth, lambda a, b: a | b)
+        return self._logic(node, env, depth, pl.any_horizontal)
 
     def _logic(self, node: Expr, env, depth, combine) -> Op:
         if len(node.operands) < 2:
             raise _refuse(f"{node.operator} takes at least two operands")
         ops = [self.translate(child, env, depth) for child in node.operands]
-        exprs = [self.as_bool(op) for op in ops]
-        result = exprs[0]
-        for expr in exprs[1:]:
-            result = combine(result, expr)
-        return _bool(result, *ops)
+        # Horizontal reductions keep Kleene logic without nesting one expression per rule.
+        return _bool(combine([self.as_bool(op) for op in ops]), *ops)
 
     def _op_not(self, node: Expr, env, depth) -> Op:
         (op,) = self.args(node, env, depth, 1)
@@ -615,21 +609,21 @@ class Translator:
         if other.items is not None:
             if len(other.items) != size:
                 return _bool(_guard(pl.lit(False), a, b), a, b)
-            tests = [self.equals(x, y) for x, y in zip(other.items, literal.items)]
-            result: pl.Expr = pl.lit(True)
-            for test in tests:
-                assert test.expr is not None
-                result = result & test.expr
+            tests = [
+                self.as_bool(self.equals(x, y))
+                for x, y in zip(other.items, literal.items)
+            ]
+            result = pl.all_horizontal(tests) if tests else pl.lit(True)
             return _bool(_guard(result, a, b), a, b)
         assert other.expr is not None
-        result = pl.lit(True)
+        tests = []
         for i, item in enumerate(literal.items):
             element = self._list_index(
                 other, Op(pl.lit(i, dtype=pl.Int64), "int", pl.Int64, const=i)
             )
             test = self.equals(replace(element, err=pl.lit(False)), item)
-            assert test.expr is not None
-            result = result & test.expr
+            tests.append(self.as_bool(test))
+        result = pl.all_horizontal(tests) if tests else pl.lit(True)
         length = other.expr.list.len()
         expr = pl.when(length != size).then(False).otherwise(result)
         if _value_nullable(other):
@@ -1448,12 +1442,9 @@ class Translator:
             )
             if fast is not None:
                 return fast
-            tests = [self.equals(needle, item) for item in haystack.items]
-            result = tests[0].expr
-            assert result is not None
-            for test in tests[1:]:
-                assert test.expr is not None
-                result = result | test.expr
+            result = pl.any_horizontal(
+                [self.as_bool(self.equals(needle, item)) for item in haystack.items]
+            )
             return _bool(_guard(result, *haystack.items), needle, *haystack.items)
         if haystack.fields is not None or haystack.kind == "map":
             raise _refuse("Membership in a map is not translated")
@@ -1582,14 +1573,7 @@ class Translator:
             "int": pl.Int64,
         }[kind]
         parts = [item.expr.cast(dtype) for item in op.items if item.expr is not None]
-        expr = pl.concat_list(parts)
-        any_error: pl.Expr | None = None
-        for item in op.items:
-            if not item.is_const:
-                check = _error(item)
-                any_error = check if any_error is None else any_error | check
-        if any_error is not None:
-            expr = pl.when(any_error).then(None).otherwise(expr)
+        expr = _guard(pl.concat_list(parts), *op.items)
         elem = Op(pl.element(), kind, dtype, err=pl.lit(False), depth=1)
         return Op(expr, "list", pl.List(dtype), elem=elem, depth=_depth(*op.items))
 
@@ -1707,11 +1691,8 @@ class Translator:
         if a.items is not None:
             if any(not item.is_const for item in a.items):
                 errors = [_error(item) for item in a.items if not item.is_const]
-                any_error = errors[0]
-                for e in errors[1:]:
-                    any_error = any_error | e
                 return Op(
-                    pl.when(any_error)
+                    pl.when(pl.any_horizontal(errors))
                     .then(None)
                     .otherwise(pl.lit(len(a.items), dtype=pl.Int64)),
                     "int",
@@ -1920,9 +1901,7 @@ class Translator:
                     else pl.lit(every),
                     target,
                 )
-            result = tests[0]
-            for t in tests[1:]:
-                result = (result & t) if every else (result | t)
+            result = pl.all_horizontal(tests) if every else pl.any_horizontal(tests)
             return _bool(self._list_guard(result, target), source, target)
         assert source.expr is not None
         if target.items is not None and not target.items:
@@ -1951,12 +1930,9 @@ class Translator:
             fast = self._member_constants(element, target.items)
             if fast is not None:
                 return fast
-            tests = [self.equals(element, item) for item in target.items]
-            result = tests[0].expr
-            assert result is not None
-            for test in tests[1:]:
-                assert test.expr is not None
-                result = result | test.expr
+            result = pl.any_horizontal(
+                [self.as_bool(self.equals(element, item)) for item in target.items]
+            )
             return _bool(result, element)
         return self._member_broadcast(element, target)
 

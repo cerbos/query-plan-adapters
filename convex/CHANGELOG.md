@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Speeds up post-filtering large lists. `hasAll` and `hasExactly` no longer expand into a separate
+  check for each literal, and repeated membership checks can reuse a lookup table within a row.
+
 ## v0.5.0
 
 - Fixes filters pushed to Convex for a field the mapper declares non-nullable. Convex keeps `-0`
