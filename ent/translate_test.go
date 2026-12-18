@@ -841,6 +841,19 @@ func TestDialectValidation(t *testing.T) {
 	}
 }
 
+func TestNullRepresentationValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, plan := range []*responsev1.PlanResourcesResponse{
+		conditional(expr("eq", variable("request.resource.attr.owner"), val(t, nil))),
+		{Filter: &enginev1.PlanResourcesFilter{Kind: enginev1.PlanResourcesFilter_KIND_ALWAYS_ALLOWED}},
+	} {
+		_, err := cerbosent.Translate(plan, "resource", testMapper(), cerbosent.WithNullRepresentation(255))
+		require.ErrorContains(t, err, "unknown null representation 255")
+		require.NotErrorIs(t, err, cerbosent.ErrUnsupported)
+	}
+}
+
 // TestTheDefaultNullRepresentationIsOmitted pins the call-level default, which no case can vary:
 // it is the convention whose wrong guess is a refusal rather than an over-grant (ADR 0011).
 func TestTheDefaultNullRepresentationIsOmitted(t *testing.T) {

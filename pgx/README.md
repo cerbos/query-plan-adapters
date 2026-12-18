@@ -100,7 +100,8 @@ rows, err := pool.Query(ctx, `SELECT id FROM contact WHERE `+where, args...) // 
 ```
 
 `WithPlaceholderOffset(n)` numbers `Result.Where` from `$n+1` for a caller that builds the
-statement another way. It renumbers the fragment's placeholders only: `Result.Args` must sit at
+statement another way. `Translate` requires `0 <= n <= math.MaxInt - len(result.Args)` so every
+placeholder number fits in a positive `int`. It renumbers only the placeholders. `Result.Args` must sit at
 positions `n+1…` of the slice you send, and two swapped same-typed arguments bind without error and
 answer the wrong question. `AppendTo` ignores the offset.
 

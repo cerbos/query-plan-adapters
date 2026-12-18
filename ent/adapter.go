@@ -151,7 +151,7 @@ func WithDialect(d string) Option {
 }
 
 // WithNullRepresentation declares how the caller represents a NULL column in the attributes it
-// sends to check(). Defaults to NullOmitted.
+// sends to check(). Translate accepts only NullOmitted (the default) and NullExplicit.
 func WithNullRepresentation(rep NullRepresentation) Option {
 	return func(o *options) { o.nullRepresentation = rep }
 }
@@ -179,6 +179,9 @@ func Translate(plan *responsev1.PlanResourcesResponse, table string, mapper Mapp
 	cfg := options{dialect: dialect.SQLite, nullRepresentation: NullOmitted}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+	if cfg.nullRepresentation != NullOmitted && cfg.nullRepresentation != NullExplicit {
+		return Result{}, fmt.Errorf("cerbosent: unknown null representation %d; expected NullOmitted or NullExplicit", cfg.nullRepresentation)
 	}
 
 	switch cfg.dialect {

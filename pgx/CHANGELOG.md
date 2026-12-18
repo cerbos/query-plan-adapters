@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Breaking:** `Translate` now rejects negative placeholder offsets, offsets that overflow `int`
+  when numbering arguments, and `WithNullRepresentation` values other than `NullOmitted` or `NullExplicit`.
+
 ## v0.4.0
 
 - `exists`, `all` and `exists_one` over a relation whose body cannot be NULL (comparisons and `in`
