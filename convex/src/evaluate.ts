@@ -444,11 +444,7 @@ const arithmetic = (call: Call): CelValue => {
     case "mult":
       return left * right;
     case "div":
-      if (right === 0 && left !== 0 && !readsDocument(call, 1)) {
-        // Backstop for zeros only computed at evaluation time; constant zero divisors are
-        // already rejected during translation by `validateDivision`. A zero READ from the
-        // document is exempt: Convex stores a float64 with its sign, so IEEE division by it
-        // yields the infinity CEL does.
+      if (right === 0 && left !== 0 && !hasKnownZeroSign(call)) {
         throw new UnsupportedQueryPlanError(INDETERMINATE_ZERO_DIVISOR_MESSAGE);
       }
 
@@ -553,11 +549,24 @@ const temporalArithmetic = (call: Call): CelValue => {
     : checkedDuration(nanos);
 };
 
-/** Whether the operand at `index` is a document field, rather than a constant or lambda binding. */
-const readsDocument = ({ operands, scope }: Call, index: number): boolean => {
-  const operand = operands[index];
+/** Convex preserves the sign of a stored float64. Subtracting a nonzero offset from
+ * a field can yield zero only by exact cancellation, which gives +0. A zero offset
+ * could itself have lost its sign when the plan passed through JSON. */
+const hasKnownZeroSign = ({ operands, scope }: Call): boolean => {
+  const divisor = operands[1];
 
-  return operand !== undefined && isDocumentField(operand, scope);
+  if (!divisor) return false;
+
+  if (isDocumentField(divisor, scope)) return true;
+
+  if (!isExpression(divisor) || divisor.operator !== "sub") return false;
+
+  const [field, offset] = divisor.operands;
+
+  return (
+    field !== undefined && isDocumentField(field, scope) &&
+    offset !== undefined && isValue(offset) && isNumber(offset.value) && offset.value !== 0
+  );
 };
 
 const isDocumentField = (
