@@ -61,6 +61,10 @@
       "reason": "Same int() refusal as arithmetic/divide/int-truncates: a PostgreSQL CAST rounds where CEL truncates toward zero, so the int division over it is never reached.",
       "status": "unsupported"
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "reason": "The differences have distinct offsets. The translator refuses a computed divisor when the result depends on the sign of zero, which SQL equality cannot distinguish.",
+      "status": "unsupported"
+    },
     "arithmetic/divide/negated-int-by-ternary": {
       "status": "unsupported",
       "reason": "Same int() refusal as arithmetic/divide/int-truncates: a PostgreSQL CAST rounds where CEL truncates toward zero, so the int division over it is never reached."

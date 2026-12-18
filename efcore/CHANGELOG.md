@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Breaking:** EF Core now refuses division by a computed double when it cannot prove
+  self-division. Previously, `!((x - 4.0) / (x - 5.0) > 0.0)` could allow a row with
+  `x = 5` that Cerbos denies. Identical operands still support self-division.
+
 - EF Core 11 on .NET 11 is supported and tested, with no change to the emitted SQL predicates. The
   package now references EF Core 10.0.0, not 10.0.15, so it no longer forces a newer 10.0.x patch.
 

@@ -29,6 +29,10 @@
       "status": "unsupported",
       "reason": "Arithmetic operands are typed from int(), size(), attributes and literals; a ternary inside an arithmetic comparison is not, so the int division by it is refused."
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "status": "unsupported",
+      "reason": "The divisor differs from the dividend. JPA cannot read the sign of a zero divisor in SQL, and the two possible infinities give opposite results for the comparison."
+    },
     "arithmetic/divide/negated-int-by-ternary": {
       "status": "unsupported",
       "reason": "Arithmetic operands are typed from int(), size(), attributes and literals; a ternary inside an arithmetic comparison is not, so the int division by it is refused."

@@ -453,7 +453,7 @@ total but not as passed:
 | --- | --- |
 | core | 32 / 32 |
 | extended | 113 / 121 |
-| adversarial | 595 / 713 |
+| adversarial | 596 / 715 |
 
 Every case that does not pass is listed with its reason in
 [`conformance-ledger.json`](conformance-ledger.json): 21 are `unsupported`, where the adapter

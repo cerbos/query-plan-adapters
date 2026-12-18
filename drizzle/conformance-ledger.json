@@ -32,9 +32,17 @@
       "status": "unsupported",
       "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column divided by a non-zero whole constant, and refuses any other divisor."
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "status": "unsupported",
+      "reason": "Drizzle cannot read the sign of a zero portably in SQL. The adapter refuses division by a computed difference when the two possible infinities would give opposite results."
+    },
     "arithmetic/divide/negated-int-by-ternary": {
       "status": "unsupported",
       "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column divided by a non-zero whole constant, and refuses any other divisor."
+    },
+    "arithmetic/divide/negated-same-offsets": {
+      "status": "unsupported",
+      "reason": "Drizzle cannot read the sign of a zero portably in SQL. The adapter refuses division by a computed difference when the two possible infinities would give opposite results."
     },
     "arithmetic/divide/negated-size-truncates": {
       "status": "unsupported",

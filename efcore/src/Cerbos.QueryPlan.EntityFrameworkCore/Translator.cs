@@ -119,6 +119,10 @@ internal sealed class Translator
             case "mod":
                 Arity(2);
                 return Over(SizeAsInt(0), SizeAsInt(1), (a, b) => Arithmetic(e.Operator, a, b));
+            case "div" when ops.Count == 2 && ops[0].Equals(ops[1]):
+                // Compare operands in the same scope, before parameterization hides their literal
+                // values. For a conditional operand each arm divides only by itself.
+                return Over(Arg(0), term => Arithmetic("div", term, term));
             case "add" or "sub" or "mult" or "div":
                 return Binary((a, b) => Arithmetic(e.Operator, a, b));
             case "exists" or "all" or "exists_one" or "filter" or "map":
@@ -1605,13 +1609,13 @@ internal sealed class Translator
                 (Sign("lt"), new ConstTerm(negative ? double.PositiveInfinity : double.NegativeInfinity)),
             ]);
         }
-        var d = ((ScalarTerm)divisor).Strict();
-        if (dividend is not ScalarTerm num || !Ex.Same(num.Value, d.Value))
+        if (!ReferenceEquals(dividend, divisor))
         {
             throw Refuse("Division by a value read from the store has no translation unless it is the dividend itself: CEL divides by zero into an infinity of the zero's sign, which SQL cannot read from a stored zero, and the comparison depends on it.");
         }
+        var d = ((ScalarTerm)divisor).Strict();
         var zeroDivisor = Compare("eq", d, new ConstTerm(0.0));
-        var quotient = Expression.Condition(zeroDivisor.False, Expression.Divide(num.Strict().Value, d.Value), Expression.Constant(null, typeof(double?)));
+        var quotient = Expression.Condition(zeroDivisor.False, Expression.Divide(d.Value, d.Value), Expression.Constant(null, typeof(double?)));
         return Cases([
             (zeroDivisor.True, new ConstTerm(double.NaN)),
             (zeroDivisor.False, new ScalarTerm(quotient, zeroDivisor.False, ScalarKind.Double, false)),

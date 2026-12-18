@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed a post-filter error when division by a field minus a nonzero constant reached zero.
+  For example, `(R.attr.aNumber - 4.0) / (R.attr.aNumber - 5.0)` now yields positive infinity
+  when `aNumber` is 5, as it does in CEL.
+
 - **Breaking:** `queryPlanToConvex` now throws `TypeError` for a call-level `nullAttributeRepresentation` other than `"omitted"` or `"explicit"` or a non-boolean `allowPostFilter`, even on unconditional plans.
 
 ## v0.5.1

@@ -166,7 +166,7 @@ adapter reads once per `ToFilter`: `DateTimeOffset.UtcNow`, or `QueryPlanOptions
 | `==`, `!=` | Equality with CEL's heterogeneous rule: values of different types are unequal, never an error |
 | `<`, `<=`, `>`, `>=` | Numbers, strings (code-point order), booleans, timestamps; across types, an error |
 | `in` | A literal list, a mapped list, a list literal with columns in it, or a list a macro or list function built |
-| `+`, `-`, `*`, `/`, `%` | Double arithmetic, and integer arithmetic after `int()`, with CEL's overflow and division errors; `/` by a constant or by the dividend itself (`x / x`), division by zero into NaN or an infinity as CEL does |
+| `+`, `-`, `*`, `/`, `%` | Double arithmetic, and integer arithmetic after `int()`, with CEL's overflow and division errors; `/` by a constant or by the same plan operand (including the same literal values in computed expressions), division by zero into NaN or an infinity as CEL does |
 | `matches` | An RE2 pattern lowered to equality, `startsWith`/`endsWith`/`contains`, `size` and character-set checks; a pattern that is not a finite shape is refused |
 | `startsWith`, `endsWith`, `contains` | With a constant or a column on either side, escaped |
 | `size` | Strings (code points), mapped lists, lists a macro or list function built |
@@ -201,7 +201,7 @@ passed:
 | --- | --- |
 | core | 32 / 32 |
 | extended | 113 / 121 |
-| adversarial | 626 / 713 |
+| adversarial | 627 / 715 |
 
 Every case that does not pass is listed with its reason in
 [`conformance-ledger.json`](conformance-ledger.json). Every entry is `unsupported`: the adapter throws

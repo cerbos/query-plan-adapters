@@ -115,9 +115,6 @@ internal static class Ex
 
     public static bool IsFalse(Expression e) => e is ConstantExpression { Value: false };
 
-    /// <summary>Whether two expressions read the same thing, so <c>x / x</c> is known to be a self-division.</summary>
-    public static bool Same(Expression a, Expression b) => a.Type == b.Type && a.ToString() == b.ToString();
-
     public static Expression And(params Expression[] items)
     {
         Expression result = True;

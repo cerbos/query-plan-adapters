@@ -385,7 +385,7 @@ caller must. Passed cases on the current PDP, 0.58.0, out of every golden case i
 | --- | --- |
 | core | 32 / 32 |
 | extended | 104 / 121 |
-| adversarial | 636 / 713 |
+| adversarial | 636 / 715 |
 
 The [harness](src/adversarial.test.ts) reports passing cases by execution path for each PDP.
 If you use the default `allowPostFilter: false`, only `db` and `unconditional` apply to you.

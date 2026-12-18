@@ -29,6 +29,10 @@
       "status": "unsupported",
       "reason": "The translator divides an int() result only by an operand it knows is an int; a ternary's numeric type is not carried by the plan, so the division is refused."
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "status": "unsupported",
+      "reason": "The offsets differ, so a zero denominator can have a nonzero numerator. The adapter refuses this division because SQL cannot reliably distinguish the signs of a stored zero."
+    },
     "arithmetic/divide/negated-int-by-ternary": {
       "status": "unsupported",
       "reason": "The translator divides an int() result only by an operand it knows is an int; a ternary's numeric type is not carried by the plan, so the division is refused."

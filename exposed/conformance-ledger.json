@@ -29,6 +29,14 @@
       "status": "unsupported",
       "reason": "Same int() refusal as arithmetic/divide/int-truncates: SQL CAST does not reproduce CEL's int() conversion, so the int division over it is never reached."
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "status": "unsupported",
+      "reason": "Exposed refuses computed floating-point divisors because SQL cannot portably read the sign of a zero. The adapter does not prove the sign of zero after subtraction."
+    },
+    "arithmetic/divide/negated-same-offsets": {
+      "status": "unsupported",
+      "reason": "Exposed refuses computed floating-point divisors because SQL cannot portably read the sign of a zero. The adapter does not prove the sign of zero after subtraction."
+    },
     "arithmetic/divide/negated-size-truncates": {
       "status": "unsupported",
       "reason": "Unexpected size() expression inside an arithmetic comparison operand."

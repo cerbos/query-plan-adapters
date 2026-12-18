@@ -122,6 +122,10 @@
       "status": "unsupported",
       "reason": "Same scriptless-arithmetic limitation as arithmetic/divide/int-truncates: int(field) / 2 is a computed operand the Query DSL cannot compare."
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "status": "unsupported",
+      "reason": "Elasticsearch Query DSL cannot divide two computed differences without a script."
+    },
     "arithmetic/divide/negated-int-by-ternary": {
       "status": "unsupported",
       "reason": "Same scriptless-arithmetic limitation as arithmetic/divide/int-truncates: the int division is a computed operand the Query DSL cannot compare."
@@ -129,6 +133,10 @@
     "arithmetic/divide/negated-int-truncates": {
       "status": "unsupported",
       "reason": "Same scriptless-arithmetic limitation as arithmetic/divide/int-truncates, under negation."
+    },
+    "arithmetic/divide/negated-same-offsets": {
+      "status": "unsupported",
+      "reason": "Elasticsearch Query DSL cannot divide two computed differences without a script."
     },
     "arithmetic/divide/negated-self-division-equals": {
       "status": "unsupported",

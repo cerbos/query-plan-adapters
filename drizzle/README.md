@@ -506,7 +506,7 @@ case in the tier; planner-divergence cases are skipped, not run, and count as no
 | --- | --- |
 | core | 32 / 32 |
 | extended | 113 / 121 |
-| adversarial | 553 / 713 |
+| adversarial | 553 / 715 |
 
 Every case that runs and does not pass is refused with `UnsupportedQueryPlanError`; none returns
 wrong rows on 0.58.0. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its
