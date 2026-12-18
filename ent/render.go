@@ -6,6 +6,7 @@ package cerbosent
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -234,15 +235,10 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		})
 
 	case queryplan.InList:
-		return wrap(b, func(b *sql.Builder) error {
-			if err := write(b, t.X); err != nil {
-				return err
-			}
-			b.WriteString(" IN ")
-			return wrap(b, func(b *sql.Builder) error {
-				return writeSeparated(b, t.Vs, ", ")
-			})
-		})
+		if b.Dialect() == dialect.MySQL {
+			return writeMySQLInList(b, t)
+		}
+		return writeInList(b, t)
 
 	case queryplan.Case:
 		return writeCase(b, t)
@@ -268,6 +264,57 @@ func wrap(b *sql.Builder, f func(*sql.Builder) error) error {
 		err = f(b)
 	})
 	return err
+}
+
+func writeInList(b *sql.Builder, in queryplan.InList) error {
+	return wrap(b, func(b *sql.Builder) error {
+		if err := write(b, in.X); err != nil {
+			return err
+		}
+		b.WriteString(" IN ")
+		return wrap(b, func(b *sql.Builder) error {
+			return writeSeparated(b, in.Vs, ", ")
+		})
+	})
+}
+
+// writeMySQLInList keeps MySQL 9.7 from rounding a list to integers. When the left side is a BIGINT
+// expression other than a bare column (a to-one subquery, a CASE), it converts each member to
+// BIGINT first, so a stored 2 is IN (2.5, 5). `=` does not, and neither does 8.4. Members BIGINT
+// cannot hold exactly are therefore compared as doubles, which is how MySQL compares the two types
+// everywhere else.
+func writeMySQLInList(b *sql.Builder, in queryplan.InList) error {
+	if _, column := in.X.(queryplan.Column); column {
+		return writeInList(b, in)
+	}
+	var exact, inexact []queryplan.Expr
+	for _, v := range in.Vs {
+		if lit, ok := v.(queryplan.Lit); ok && !fitsBigint(lit.V) {
+			inexact = append(inexact, v)
+		} else {
+			exact = append(exact, v)
+		}
+	}
+	if len(inexact) == 0 {
+		return writeInList(b, in)
+	}
+	asDouble := queryplan.InList{X: queryplan.Cast{X: in.X, To: queryplan.CastFloat}, Vs: inexact}
+	if len(exact) == 0 {
+		return writeInList(b, asDouble)
+	}
+	return wrap(b, func(b *sql.Builder) error {
+		if err := writeInList(b, queryplan.InList{X: in.X, Vs: exact}); err != nil {
+			return err
+		}
+		b.WriteString(" OR ")
+		return writeInList(b, asDouble)
+	})
+}
+
+// fitsBigint is false only for a float64 that converting to BIGINT would change.
+func fitsBigint(v any) bool {
+	f, ok := v.(float64)
+	return !ok || (f == math.Trunc(f) && f >= math.MinInt64 && f < math.MaxInt64)
 }
 
 // mysqlExactCollation is byte-exact and NO PAD, as CEL's string comparison is. MySQL's default,
