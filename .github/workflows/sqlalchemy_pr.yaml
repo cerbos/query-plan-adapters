@@ -30,19 +30,28 @@ defaults:
 
 jobs:
   test-sqla:
-    name: SQLA ${{ matrix.sqlalchemy.name }} test
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        # Both supported majors: they differ where the adapter reaches.
-        sqlalchemy:
-          - name: "1.4"
-            constraint: "sqlalchemy<2"
-          - name: "2.x"
-            constraint: ""
+        # Each newer server needs its own runner because the harness retags Docker images.
+        include:
+          - name: SQLA 1.4 test
+            sqlalchemy: "1.4"
+          - name: SQLA 2.x test
+            sqlalchemy: "2.x"
+            quality: true
+          - name: SQLA 2.x (newest PostgreSQL)
+            sqlalchemy: "2.x"
+            variant: pg-next
+            store: postgresql
+          - name: SQLA 2.x (newest MySQL LTS)
+            sqlalchemy: "2.x"
+            variant: mysql-next
+            store: mysql
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +64,7 @@ jobs:
         with:
           path: |
             ./__pypackages__
-          key: ${{ runner.os }}-python-${{ matrix.sqlalchemy.name }}-${{ hashFiles('**/pdm.lock') }}
+          key: ${{ runner.os }}-python-${{ matrix.sqlalchemy }}-${{ hashFiles('**/pdm.lock') }}
 
       - uses: pdm-project/setup-pdm@544d7237314ee09c256785bd360f6b30add38b37 # v4.6
         name: Setup PDM
@@ -66,27 +75,27 @@ jobs:
 
       # 2.x uses pdm.lock. 1.4 re-resolves into a throwaway lockfile.
       # -G selects only the named dev groups, so `test` is listed explicitly.
-      - if: matrix.sqlalchemy.constraint == ''
+      - if: matrix.sqlalchemy == '2.x'
         run: pdm install -G testcontainers -G test -G lint
 
-      - if: matrix.sqlalchemy.constraint != ''
+      - if: matrix.sqlalchemy == '1.4'
         run: |
-          echo "${{ matrix.sqlalchemy.constraint }}" > /tmp/sqlalchemy-constraint.txt
+          echo "sqlalchemy<2" > /tmp/sqlalchemy-constraint.txt
           pdm install -G testcontainers -G test \
             --override /tmp/sqlalchemy-constraint.txt \
-            --lockfile /tmp/sqlalchemy-${{ matrix.sqlalchemy.name }}.lock
+            --lockfile /tmp/sqlalchemy-${{ matrix.sqlalchemy }}.lock
 
       # Run once. Both rewrite files, and check-repo-status fails on any diff.
       - name: Format
-        if: matrix.sqlalchemy.constraint == ''
+        if: matrix.quality
         run: pdm run format
 
       - name: Lint
-        if: matrix.sqlalchemy.constraint == ''
+        if: matrix.quality
         run: pdm run lint
 
       - name: Check repo status
-        if: matrix.sqlalchemy.constraint == ''
+        if: matrix.quality
         uses: cerbos/actions/check-repo-status@a26c3ce73160028a34d748be84aca02d358b702c # main
 
       # Fail if the constraint did not take effect.
@@ -95,7 +104,7 @@ jobs:
           pdm run python - <<'PY'
           import sqlalchemy
           installed = sqlalchemy.__version__
-          expected = "${{ matrix.sqlalchemy.name }}".rstrip("x")
+          expected = "${{ matrix.sqlalchemy }}".rstrip("x")
           assert installed.startswith(expected), f"expected {expected}*, got {installed}"
           print(f"SQLAlchemy {installed}")
           PY
@@ -103,27 +112,20 @@ jobs:
       # Checks `get_query`'s overloads. 2.x only: 1.4's stubs lack
       # `DeclarativeBase` and `__table__`.
       - name: Type-check the public signature
-        if: matrix.sqlalchemy.constraint == ''
+        if: matrix.quality
         run: npx -y pyright@1.1.411
 
-      # The unit suites and the conformance harness, which replays every case in
-      # conformance/golden/ against SQLite and a pinned PostgreSQL and MySQL (testcontainers,
-      # sqlalchemy/*_IMAGE). No PDP runs here: the plans and the decisions are recorded. Both
-      # SQLAlchemy majors run it, since each renders the SQL the stores execute.
-      - run: pdm run test
+      # Both majors run the complete suite on SQLite and the pinned PostgreSQL and MySQL.
+      - if: matrix.variant == ''
+        run: pdm run test
 
-      # The same harness on the newest supported major (conformance/README.md, "Store variants").
-      - name: Conformance suite (newest PostgreSQL)
-        if: matrix.sqlalchemy.constraint == ''
+      # Only the server under test changes. The PostgreSQL selector covers JSON and native arrays.
+      - name: Replay conformance on the newer server
+        if: matrix.variant != ''
         run: ../conformance/scripts/run-harness.sh sqlalchemy
         env:
-          QPA_STORE_VARIANT: pg-next
-
-      - name: Conformance suite (newest MySQL LTS)
-        if: matrix.sqlalchemy.constraint == ''
-        run: ../conformance/scripts/run-harness.sh sqlalchemy
-        env:
-          QPA_STORE_VARIANT: mysql-next
+          QPA_STORE_VARIANT: ${{ matrix.variant }}
+          PYTEST_ADDOPTS: -k ${{ matrix.store }}
 
   # Runs the example against the built wheel, testing packaging and usage shapes.
   # See docs/adr/0002-examples-install-the-packed-artifact.md.
