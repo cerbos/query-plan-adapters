@@ -12,6 +12,13 @@
 #   5. each adapter README's "Conformance contract" table matches its ledger on the current PDP.
 set -euo pipefail
 
+write_tables=false
+case "$#:${1:-}" in
+  0:) ;;
+  1:--write-tables) write_tables=true ;;
+  *) echo "usage: $0 [--write-tables]" >&2; exit 2 ;;
+esac
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFORMANCE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${CONFORMANCE_DIR}/.." && pwd)"
@@ -171,26 +178,45 @@ find "golden/${current_tag}" -name '*.json' -exec cat {} + \
   | jq -s --arg tag "${current_tag}" \
     'map({id, tier, skipped: ((.plannerDivergence.pdp // []) | index($tag) != null)})' \
     >"${TMP}/tiers.json"
+: >"${TMP}/stale-tables"
 for adapter in "${roster[@]}"; do
   readme="${REPO_ROOT}/${adapter}/README.md"
-  rows="$(grep -E '^\| (core|extended|adversarial) \| [0-9]+ / [0-9]+ \|' "${readme}" 2>/dev/null || true)"
-  if [[ "$(printf '%s' "${rows}" | grep -c '^|')" -ne 3 ]]; then
+  # Stage the full documents so one malformed table leaves every README alone.
+  # Read and write the prose verbatim, including any missing final newline.
+  if ! jq -j --arg tag "${current_tag}" --slurpfile tiers "${TMP}/tiers.json" --rawfile readme "${readme}" '
+    (.cases | with_entries(select(.value.pdp == null or (.value.pdp | index($tag) != null)))) as $ledger
+    | ($tiers[0] | group_by(.tier) | map({
+        tier: .[0].tier,
+        passed: map(select((.skipped | not) and ($ledger[.id] == null))) | length,
+        total: length
+      })) as $counts
+    | if ([$counts[].tier] | sort) != ["adversarial", "core", "extended"] then error("unexpected corpus tiers") end
+    | reduce $counts[] as $row ($readme | split("\n");
+        "^[|] \($row.tier) [|] [0-9]+ / [0-9]+ [|]$" as $pattern
+        | [to_entries[] | select(.value | test($pattern)) | .key] as $lines
+        | if ($lines | length) != 1 then error("expected one row for " + $row.tier) end
+        | .[$lines[0]] = "| \($row.tier) | \($row.passed) / \($row.total) |")
+    | join("\n")
+  ' "${REPO_ROOT}/${adapter}/conformance-ledger.json" >"${TMP}/${adapter}.md"; then
     fail "${adapter}/README.md needs exactly one '| <tier> | <passed> / <total> |' row per tier (core, extended, adversarial)"
     continue
   fi
-  while IFS=$'\t' read -r tier want; do
-    have="$(printf '%s\n' "${rows}" | sed -n "s/^| ${tier} | \([0-9]* \/ [0-9]*\) |.*/\1/p")"
-    [[ "${have}" == "${want}" ]] \
-      || fail "${adapter}/README.md: ${tier} reads '${have}', the goldens and ledger give '${want}' on ${current_tag}"
-  done < <(jq -r --arg tag "${current_tag}" --slurpfile tiers "${TMP}/tiers.json" '
-    (.cases | with_entries(select(.value.pdp == null or (.value.pdp | index($tag) != null))) | keys) as $ledgered
-    | $tiers[0] | group_by(.tier)[]
-    | "\(.[0].tier)\t\(map(select((.skipped | not) and (.id as $id | $ledgered | index($id) == null))) | length) / \(length)"
-  ' "${REPO_ROOT}/${adapter}/conformance-ledger.json")
+  if ! cmp -s "${readme}" "${TMP}/${adapter}.md"; then
+    if "${write_tables}"; then
+      echo "${adapter}" >>"${TMP}/stale-tables"
+    else
+      fail "${adapter}/README.md has stale counts on ${current_tag}. Run conformance/scripts/validate-corpus.sh --write-tables"
+      diff -u "${readme}" "${TMP}/${adapter}.md" >&2 || true
+    fi
+  fi
 done
 
 if [[ "${failures}" -gt 0 ]]; then
   echo "Corpus invalid: ${failures} problem(s)" >&2
   exit 1
 fi
+while IFS= read -r adapter; do
+  cat "${TMP}/${adapter}.md" >"${REPO_ROOT}/${adapter}/README.md"
+  echo "Updated ${adapter}/README.md"
+done <"${TMP}/stale-tables"
 echo "Corpus valid: $(wc -l <"${TMP}/case-ids" | tr -d '[:space:]') cases on PDP ${current_tag}; ledgers: ${roster[*]}"
