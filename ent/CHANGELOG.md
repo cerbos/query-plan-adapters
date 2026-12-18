@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** `Translate` now rejects `WithNullRepresentation` values other than `NullOmitted` or `NullExplicit`.
+
 ## v0.5.1
 
 - Fixes an over-grant on MySQL 9.7: `in` over a list with a fractional number

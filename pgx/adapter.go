@@ -12,6 +12,7 @@ package cerbospgx
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	enginev1 "github.com/cerbos/cerbos/api/genpb/cerbos/engine/v1"
@@ -169,13 +170,14 @@ type options struct {
 type Option func(*options)
 
 // WithNullRepresentation declares how the caller represents a NULL column in the attributes it
-// sends to check(). Defaults to NullOmitted.
+// sends to check(). Translate accepts only NullOmitted (the default) and NullExplicit.
 func WithNullRepresentation(rep NullRepresentation) Option {
 	return func(o *options) { o.nullRepresentation = rep }
 }
 
 // WithPlaceholderOffset shifts the generated `$n` placeholders so the fragment can be appended to
-// a query that already binds n arguments. Result.AppendTo numbers the fragment itself.
+// a query that already binds n arguments. Translate rejects negative offsets and placeholder
+// numbers that overflow int. Result.AppendTo numbers the fragment itself.
 func WithPlaceholderOffset(n int) Option {
 	return func(o *options) { o.placeholderOffset = n }
 }
@@ -199,6 +201,12 @@ func Translate(plan *responsev1.PlanResourcesResponse, table string, mapper Mapp
 	cfg := options{nullRepresentation: NullOmitted}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+	if cfg.nullRepresentation != NullOmitted && cfg.nullRepresentation != NullExplicit {
+		return Result{}, fmt.Errorf("cerbospgx: unknown null representation %d; expected NullOmitted or NullExplicit", cfg.nullRepresentation)
+	}
+	if cfg.placeholderOffset < 0 {
+		return Result{}, fmt.Errorf("cerbospgx: placeholder offset %d must be non-negative", cfg.placeholderOffset)
 	}
 
 	filter := plan.GetFilter()
@@ -227,6 +235,9 @@ func Translate(plan *responsev1.PlanResourcesResponse, table string, mapper Mapp
 	f, err := render(expr)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
+	}
+	if cfg.placeholderOffset > math.MaxInt-len(f.args) {
+		return Result{}, fmt.Errorf("cerbospgx: placeholder offset %d plus %d arguments overflows int", cfg.placeholderOffset, len(f.args))
 	}
 
 	return Result{Kind: KindConditional, Where: f.number(cfg.placeholderOffset), Args: f.args, fragment: f}, nil

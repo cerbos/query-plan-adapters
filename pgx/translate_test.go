@@ -4,6 +4,8 @@
 package cerbospgx_test
 
 import (
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -385,6 +387,29 @@ func TestPlaceholderOffset(t *testing.T) {
 	require.Contains(t, result.Where, "$4::text")
 	require.NotContains(t, result.Where, "$1")
 	require.Len(t, result.Args, 2)
+}
+
+func TestPlaceholderOffsetValidation(t *testing.T) {
+	t.Parallel()
+
+	plan := &responsev1.PlanResourcesResponse{
+		Filter: &enginev1.PlanResourcesFilter{Kind: enginev1.PlanResourcesFilter_KIND_ALWAYS_ALLOWED},
+	}
+	_, err := cerbospgx.Translate(plan, "resource", testMapper(), cerbospgx.WithPlaceholderOffset(-1))
+	require.ErrorContains(t, err, "placeholder offset")
+	require.NotErrorIs(t, err, cerbospgx.ErrUnsupported)
+
+	cond := expr("and",
+		expr("eq", variable("request.resource.attr.name"), val(t, "a")),
+		expr("eq", variable("request.resource.attr.owner"), val(t, "b")),
+	)
+	result, err := translate(t, cond, cerbospgx.WithPlaceholderOffset(math.MaxInt-2))
+	require.NoError(t, err)
+	require.Contains(t, result.Where, "$"+strconv.Itoa(math.MaxInt))
+
+	_, err = translate(t, cond, cerbospgx.WithPlaceholderOffset(math.MaxInt-1))
+	require.ErrorContains(t, err, "placeholder offset")
+	require.NotErrorIs(t, err, cerbospgx.ErrUnsupported)
 }
 
 // TestIdentifiersAreQuoted pins that a mapper naming a column with a quote in it cannot break out
@@ -855,6 +880,19 @@ func TestOmittedRelatedMembershipNeedlePreservesMissing(t *testing.T) {
 	result := translateWith(t, mapper, cond)
 	query := result.Where
 	require.Contains(t, query, `IS NOT NULL) THEN (NOT (CASE`, "a missing related needle must remain UNKNOWN even for an empty collection")
+}
+
+func TestNullRepresentationValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, plan := range []*responsev1.PlanResourcesResponse{
+		conditional(expr("eq", variable("request.resource.attr.owner"), val(t, nil))),
+		{Filter: &enginev1.PlanResourcesFilter{Kind: enginev1.PlanResourcesFilter_KIND_ALWAYS_ALLOWED}},
+	} {
+		_, err := cerbospgx.Translate(plan, "resource", testMapper(), cerbospgx.WithNullRepresentation(255))
+		require.ErrorContains(t, err, "unknown null representation 255")
+		require.NotErrorIs(t, err, cerbospgx.ErrUnsupported)
+	}
 }
 
 // TestTheDefaultNullRepresentationIsOmitted pins the call-level default, which no case can vary:
