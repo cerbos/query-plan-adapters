@@ -244,6 +244,10 @@
       "status": "unsupported",
       "reason": "Both hierarchies are read from columns, so there is no constant path to expand into prefixes, and an Exposed expression cannot split a column on a delimiter to compare it segment by segment."
     },
+    "membership/in/arithmetic-int-in-fractional-list": {
+      "status": "unsupported",
+      "reason": "`in` is applied to a pair this adapter cannot read as one mapped operand against a constant list: the member is arithmetic over two columns, not a mapped attribute."
+    },
     "membership/in/comparison-result-in-bool-list": {
       "status": "unsupported",
       "reason": "`in` is applied to a pair this adapter cannot read as one mapped operand against a constant list; the supported shapes are in(collection-attribute, [values]), in(map(collection, lambda), [values]) and in(attribute, collection-attribute)."

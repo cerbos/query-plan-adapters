@@ -3963,6 +3963,33 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.parent.aNumber in [2.5, 5.0]
+    # membership/in/negated-to-one-int-in-fractional-list
+    - actions:
+        - membership/in/negated-to-one-int-in-fractional-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.parent.aNumber in [2.5, 5.0])'
+    # membership/in/conditional-int-in-fractional-list
+    - actions:
+        - membership/in/conditional-int-in-fractional-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '(R.attr.aBool ? R.attr.aNumber : R.attr.parent.aNumber) in [2.5, 5.0]'
+    # membership/in/arithmetic-int-in-fractional-list
+    - actions:
+        - membership/in/arithmetic-int-in-fractional-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: (R.attr.aNumber - R.attr.parent.aNumber) in [3.25, 10.0]
     # membership/in/negated-function-needle-over-relation
     - actions:
         - membership/in/negated-function-needle-over-relation

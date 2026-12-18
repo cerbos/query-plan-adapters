@@ -340,6 +340,10 @@
       "status": "unsupported",
       "reason": "`||` as an operand of `==`: the SQL value-expression walk takes no logical connective as a comparison operand, so the adapter refuses it."
     },
+    "membership/in/arithmetic-int-in-fractional-list": {
+      "status": "unsupported",
+      "reason": "`in` needs a column or field on one side; a computed needle (arithmetic over two columns) has none, so the comparison is refused."
+    },
     "membership/in/comparison-result-in-bool-list": {
       "status": "unsupported",
       "reason": "Comparison operator missing value operand."
@@ -347,6 +351,10 @@
     "membership/in/concatenation-with-missing-to-one-list": {
       "status": "unsupported",
       "reason": "Variable membership requires a scalar collection mapping."
+    },
+    "membership/in/conditional-int-in-fractional-list": {
+      "status": "unsupported",
+      "reason": "`in` needs a column or field on one side; a computed needle (a ternary over two columns) has none, so the comparison is refused."
     },
     "membership/in/function-needle-over-relation-with-null-member": {
       "status": "unsupported",

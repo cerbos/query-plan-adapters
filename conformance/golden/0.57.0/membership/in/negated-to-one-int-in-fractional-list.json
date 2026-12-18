@@ -1,0 +1,68 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "a7",
+    "a9",
+    "b1",
+    "b2",
+    "b6",
+    "c1",
+    "d1",
+    "f1"
+  ],
+  "degenerateReason": null,
+  "id": "membership/in/negated-to-one-int-in-fractional-list",
+  "intent": "!(parent.aNumber in [2.5, 5.0]) through a to-one relation.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.parent.aNumber"
+                },
+                {
+                  "value": [
+                    2.5,
+                    5
+                  ]
+                }
+              ],
+              "operator": "in"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "membership/in/negated-to-one-int-in-fractional-list",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(R.attr.parent.aNumber in [2.5, 5.0])"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A store that rounds 2.5 to 2 for an integer expression denies a1 and a7, whose parent.aNumber is 2. A row with no parent is a CEL error, so it stays denied under the negation."
+}

@@ -183,6 +183,27 @@ cases:
   condition:
     match:
       expr: 'R.attr.parent.aNumber in [2.5, 5.0]'
+- id: 'membership/in/negated-to-one-int-in-fractional-list'
+  tier: adversarial
+  intent: '!(parent.aNumber in [2.5, 5.0]) through a to-one relation.'
+  trap: 'A store that rounds 2.5 to 2 for an integer expression denies a1 and a7, whose parent.aNumber is 2. A row with no parent is a CEL error, so it stays denied under the negation.'
+  condition:
+    match:
+      expr: '!(R.attr.parent.aNumber in [2.5, 5.0])'
+- id: 'membership/in/conditional-int-in-fractional-list'
+  tier: adversarial
+  intent: 'A ternary over two integer attributes as the needle of a list holding a fraction ((aBool ? aNumber : parent.aNumber) in [2.5, 5.0]).'
+  trap: 'MySQL 9.7 rounds the list to integers when the needle is an integer expression and not a bare column, so a CASE over two integer columns grants a3 and a8, whose aNumber is 2.'
+  condition:
+    match:
+      expr: '(R.attr.aBool ? R.attr.aNumber : R.attr.parent.aNumber) in [2.5, 5.0]'
+- id: 'membership/in/arithmetic-int-in-fractional-list'
+  tier: adversarial
+  intent: 'A difference of two integer attributes as the needle of a list holding a fraction ((aNumber - parent.aNumber) in [3.25, 10.0]).'
+  trap: 'Rounding the list to the type of the integer difference turns 3.25 into 3 and grants a1 (5 - 2) and a4 (1 + 2). Only b2 and e1 differ by 10. Subtraction, because CEL also concatenates strings with +, which an adapter may refuse between two columns.'
+  condition:
+    match:
+      expr: '(R.attr.aNumber - R.attr.parent.aNumber) in [3.25, 10.0]'
 - id: 'membership/in/negated-function-needle-over-relation'
   tier: adversarial
   intent: 'A negated membership whose needle is a string function of an omitted attribute, over a related-table list (!(R.attr.aOptionalString.upperAscii() in R.attr.tagNames)).'
