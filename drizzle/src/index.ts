@@ -62,6 +62,10 @@ export function queryPlanToDrizzle({
   schema,
   nullAttributeRepresentation = "omitted",
 }: QueryPlanToDrizzleArgs): QueryPlanToDrizzleResult {
+  if (nullAttributeRepresentation !== "omitted" && nullAttributeRepresentation !== "explicit") {
+    throw new TypeError('nullAttributeRepresentation must be "omitted" or "explicit"');
+  }
+
   const mapper = inferRelations(declaredMapper, table, schema);
 
   const options: BuildFilterOptions = {

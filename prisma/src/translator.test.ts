@@ -128,6 +128,16 @@ function carriesNullLiteral(node: JsonValue | undefined): boolean {
 }
 
 describe("nullAttributeRepresentation", () => {
+  test.each(["principal/all/empty-list", "string/equals/case-sensitive"])(
+    "rejects an invalid JavaScript option for %s",
+    async (id) => {
+      const queryPlan = await planFor(id);
+      const options = Object.fromEntries(new URLSearchParams("nullAttributeRepresentation=omited"));
+
+      expect(() => queryPlanToPrisma({ queryPlan, mapper: MAPPER, model: MODEL, ...options })).toThrow(TypeError);
+    },
+  );
+
   // `== null` against an attribute the caller OMITS when the column is NULL. The two conventions
   // are indistinguishable on the wire — the planner emits the same `eq(attr, null)` either way — so
   // the adapter has to be told. The corpus mapping declares it per attribute; these vary the

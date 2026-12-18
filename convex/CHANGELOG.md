@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** `queryPlanToConvex` now throws `TypeError` for a call-level `nullAttributeRepresentation` other than `"omitted"` or `"explicit"` or a non-boolean `allowPostFilter`, even on unconditional plans.
+
 ## v0.5.1
 
 - Speeds up post-filtering large lists. `hasAll` and `hasExactly` no longer expand into a separate

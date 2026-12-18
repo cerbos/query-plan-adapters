@@ -309,6 +309,16 @@ describe("relation subqueryFilter", () => {
 });
 
 describe("nullAttributeRepresentation", () => {
+  test.each(["principal/all/empty-list", "string/equals/case-sensitive"])(
+    "rejects an invalid JavaScript option for %s",
+    async (id) => {
+      const queryPlan = await planOf(golden(id));
+      const options = Object.fromEntries(new URLSearchParams("nullAttributeRepresentation=omited"));
+
+      expect(() => queryPlanToDrizzle({ queryPlan, mapper: MAPPERS.sqlite, ...options })).toThrow(TypeError);
+    },
+  );
+
   // `aOptionalString == null`: the planner emits the same `eq(attr, null)` whichever convention
   // the caller uses, so the adapter has to be told.
   const NULL_EQ_MISSING = "null/equals/null-literal-on-missing-attribute";

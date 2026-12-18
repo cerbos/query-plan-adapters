@@ -121,6 +121,16 @@ test("the adapter source emits no $lookup and reaches no second collection", () 
 });
 
 describe("nullAttributeRepresentation", () => {
+  test.each(["principal/all/empty-list", "string/equals/case-sensitive"])(
+    "rejects an invalid JavaScript option for %s",
+    async (id) => {
+      const queryPlan = await planFor(id);
+      const options = Object.fromEntries(new URLSearchParams("nullAttributeRepresentation=omited"));
+
+      expect(() => queryPlanToMongoose({ queryPlan, mapper: MAPPER, ...options })).toThrow(TypeError);
+    },
+  );
+
   // `null/equals/null-literal-on-missing-attribute` is `== null` against an attribute the caller
   // OMITS when the field is NULL. The two conventions are indistinguishable
   // on the wire — the planner emits the same `eq(attr, null)` either way — so the adapter has to
