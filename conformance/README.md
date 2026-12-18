@@ -481,8 +481,9 @@ identical bug live in every other adapter.
    A plan/`check()` disagreement is `plannerDivergence` on the case, not a ledger entry.
 4. **The ledger is an output of the run, not an input.** Add an `unsupported` entry only after
    watching the case fail: declaring it first is how a translatable shape gets permanently skipped.
-5. **Run `scripts/validate-corpus.sh`**, which recounts each README's `Conformance contract` table
-   from the goldens and the ledger, and update the stale ones.
+5. **Run `scripts/validate-corpus.sh --write-tables`** to refresh the tier counts in each adapter's
+   README from the current goldens and ledger. Review the diff. Without the flag the script reports
+   stale counts and leaves the files alone, as it does in CI.
 
 ## Bumping the PDP
 
