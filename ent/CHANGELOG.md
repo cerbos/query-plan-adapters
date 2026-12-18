@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.5.1
+
 - Fixes an over-grant on MySQL 9.7: `in` over a list with a fractional number
   (`R.attr.parent.aNumber in [2.5, 5.0]`) allowed rows holding 2 when the left side was a to-one
   relation's BIGINT column or another BIGINT expression. MySQL 9.7 rounds such a list to integers.
