@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Breaking:** `get_query` raises `TypeError` when a mapped expression adds an unjoined table to the outer query. A matching row in that table could admit every resource. Join the same table or alias via `table_mapping`, or use a correlated scalar subquery.
+- **Breaking:** `get_query` raises `UnsupportedPlanError` for an unknown plan kind even when the plan carries a valid condition.
+
 ### Changed
 
 - **Breaking:** requires Python 3.11 or newer. Python 3.10 reached end of life in October 2026.
