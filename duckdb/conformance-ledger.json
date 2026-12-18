@@ -57,6 +57,10 @@
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "status": "unsupported",
+      "reason": "The differences have distinct offsets. The translator refuses a computed divisor when the result depends on the sign of zero, which SQL equality cannot distinguish."
+    },
     "arithmetic/divide/negated-int-by-ternary": {
       "status": "unsupported",
       "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."

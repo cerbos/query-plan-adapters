@@ -276,7 +276,7 @@ PDP's goldens (0.55.0) are replayed too.
 | --- | --- |
 | core | 32 / 32 |
 | extended | 110 / 121 |
-| adversarial | 579 / 715 |
+| adversarial | 578 / 715 |
 
 The total is every golden case in the tier for PDP 0.58.0. A case whose golden records a
 `plannerDivergence` is skipped rather than compared, and counts as not passed.

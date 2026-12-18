@@ -60,6 +60,10 @@
       "status": "unsupported",
       "reason": "Same refused int() cast as arithmetic/divide/int-truncates: the truncating int division over it is never reached."
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "status": "unsupported",
+      "reason": "The differences have distinct offsets. The translator refuses a computed divisor when the result depends on the sign of zero, which SQL equality cannot distinguish."
+    },
     "arithmetic/divide/negated-int-by-ternary": {
       "status": "unsupported",
       "reason": "Same refused int() cast as arithmetic/divide/int-truncates: the truncating int division over it is never reached."

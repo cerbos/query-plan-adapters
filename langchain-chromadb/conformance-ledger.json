@@ -65,6 +65,14 @@
       "status": "unsupported",
       "reason": "The post-filter refuses division beside an operand whose CEL type the plan does not carry, here an element of a literal list: an int element divides with truncation and a double one is an error."
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "status": "unsupported",
+      "reason": "The post-filter refuses subtraction of a whole-number literal from a stored number. The plan loses the distinction between an int and a double literal, which changes whether CEL can subtract them."
+    },
+    "arithmetic/divide/negated-same-offsets": {
+      "status": "unsupported",
+      "reason": "The post-filter refuses subtraction of a whole-number literal from a stored number. The plan loses the distinction between an int and a double literal, which changes whether CEL can subtract them."
+    },
     "arithmetic/divide/negated-self-division-equals": {
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the divisor reads metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and IEEE division by zero gives the infinity of that sign."

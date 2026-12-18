@@ -65,6 +65,10 @@
       "status": "unsupported",
       "reason": "Same refusal as `arithmetic/divide/int-truncates`: int() has no Prisma filter form, so its truncating division toward zero (int(-5) / 2 is -2) is never reached."
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "status": "unsupported",
+      "reason": "A Prisma where filter cannot subtract a literal from a field on both sides of a division."
+    },
     "arithmetic/divide/negated-int-by-ternary": {
       "status": "unsupported",
       "reason": "Same refusal as `arithmetic/divide/int-truncates`: int() has no Prisma filter form, so the int division over it is never reached."
@@ -72,6 +76,10 @@
     "arithmetic/divide/negated-int-truncates": {
       "status": "unsupported",
       "reason": "Same refusal as `arithmetic/divide/int-truncates`, under negation."
+    },
+    "arithmetic/divide/negated-same-offsets": {
+      "status": "unsupported",
+      "reason": "A Prisma where filter cannot subtract a literal from a field on both sides of a division."
     },
     "arithmetic/divide/negated-size-truncates": {
       "status": "unsupported",
