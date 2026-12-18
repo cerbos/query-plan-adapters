@@ -3,14 +3,14 @@
 
 """``get_query``: the public entry point, its types and argument validation."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, ClassVar, Protocol, TypeVar, overload
 
 from cerbos.engine.v1 import engine_pb2
 from cerbos.response.v1 import response_pb2
 from cerbos.sdk.model import PlanResourcesFilterKind, PlanResourcesResponse
 from google.protobuf.json_format import MessageToDict
-from sqlalchemy import Column, Table, select
+from sqlalchemy import Column, Table, inspect, select
 from sqlalchemy.orm import DeclarativeMeta, InstrumentedAttribute
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.expression import (
@@ -18,6 +18,7 @@ from sqlalchemy.sql.expression import (
     ColumnElement,
     ColumnOperators,
     FromClause,
+    Join,
 )
 
 from cerbos_sqlalchemy._null_conventions import (
@@ -90,6 +91,12 @@ _ALLOW_KINDS = frozenset(
         engine_pb2.PlanResourcesFilter.KIND_ALWAYS_ALLOWED,
     ]
 )
+_CONDITIONAL_KINDS = frozenset(
+    [
+        PlanResourcesFilterKind.CONDITIONAL,
+        engine_pb2.PlanResourcesFilter.KIND_CONDITIONAL,
+    ]
+)
 
 # Built-in traversal that overrides cannot replace.
 _UNOVERRIDABLE_OPERATORS = frozenset({"and", "or", "not", "if"})
@@ -125,15 +132,6 @@ def _plan_condition(
     )
 
 
-def _table_name(t: GenericTable) -> str:
-    try:
-        # ORM model
-        return t.__table__.name
-    except AttributeError:
-        # Core `Table` type
-        return t.name
-
-
 def _variables_outside_overrides(
     operand: Operand,
     override_operators: frozenset[str],
@@ -166,6 +164,16 @@ def _variables_outside_overrides(
     return variables
 
 
+def _visible_sources(table: GenericTable) -> Iterator[FromClause]:
+    """Joined inheritance exposes both sides of the join. An alias hides its source."""
+    pending = [inspect(table, raiseerr=True).selectable]
+    while pending:
+        source = pending.pop()
+        yield source
+        if isinstance(source, Join):
+            pending.extend((source.left, source.right))
+
+
 def _require_table_mapping(
     table: GenericTable,
     attr_map: dict[str, AttrMapValue],
@@ -196,34 +204,37 @@ def _require_table_mapping(
         for attribute, declared in declared_collections.items()
     ]
 
-    required_tables = set()
+    columns = []
     for variable, column in attributes:
         if isinstance(column, RelatedRow):
             continue
-        column_table = getattr(column, "table", None)
-        if column_table is None:
-            # A self-contained expression, e.g. a correlated scalar subquery, needs
-            # no join. A missing hop makes it NULL, which stays excluded. See #375.
-            if isinstance(column, ColumnElement):
-                continue
+        if not isinstance(column, (ColumnElement, InstrumentedAttribute)):
             raise _UnhandledRelationError(
                 f"Attribute '{variable}' must be handled by an operator override "
                 "or map to a SQLAlchemy column"
             )
-        if column_table.name != _table_name(table):
-            required_tables.add(column_table.name)
+        columns.append(column)
 
+    # Ask SQLAlchemy which FROMs these expressions add to the outer query.
+    # lower(other.name) adds other, but a correlated scalar subquery does not.
+    # Compare the actual selectables so aliases and schemas stay distinct.
+    projection = select(*columns)
+    sources = getattr(projection, "columns_clause_froms", None)
+    if sources is None:  # SQLAlchemy < 1.4.23
+        sources = projection.froms
+    required_tables = set(sources).difference(_visible_sources(table))
     if not required_tables:
         return
     if table_mapping is None:
         raise TypeError(
             "get_query() missing 1 required positional argument: 'table_mapping'"
         )
-    required_tables -= {_table_name(mapped_table) for mapped_table, _ in table_mapping}
+    for joined, _ in table_mapping:
+        required_tables.difference_update(_visible_sources(joined))
     if required_tables:
         raise TypeError(
             "positional argument 'table_mapping' missing mapping for table(s): '{}'".format(
-                "', '".join(sorted(required_tables))
+                "', '".join(sorted(source.description for source in required_tables))
             )
         )
 
@@ -308,7 +319,7 @@ def get_query(
             translate faithfully. A subclass of ``ValueError``.
         ValueError: If an option value is invalid.
         KeyError: If the plan references an attribute missing from ``attr_map``.
-        TypeError: If a mapped column's table is not joined via ``table_mapping``,
+        TypeError: If a mapped expression adds an unjoined table to the outer query,
             or a ``collection_columns`` value is not a ``CollectionColumn``.
     """
     attr_map = {
@@ -327,6 +338,9 @@ def get_query(
 
     if query_plan.filter.kind in _ALLOW_KINDS:
         return select(table)
+
+    if query_plan.filter.kind not in _CONDITIONAL_KINDS:
+        raise UnsupportedPlanError(f"Unknown plan kind: {query_plan.filter.kind!r}")
 
     raw_condition = _plan_condition(query_plan)
     attr_map = {

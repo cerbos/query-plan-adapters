@@ -137,8 +137,10 @@ query = get_query(
 )
 ```
 
-Tables may be models or Core `Table`s. A column expression that carries its own correlation (a
-scalar subquery) needs no `table_mapping` entry.
+Tables may be models or Core `Table`s. A mapped expression such as `func.lower(Table2.bar)`
+adds `Table2` to the outer query. Without a join, one matching row in `Table2` could admit every
+row in `Table1`, so `get_query` raises `TypeError`. Use the same table or alias in the mapping
+and the join. A correlated scalar subquery needs no `table_mapping` entry.
 
 If your models use `relationship()`, consider `query.with_only_columns(...)` to avoid implicit joins.
 

@@ -31,8 +31,9 @@ from corpus import (
     plan_from_golden,
     render,
 )
-from sqlalchemy import any_
+from sqlalchemy import Column, ForeignKey, Integer, any_, column, func, select, table
 from sqlalchemy.exc import CompileError
+from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 
 from cerbos_sqlalchemy import CollectionColumn, UnsupportedPlanError, get_query
@@ -90,6 +91,109 @@ def _plan_carries_null_literal(node):
         _plan_carries_null_literal(operand)
         for operand in expression.get("operands", [])
     )
+
+
+class TestTableMapping:
+    """Apply the same plan to different caller-supplied SQL expressions."""
+
+    @pytest.fixture
+    def plan(self):
+        # aNumber > 1. Only resource3 belongs to user 2.
+        return plan_from_golden(
+            golden_case("comparison/greater-than/field-against-literal")
+        )
+
+    def test_function_cannot_introduce_an_unjoined_table(
+        self, plan, resource_table, user_table
+    ):
+        # Otherwise user 2 satisfies the predicate for every resource.
+        with pytest.raises(TypeError, match="table_mapping"):
+            get_query(
+                plan,
+                resource_table,
+                {"request.resource.attr.aNumber": func.abs(user_table.id)},
+            )
+
+    def test_join_must_use_the_mapped_alias(
+        self, plan, resource_table, user_table, conn
+    ):
+        owner = user_table.__table__.alias("owner")
+        mapping = [(owner, resource_table.ownedBy == owner.c.id)]
+        wrong_owner = user_table.__table__.alias("owner")
+        for unjoined in (wrong_owner.c.id, user_table.id):
+            with pytest.raises(TypeError, match="table_mapping"):
+                get_query(
+                    plan,
+                    resource_table,
+                    {"request.resource.attr.aNumber": unjoined},
+                    mapping,
+                )
+
+        query = get_query(
+            plan,
+            resource_table,
+            {"request.resource.attr.aNumber": owner.c.id + 0},
+            mapping,
+        )
+        assert [row.name for row in conn.execute(query)] == ["resource3"]
+
+    def test_joined_inheritance_exposes_the_subclass_table(
+        self, plan, resource_table, conn
+    ):
+        Base = declarative_base()
+
+        class Item(Base):
+            __tablename__ = "item"
+            id = Column(Integer, primary_key=True)
+
+        class RatedItem(Item):
+            __tablename__ = "rated_item"
+            id = Column(ForeignKey("item.id"), primary_key=True)
+            rating = Column(Integer)
+
+        Base.metadata.create_all(conn)
+        conn.execute(Item.__table__.insert(), [{"id": 1}, {"id": 2}])
+        conn.execute(
+            RatedItem.__table__.insert(),
+            [{"id": 1, "rating": 1}, {"id": 2, "rating": 2}],
+        )
+        root = get_query(
+            plan,
+            RatedItem,
+            {"request.resource.attr.aNumber": func.abs(RatedItem.rating)},
+        )
+        joined = get_query(
+            plan,
+            resource_table,
+            {"request.resource.attr.aNumber": RatedItem.__table__.c.rating},
+            [(RatedItem, resource_table.id == RatedItem.id)],
+        )
+        assert [row.rating for row in conn.execute(root)] == [2]
+        assert [row.name for row in conn.execute(joined)] == ["resource2"]
+
+    def test_same_table_name_in_another_schema_still_needs_a_join(
+        self, plan, resource_table
+    ):
+        archive = table("resource", column("aNumber"), schema="archive")
+        with pytest.raises(TypeError, match="table_mapping"):
+            get_query(
+                plan,
+                resource_table,
+                {"request.resource.attr.aNumber": archive.c.aNumber},
+            )
+
+    def test_correlated_subquery_needs_no_outer_join(
+        self, plan, resource_table, user_table, conn
+    ):
+        owner_id = (
+            select(user_table.id)
+            .where(user_table.id == resource_table.ownedBy)
+            .scalar_subquery()
+        )
+        query = get_query(
+            plan, resource_table, {"request.resource.attr.aNumber": owner_id}
+        )
+        assert [row.name for row in conn.execute(query)] == ["resource3"]
 
 
 class TestNullAttributeRepresentation:
@@ -425,6 +529,16 @@ INTEGER_ZERO_DIVISORS = {
 
 class TestTransportDecoding:
     """The protobuf (gRPC) decoding path, fed the same golden plans (#321)."""
+
+    @pytest.mark.parametrize(
+        "decode, kind",
+        [(plan_from_golden, "KIND_FUTURE"), (grpc_plan_from_golden, 999)],
+    )
+    def test_unknown_kind_with_a_valid_condition_is_refused(self, decode, kind):
+        plan = decode(golden_case("comparison/greater-than/field-against-literal"))
+        plan.filter.kind = kind
+        with pytest.raises(UnsupportedPlanError, match="kind"):
+            get_query(plan, AdvResource)
 
     @pytest.mark.parametrize(
         "case",
