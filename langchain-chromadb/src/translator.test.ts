@@ -516,6 +516,16 @@ describe("mapper forms", () => {
  * pinned here. Which records a post-filter admits is the harness's job, never this file's.
  */
 describe("allowPostFilter", () => {
+  test.each(["principal/all/empty-list", "string/equals/case-sensitive"])(
+    "rejects an invalid JavaScript option for %s",
+    async (id) => {
+      const queryPlan = await planOf(readGolden(CURRENT, id));
+      const options = Object.fromEntries(new URLSearchParams("allowPostFilter=false"));
+
+      expect(() => queryPlanToChromaDB({ queryPlan, fieldNameMapper: FIELD_NAME_MAPPER, ...options })).toThrow(TypeError);
+    },
+  );
+
   type Attempt = { result?: QueryPlanToChromaDBResult<boolean>; error?: unknown };
 
   const attempt = async (

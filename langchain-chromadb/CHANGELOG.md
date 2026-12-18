@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** `queryPlanToChromaDB` now throws `TypeError` for a non-boolean `allowPostFilter`, even on unconditional plans.
+
 ## v0.4.1
 
 - Speeds up post-filtering large lists by reusing a lookup table within each `hasIntersection`,

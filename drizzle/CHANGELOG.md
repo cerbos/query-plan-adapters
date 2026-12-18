@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** `queryPlanToDrizzle` now throws `TypeError` for a call-level `nullAttributeRepresentation` other than `"omitted"` or `"explicit"`, even on unconditional plans.
+
 ## v0.7.1
 
 - `exists`, `all` and `exists_one` over a relation whose body cannot be NULL (comparisons and `in` between `.notNull()` columns and constants, joined by `&&`, `||` and `!`) are a plain `EXISTS`, `NOT EXISTS` or count, without the second subquery that looked for an erroring element. That subquery read the whole related table; on PostgreSQL 18 with 10⁶ resources and 2 × 10⁶ tags, a first page under `R.attr.tags.exists(t, t.owner in P.attr.groups)` went from about 120 ms to 3 ms. The rows returned are unchanged.

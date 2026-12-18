@@ -188,6 +188,10 @@ export function queryPlanToPrisma({
   datamodel,
   nullAttributeRepresentation = "omitted",
 }: QueryPlanToPrismaArgs): QueryPlanToPrismaResult {
+  if (nullAttributeRepresentation !== "omitted" && nullAttributeRepresentation !== "explicit") {
+    throw new TypeError('nullAttributeRepresentation must be "omitted" or "explicit"');
+  }
+
   const context: TranslationContext = {
     mapper: prepareMapper(mapper, model, datamodel),
     rootModel: model,

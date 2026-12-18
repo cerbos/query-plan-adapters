@@ -12,6 +12,7 @@ import type {
 
 import { UnsupportedQueryPlanError } from "./errors";
 import { evaluate } from "./evaluate";
+import { isBoolean } from "./narrowing";
 import { isExpression, withOmittedNullDefault } from "./operands";
 import { canPushToDb, translateExpression } from "./pushdown";
 import {
@@ -187,6 +188,14 @@ export function queryPlanToConvex({
   allowPostFilter = false,
   nullAttributeRepresentation = "omitted",
 }: QueryPlanToConvexArgs): QueryPlanToConvexResult {
+  if (nullAttributeRepresentation !== "omitted" && nullAttributeRepresentation !== "explicit") {
+    throw new TypeError('nullAttributeRepresentation must be "omitted" or "explicit"');
+  }
+
+  if (!isBoolean(allowPostFilter)) {
+    throw new TypeError("allowPostFilter must be a boolean");
+  }
+
   switch (queryPlan.kind) {
     case PlanKind.ALWAYS_ALLOWED:
       return { kind: PlanKind.ALWAYS_ALLOWED };

@@ -122,6 +122,10 @@ export function queryPlanToMongoose({
   nullAttributeRepresentation = "omitted",
   schema,
 }: QueryPlanToMongooseArgs): QueryPlanToMongooseResult {
+  if (nullAttributeRepresentation !== "omitted" && nullAttributeRepresentation !== "explicit") {
+    throw new TypeError('nullAttributeRepresentation must be "omitted" or "explicit"');
+  }
+
   const ctx: TranslateContext = {
     mapper: rootMapper(mapper, nullAttributeRepresentation === "omitted", schema),
     nullRepresentation: nullAttributeRepresentation,

@@ -292,6 +292,16 @@ describe("what the adapter asks Convex to do", () => {
  * to every candidate before it is serialised, the untranslatable half of the policy does not run.
  */
 describe("the allowPostFilter gate", () => {
+  test.each(["principal/all/empty-list", "string/equals/case-sensitive"])(
+    "rejects an invalid JavaScript option for %s",
+    (id) => {
+      const queryPlan = planFor(id);
+      const options = Object.fromEntries(new URLSearchParams("allowPostFilter=false"));
+
+      expect(() => queryPlanToConvex({ queryPlan, mapper: MAPPER, ...options })).toThrow(TypeError);
+    },
+  );
+
   test("each case needs the opt-in exactly when it carries a post-filter", () => {
     expect(TRANSLATED.length).toBeGreaterThan(0);
 
@@ -422,6 +432,16 @@ describe("mapper forms", () => {
 });
 
 describe("nullAttributeRepresentation", () => {
+  test.each(["principal/all/empty-list", "string/equals/case-sensitive"])(
+    "rejects an invalid JavaScript option for %s",
+    (id) => {
+      const queryPlan = planFor(id);
+      const options = Object.fromEntries(new URLSearchParams("nullAttributeRepresentation=omited"));
+
+      expect(() => queryPlanToConvex({ queryPlan, mapper: MAPPER, ...options })).toThrow(TypeError);
+    },
+  );
+
   // The corpus expresses the omitted convention through the mapping (`nullable: true`) and the
   // document shape, and the harness runs every case under the default. The option is for a caller
   // whose documents store a NULL field as an explicit null while omitting the attribute from

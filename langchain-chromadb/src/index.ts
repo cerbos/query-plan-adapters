@@ -95,6 +95,10 @@ export function queryPlanToChromaDB({
   fieldNameMapper,
   allowPostFilter = false,
 }: QueryPlanToChromaDBArgs): QueryPlanToChromaDBResult<boolean> {
+  if (!isBoolean(allowPostFilter)) {
+    throw new TypeError("allowPostFilter must be a boolean");
+  }
+
   switch (queryPlan.kind) {
     case PlanKind.ALWAYS_ALLOWED:
       return { kind: PlanKind.ALWAYS_ALLOWED };
