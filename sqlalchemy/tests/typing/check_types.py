@@ -8,13 +8,12 @@ erroring.
 SQLAlchemy >= 2.0 only: 1.4 callers get the untyped `Select[Any]` overload.
 """
 
-from typing import Any, cast
+from typing import Any, assert_type, cast
 
 from cerbos.sdk.model import PlanResourcesResponse
 from sqlalchemy import Column, Integer, MetaData, String, Table
 from sqlalchemy.orm import DeclarativeBase, declarative_base
 from sqlalchemy.sql import Select
-from typing_extensions import assert_type
 
 from cerbos_sqlalchemy import Relation, get_query, relation_overrides
 

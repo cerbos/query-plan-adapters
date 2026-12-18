@@ -10,7 +10,7 @@ shared [demo domain](../../demo/README.md).
 demo/scripts/run-example.sh sqlalchemy
 ```
 
-Needs `docker` (with compose), `jq`, `pdm`, and Python >= 3.10 (this directory's
+Needs `docker` (with compose), `jq`, `pdm`, and Python >= 3.11 (this directory's
 `requires-python`). The runner starts the pinned Cerbos PDP; [`run.sh`](run.sh) then:
 
 1. `pdm build`s the adapter's wheel and sdist.
