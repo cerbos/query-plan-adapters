@@ -6,11 +6,43 @@
     <NoWarn>$(NoWarn);CA1515;CA1707;CA1812;CA2007</NoWarn>
   </PropertyGroup>
 
-  <ItemGroup>
+  <!-- The EF Core release the suite runs on, chosen by ADAPTER_TEST_ORM: `baseline` (the newest EF Core 10),
+       `floor` (the release the package references) or `next` (EF Core 11 on .NET 11, which needs that SDK). -->
+  <PropertyGroup>
+    <AdapterTestOrm>$(ADAPTER_TEST_ORM)</AdapterTestOrm>
+    <AdapterTestOrm Condition="'$(AdapterTestOrm)' == ''">baseline</AdapterTestOrm>
+    <TargetFramework Condition="'$(AdapterTestOrm)' == 'next'">net11.0</TargetFramework>
+    <!-- EF Core 10.0.0 brings a SQLite library with a published advisory. Only this test run loads it. -->
+    <NuGetAudit Condition="'$(AdapterTestOrm)' == 'floor'">false</NuGetAudit>
+  </PropertyGroup>
+
+  <Target Name="CheckAdapterTestOrm" BeforeTargets="CollectPackageReferences;Restore;Build">
+    <Error Condition="'$(AdapterTestOrm)' != 'baseline' And '$(AdapterTestOrm)' != 'floor' And '$(AdapterTestOrm)' != 'next'"
+           Text="ADAPTER_TEST_ORM must be baseline, floor or next, got '$(AdapterTestOrm)'" />
+  </Target>
+
+  <ItemGroup Condition="'$(AdapterTestOrm)' == 'baseline'">
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.15" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(AdapterTestOrm)' == 'floor'">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.0" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(AdapterTestOrm)' == 'next'">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.1" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Testcontainers.MsSql" Version="4.17.0" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageReference Include="xunit.v3" Version="4.0.4" />

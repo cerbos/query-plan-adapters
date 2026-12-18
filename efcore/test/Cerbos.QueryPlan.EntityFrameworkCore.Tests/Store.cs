@@ -55,7 +55,7 @@ public sealed class Store : IAsyncLifetime
                 Provider = DatabaseProvider.SqlServer;
                 // The default collation is case-insensitive; CEL compares strings byte for byte.
                 _collation = Environment.GetEnvironmentVariable("ADAPTER_TEST_SQLSERVER_COLLATION") ?? "Latin1_General_100_BIN2_UTF8";
-                _sqlServer = new MsSqlBuilder(Image("SQLSERVER_IMAGE")).Build();
+                _sqlServer = new MsSqlBuilder(Image(Environment.GetEnvironmentVariable("ADAPTER_TEST_SQLSERVER_IMAGE_FILE") is { Length: > 0 } file ? file : "SQLSERVER_IMAGE")).Build();
                 await _sqlServer.StartAsync();
                 // A database of its own, so EnsureCreated creates it with the collation.
                 builder.UseSqlServer(new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(_sqlServer.GetConnectionString()) { InitialCatalog = "conformance" }.ConnectionString);
