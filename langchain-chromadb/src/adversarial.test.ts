@@ -297,17 +297,21 @@ function assertFitness(queryPlan: PlanResourcesResponse): void {
   expect(unrefusedMutants(queryPlan, translatePlan, UnsupportedOperatorError)).toEqual([]);
 }
 
-async function selectAllowed(golden: Golden): Promise<string[]> {
+type Execution = "db" | "split" | "post" | "unconditional";
+
+async function selectAllowed(golden: Golden): Promise<{ ids: string[]; execution: Execution }> {
   const result = await translate(golden);
 
   if (result.kind !== PlanKind.CONDITIONAL) {
-    return result.kind === PlanKind.ALWAYS_DENIED
-      ? []
-      : (await collection!.get()).ids.sort();
+    const ids = result.kind === PlanKind.ALWAYS_DENIED ? [] : (await collection!.get()).ids.sort();
+
+    return { ids, execution: "unconditional" };
   }
 
   if (!("postFilter" in result)) {
-    return (await collection!.get({ where: result.filters })).ids.sort();
+    const ids = (await collection!.get({ where: result.filters })).ids.sort();
+
+    return { ids, execution: "db" };
   }
 
   const { postFilter } = result;
@@ -334,19 +338,20 @@ async function selectAllowed(golden: Golden): Promise<string[]> {
     expect(alone).toEqual(ids);
   }
 
-  return ids;
+  return { ids, execution: result.prefilter === undefined ? "post" : "split" };
 }
 
 const TAGS = pdpTags();
 const GOLDENS = new Map(TAGS.map((tag) => [tag, readGoldens(tag)]));
 const passed: Record<string, Record<string, number>> = {};
 const totals: Record<string, Record<string, number>> = {};
+const executions: Record<string, Record<Execution, number>> = {};
 const fuzzResults: FuzzVerdict[] = [];
 
 /** A fuzz case judged on this store (conformance/README.md, "Fuzzing"). */
 async function fuzzReplay(golden: Golden): Promise<FuzzVerdict> {
   try {
-    return fuzzVerdict(golden, golden.allowed, await selectAllowed(golden));
+    return fuzzVerdict(golden, golden.allowed, (await selectAllowed(golden)).ids);
   } catch (error) {
     return fuzzThrown(golden, error, UnsupportedOperatorError);
   }
@@ -378,13 +383,17 @@ afterAll(async () => {
   const lines = TAGS.map((tag) => {
     const tiers = Object.keys(totals[tag] ?? {}).sort();
 
+    const counts = Object.entries(executions[tag] ?? {})
+      .map(([path, n]) => `${path} ${n}`)
+      .join(", ");
+
     return `${tag}: ${tiers
       .map(
         (tier) =>
           `${tier} ${passed[tag]?.[tier] ?? 0}/${totals[tag]?.[tier]}` +
           (skipped[tag]?.[tier] ? ` (${skipped[tag]?.[tier]} skipped)` : ""),
       )
-      .join(", ")}`;
+      .join(", ")} (decided by: ${counts})`;
   });
 
   console.log(`conformance (chromadb) passed per tier\n${lines.join("\n")}`);
@@ -471,7 +480,7 @@ describe("conformance (chromadb)", () => {
           return;
         }
 
-        const ids = await selectAllowed(golden);
+        const { ids, execution } = await selectAllowed(golden);
 
         if (entry?.status === "divergent") {
           expect(ids).not.toEqual(golden.allowed);
@@ -480,6 +489,8 @@ describe("conformance (chromadb)", () => {
         }
 
         expect(ids).toEqual(golden.allowed);
+        const counts = (executions[tag] ??= { db: 0, split: 0, post: 0, unconditional: 0 });
+        counts[execution]++;
         (passed[tag] ??= {})[golden.tier] =
           (passed[tag]?.[golden.tier] ?? 0) + 1;
       },
