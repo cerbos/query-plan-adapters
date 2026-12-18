@@ -278,7 +278,7 @@ that needs a `postFilter` when `allowPostFilter` is not `true`.
 
 The adapter is replayed against the shared [conformance corpus](../conformance/README.md): the plans
 and `check()` decisions recorded from Cerbos PDP 0.58.0 (and 0.57.0), executed inside a Convex query
-function over the corpus's 44 seed documents. Passed cases on the current PDP, 0.58.0, where the
+function over the corpus's seed documents. Passed cases on the current PDP, 0.58.0, where the
 total is every golden case in that tier:
 
 | Tier | Passed / total |
@@ -287,44 +287,27 @@ total is every golden case in that tier:
 | extended | 116 / 121 |
 | adversarial | 675 / 713 |
 
-Cases the golden marks as a planner divergence are skipped, not compared: no adapter can pass
-them, because the plan and `check()` disagree. On 0.58.0 there are seven, three extended and four
-adversarial, which is why those tiers' passed and refused cases fall short of their totals.
- `arithmetic/add/int-literal-plus-constant` and `arithmetic/add/int-literal-negated`: the planner drops the int type of the literal in `R.attr.x + 1`, so the plan is the double spelling's, while `check()` has no double + int overload and denies every row; write `1.0`. And three `composition/*` cases whose DENY rule reads `aNumber`: the plan's
-`not(...)` of it denies j2, which lacks `aNumber`, while `check()` receives `aNumber` as absent and
-treats the erroring DENY as not matching
-([#530](https://github.com/cerbos/query-plan-adapters/issues/530)). And
-`type-mismatch/in/number-field-in-scalar-principal` and `type-mismatch/in/string-field-in-dyn-string`:
-the planner rewrites an `in` over a scalar container to `eq`, which `check()` has no overload for
-([#596](https://github.com/cerbos/query-plan-adapters/issues/596)).
+The [harness](src/adversarial.test.ts) prints the number of skipped planner divergences and
+a breakdown of passing cases by execution path for each PDP. A planner divergence counts
+towards the total only. The [ledger](conformance-ledger.json) explains each refusal.
 
-Every other case that does not pass is refused with `UnsupportedQueryPlanError`; none returns wrong
-documents. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its reason.
+### Where the condition runs
 
-The corpus's two NULL conventions need no option here, only the mapping and the document shape: an
-attribute the caller omits for a NULL value is absent from the document and declared
-`nullable: true`, so `postFilter` raises the same missing-attribute error `check()` does; an
-explicit-null attribute (`owner`, `coOwner`) is stored as a null value and is not `nullable`, so
-Convex's engine compares it as a value, exactly as CEL does.
+The harness uses `allowPostFilter: true` and the [corpus mapping](convex/adversarialMapper.ts).
+The tier totals include every path. Check the execution breakdown when deciding whether your
+application can use a plan without reading candidates into memory.
 
-### What the conformance run proves, and what it does not
-
-Most of the corpus is decided by `postFilter`, not by Convex. Of the 479 cases that pass on 0.56.0,
-the harness reports:
-
-| Decided by | Cases |
+| Path | What the harness checks |
 | --- | --- |
-| Convex's filter engine, alone | 19 |
-| the adapter's `postFilter`, alone | 453 |
-| folded to an unconditional plan before any filter exists | 7 |
+| `db` | Convex's filter selects the allowed documents. |
+| `split` | The post-filter selects the allowed documents with and without the prefilter. |
+| `post` | The post-filter evaluates the entire condition on every candidate. |
+| `unconditional` | The plan allows every document or denies every document. |
 
-For the post-filtered cases the run compares the adapter's CEL evaluator against the PDP's;
-Convex's own comparison semantics only decide the 19, which include the null comparisons against
-the explicit-null `owner` field (`q.eq(field, null)` against a stored null) and its orderings
-against a string, where a stored null must not sort below `"m"`.
-The corpus's three most-read scalars, `aBool`, `aString` and `aNumber`, can each be absent (one
-seed apiece), so the harness declares them `nullable` and their predicates are post-filtered too:
-Convex's filter engine cannot tell an absent field from a present one the way CEL does.
+The harness declares `nullAttributeRepresentation: "explicit"` for fields such as `owner`
+that store null as a value. The mapper marks fields that can be absent as `nullable`, including
+`aBool`, `aString` and `aNumber`. Conditions on those fields need the post-filter to reproduce
+CEL's missing-attribute errors. A different mapping can change where the condition runs.
 
 The harness runs against a self-hosted `convex-backend` container pinned in `docker-compose.yml`.
 Convex Cloud is not exercised: any difference in its filter engine, value ordering or

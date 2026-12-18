@@ -377,7 +377,7 @@ field name.
 
 The adapter is replayed against the shared [conformance corpus](../conformance/README.md): the plans
 and `check()` decisions recorded from Cerbos PDP 0.58.0 (and 0.57.0), executed as real ChromaDB
-metadata queries over the corpus's 44 seed records. The harness translates every case with
+metadata queries over the corpus's seed records. The harness translates every case with
 `allowPostFilter: true` and applies the `postFilter` to every record the `where` returns, as a
 caller must. Passed cases on the current PDP, 0.58.0, out of every golden case in the tier:
 
@@ -387,20 +387,19 @@ caller must. Passed cases on the current PDP, 0.58.0, out of every golden case i
 | extended | 104 / 121 |
 | adversarial | 636 / 713 |
 
-Without `allowPostFilter`, the 383 cases the post-filter answers throw `UnsupportedOperatorError`
-instead, as they did before the option existed (`src/translator.test.ts` pins that), leaving 78
-passing: 22, 12 and 44 in the three tiers.
+The [harness](src/adversarial.test.ts) reports passing cases by execution path for each PDP.
+If you use the default `allowPostFilter: false`, only `db` and `unconditional` apply to you.
+Both `split` and `post` require the opt-in.
 
-Every case that does not pass is refused with `UnsupportedOperatorError`; none returns wrong
-records. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its reason.
-Planner-divergence cases are skipped, and count in the total but never as passed. On 0.58.0 that is
-three extended cases and four adversarial cases. `arithmetic/add/int-literal-plus-constant` and `arithmetic/add/int-literal-negated`: the planner drops the int type of the literal in `R.attr.x + 1`, so the plan is the double spelling's, while `check()` has no double + int overload and denies every row; write `1.0`. Three `composition/*`
-cases whose DENY condition reads `aNumber`, which j2 lacks: the plan's `not(...)` of it denies j2,
-while `checkResource` receives `aNumber` as absent and treats the erroring deny rule as not matching
-([#530](https://github.com/cerbos/query-plan-adapters/issues/530)). Two `type-mismatch/in/*` cases
-whose container is a scalar: the planner rewrites `in` over it to `eq`, while `check()` has no `in`
-overload for that container and errors
-([#596](https://github.com/cerbos/query-plan-adapters/issues/596)).
+| Path | What the harness checks |
+| --- | --- |
+| `db` | Chroma's metadata filter selects the allowed records. |
+| `split` | The post-filter selects the allowed records with and without the metadata prefilter. |
+| `post` | The post-filter evaluates the entire condition on every candidate. |
+| `unconditional` | The plan allows every record or denies every record. |
+
+The tier totals include skipped planner divergences. The harness lists those separately from
+passing cases and checks each refusal in the [ledger](conformance-ledger.json).
 
 The harness mapping declares no metadata key but the id `required: true`: every other scalar the
 corpus reads through a filter is missing on some seed. It declares the boolean keys
@@ -422,9 +421,8 @@ a literal is a `$contains` filter (`membership/in/literal-in-resource-number-lis
 `collection/has-intersection/value-first`). Only `tagNames` is declared `required`, since
 `aNumberList` is null on j4: `membership/in/negated-literal-in-resource-list` is a `$not_contains`
 filter, while `membership/in/negated-literal-in-null-resource-list` is refused by the `Where` and
-answered by the post-filter. The 35 cases that remain refused
-turn on a type the plan does not carry (an integral literal next to a stored number, `0 / 0` in a
-ternary) or on the sign of a stored zero.
+answered by the post-filter. Even with a post-filter the adapter can refuse a plan,
+for example when a comparison depends on the sign of a stored zero.
 
 ## Mapping hazards
 
