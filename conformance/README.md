@@ -28,14 +28,14 @@ conformance/scripts/run-harness.sh <adapter>   # one adapter's harness, its stor
 | Path | What it is | Edited by |
 |---|---|---|
 | `cases/<area>.yaml` | The cases: id, tier, intent, trap, and the Cerbos condition (or rules). **The source of truth.** | hand |
-| `seeds.json`, `derived-fields.json` | The dataset as rows: 44 seed resources and the fixed principal. | hand |
+| `seeds.json`, `derived-fields.json` | The dataset as rows: seed resources and the fixed principal. | hand |
 | `pdp-versions.json` | The two pinned PDPs: `current` (N) and `previous` (N-1), each as tag and digest. The only PDP pin in the repository. | `scripts/bump-pdp.sh` |
 | `policies/conformance.yaml` | The resource policy built from the cases (resource kind `conformance`). | generator |
 | `policies/derived_roles.yaml` | The one derived role the composition cases import. | hand |
 | `resources.json` | The dataset as the PDP sees it: the principal, and each seed's `check()` resource. | generator |
 | `golden/<tag>/<case id>.json` | For each PDP: the plan, the allowed ids, and the case's intent and trap. | generator |
 | `golden/CHANGES.md` | What changed between the previous and current PDP. | generator |
-| `../<adapter>/**/planner-operators.*`, `PlannerOperators.*`, `planner_operators.rb` | The operators the goldens hold, for the adapters that refuse any other before translating (prisma, mongoose, drizzle, jpa, elasticsearch-java, exposed, mongodb-ruby). | generator |
+| `../<adapter>/**/planner-operators.*`, `PlannerOperators.*`, `planner_operators.rb` | The operators the goldens hold, for the adapters that refuse any other before translating (see [the output paths](generator/plannerops.go)). | generator |
 | `generator/` | The Go program that writes everything marked "generator". | hand |
 | `domains/` | The domain stress kit: ten domain models with their own policies and goldens, and each adapter's harness for them, run by hand and outside CI ([domains/README.md](domains/README.md)). | hand, `domains/kit` |
 
@@ -103,9 +103,11 @@ Each golden file is self-contained:
 }
 ```
 
-The `plan` is the `filter` object from `PlanResources`, exactly as the PDP returned it. `allowed` lists
-the seed ids that `check()` allowed, one call per seed, using that seed's resource from
-`resources.json` and the corpus principal.
+The `plan` comes from the `filter` in `PlanResources`. The [recorder](generator/pdp.go) sorts
+map literal fields and replaces the clock-dependent timestamp described below. It plans each
+case [three times](generator/golden.go) to catch any remaining variation. For `allowed`, it
+batches the resources in `resources.json` into checks with the same principal and action, then
+records the IDs allowed by the PDP.
 
 - **`oracle`** is `empty` or `total` when no seed, or every seed, is allowed. That is only legal when
   the case declares `degenerate` with the reason, for example a planner fold or a type error that

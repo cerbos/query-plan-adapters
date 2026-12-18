@@ -40,28 +40,57 @@ Each adapter's README starts with an install step and a quick-start snippet.
 > are unreleased, have not been used in production, and their interfaces may change without
 > deprecation. Do not rely on them to enforce access control in a live system yet.
 
-## The shape of every integration
+## From a plan to a filtered query
 
-1. Ask Cerbos for a plan: `planResources({ principal, resource: { kind }, action })`.
-2. Pass the plan and your attribute mapping to the adapter.
-3. Branch on the result: return nothing for *always denied*, run the query unfiltered for
-   *always allowed*, and apply the returned filter for *conditional*.
+Ask the policy decision point (PDP) for a plan with the principal, action and resource kind.
+Cerbos evaluates what it knows and leaves conditions that depend on each record in the plan.
+The adapter needs a mapping from those attributes to the fields, relations or expressions
+that your application would send to Cerbos for that record.
 
-If a policy uses a shape the adapter cannot express in your store, the adapter **throws** rather than
-return a filter that might over-grant. Each adapter's `Conformance contract` section lists what it
-supports and what it refuses.
+| Plan | What to do with your existing query |
+| --- | --- |
+| Always allowed | Keep its tenant scope and application filters. Cerbos adds no restriction. |
+| Always denied | Return no records. You can skip the query. |
+| Conditional | Combine the authorization predicate with your existing filters using AND. |
+
+Some adapters return the plan kind. Others give you a predicate or query you can use directly
+for all three outcomes. For example, [Spring Data](spring-data/) returns a `Specification`
+and [Polars](polars/) returns an expression. If translation fails, stop the query. Check the
+adapter's `Conformance contract` for shapes it refuses.
+
+### A literal prefix
+
+Take the [case](conformance/cases/string.yaml) `string/starts-with/percent-in-needle`.
+The condition `R.attr.aString.startsWith("100%")` becomes a `startsWith` expression with
+two operands, `request.resource.attr.aString` and the literal `"100%"`. Map the first to
+a text column. A SQL `LIKE '100%%'` would treat both percent signs as wildcards.
+
+| [Seed](conformance/seeds.json) | Column value | Cerbos allows | Naive LIKE matches |
+| --- | --- | --- | --- |
+| a2 | `100%_done` | Yes | Yes |
+| a3 | `100xdone` | No | Yes |
+
+[Prisma](prisma/src/strings.ts) handles the literal prefix with a range under the
+[required collation](prisma/README.md). The test checks which rows came back, so another
+store can use its own exact prefix operation.
+
+### Filtering before pagination
+
+Apply the complete authorization condition before counting or paging. With
+[Convex](convex/) and [LangChain.js / ChromaDB](langchain-chromadb/) you can opt into a
+`postFilter`. A `prefilter` only narrows the candidates. Run the `postFilter` on every
+candidate before returning any records. A top-k search that truncates candidates first can
+return fewer than k authorized results.
 
 ## How the adapters are tested
 
-Every adapter is tested against two shared corpora in this repository:
-
-- [`conformance/`](conformance/): hostile policy shapes, written as cases, and seed rows. The plans
-  and `check()` decisions of two pinned Cerbos PDP releases (the current one and the one before) are
-  recorded per case. Each adapter translates every recorded plan, runs it against a real store, and
-  must return exactly the rows the PDP allowed, or throw.
-- [`demo/`](demo/): one realistic domain. Each adapter's example app installs the **packaged**
-  adapter and uses it with its ORM's real query methods. The Go adapters use a local `replace`
-  directive, so their examples cover usage but not packaging.
+- The [conformance corpus](conformance/) checks the rows. For each case, the generator
+  records the plan and the seed IDs that Cerbos allowed on each applicable PDP release.
+  Each harness queries its store and compares the IDs, or verifies the refusal recorded in
+  its ledger. A planner divergence is tracked separately and skipped on the affected release.
+- The [demo](demo/) checks how callers use the adapter. Each example application runs real
+  queries against the same domain. The Go examples use a local `replace` directive. Other
+  examples install the packaged adapter.
 
 Contributors: start with [CLAUDE.md](CLAUDE.md), [conformance/README.md](conformance/README.md) and
 [CODING_STANDARDS.md](CODING_STANDARDS.md).
