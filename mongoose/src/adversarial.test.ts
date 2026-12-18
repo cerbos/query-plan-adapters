@@ -423,7 +423,17 @@ async function fuzzReplay(golden: Golden, mapping: Mapping): Promise<FuzzVerdict
 beforeAll(async () => {
   // The driver loads `os` with a dynamic import(), which Jest rejects without
   // --experimental-vm-modules, and then handshakes with empty client metadata.
-  await mongoose.connect(MONGO_URL, { runtimeAdapters: { os } });
+  // The driver under Mongoose 9.0.0, the floor CI also runs, loads `os` itself and rejects the
+  // option. `autoIndex` is the default, named so the object type-checks against that release too.
+  const options = { autoIndex: true, runtimeAdapters: { os } };
+
+  try {
+    await mongoose.connect(MONGO_URL, options);
+  } catch (error) {
+    if (!/runtimeadapters is not supported/i.test(String(error))) throw error;
+    await mongoose.connect(MONGO_URL);
+  }
+
   await AdversarialResource.deleteMany({});
   await AdversarialResource.create(SEEDS.map(toDocument));
 }, 30_000);

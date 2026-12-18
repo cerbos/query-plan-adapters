@@ -22,7 +22,8 @@ dotnet add package Cerbos.QueryPlan.EntityFrameworkCore --prerelease
 
 Requirements:
 
-- .NET 10 and EF Core 10
+- EF Core 10 on .NET 10, or EF Core 11 on .NET 11. CI runs the whole conformance suite on EF Core
+  10.0.0, the newest 10.0.x and 11.
 - One of the SQL Server, PostgreSQL (Npgsql) or SQLite providers
 - The [Cerbos .NET SDK](https://github.com/cerbos/cerbos-sdk-net) (`Cerbos.Sdk`), which the package
   depends on
@@ -233,7 +234,7 @@ from the repository root with `demo/scripts/run-example.sh efcore`.
 
 ## Development
 
-.NET 10 SDK. The suite reads `../conformance/`, so build in a checkout of the **whole repository**.
+.NET 10 SDK, and the .NET 11 SDK for `ADAPTER_TEST_ORM=next`. The suite reads `../conformance/`, so build in a checkout of the **whole repository**.
 SQL Server and PostgreSQL legs need Docker; Testcontainers starts them from the images pinned in
 [`SQLSERVER_IMAGE`](SQLSERVER_IMAGE) and [`POSTGRES_IMAGE`](POSTGRES_IMAGE).
 
@@ -242,6 +243,7 @@ SQL Server and PostgreSQL legs need Docker; Testcontainers starts them from the 
 dotnet test                                   # SQLite, in memory
 ADAPTER_TEST_DB=postgres dotnet test          # PostgreSQL, initialised under ICU en-US
 ADAPTER_TEST_DB=sqlserver dotnet test         # SQL Server, Latin1_General_100_BIN2_UTF8
+ADAPTER_TEST_ORM=floor dotnet test            # EF Core 10.0.0
 ```
 
 Or, from the repository root, `conformance/scripts/run-harness.sh efcore [sqlite|postgres|sqlserver]`.
@@ -249,6 +251,8 @@ Or, from the repository root, `conformance/scripts/run-harness.sh efcore [sqlite
 | Variable | Values | Selects |
 | --- | --- | --- |
 | `ADAPTER_TEST_DB` | `sqlite` (default), `postgres`, `sqlserver` | The store the conformance suite runs on |
+| `ADAPTER_TEST_ORM` | `baseline` (default), `floor`, `next` | The newest EF Core 10, EF Core 10.0.0 (the release the package references), or EF Core 11 on .NET 11. `next` needs `rollForward` in [`global.json`](global.json) set to `latestMajor`, as CI does |
+| `ADAPTER_TEST_SQLSERVER_IMAGE_FILE` | `SQLSERVER_IMAGE` (default), `SQLSERVER_NEXT_IMAGE` | The file naming the SQL Server image |
 | `ADAPTER_TEST_SQLSERVER_COLLATION` | e.g. `SQL_Latin1_General_CP1_CI_AS` | Override the SQL Server database collation |
 | `ADAPTER_TEST_POSTGRES_INITDB_ARGS` | e.g. `--lc-collate=C` | Override the PostgreSQL leg's `--locale-provider=icu --icu-locale=en-US` |
 

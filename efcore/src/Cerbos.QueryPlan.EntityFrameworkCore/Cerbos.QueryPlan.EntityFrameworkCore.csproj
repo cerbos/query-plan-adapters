@@ -15,10 +15,12 @@
     <IsPackable>true</IsPackable>
   </PropertyGroup>
 
+  <!-- The EF Core release referenced here is the lowest one a consumer may run, so it stays at 10.0.0. The tests
+       pick the release they run on (ADAPTER_TEST_ORM in the test project). -->
   <ItemGroup>
     <PackageReference Include="Cerbos.Sdk" Version="1.12.1" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.15" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.0" />
   </ItemGroup>
 
   <ItemGroup>

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** requires Ruby 3.3 or newer. Ruby 3.2 reached end of life in April 2026. CI now also
+  runs Ruby 4.0.
 - Fixes over-grants found by property-based fuzzing:
   - A field with no `value_type` or `value_parser` compared with a constant (`==`, `!=`, `in`,
     an ordering) matched an array stored there by any element. CEL compares the list whole, so

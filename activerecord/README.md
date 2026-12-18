@@ -520,6 +520,7 @@ The `tests` service mounts the repository root, because the suites read `../conf
 `mariadb`, which `scripts/test.sh` starts from `docker-compose.yaml` with the images pinned in
 [`POSTGRES_IMAGE`](POSTGRES_IMAGE), [`MYSQL_IMAGE`](MYSQL_IMAGE) and
 [`MARIADB_IMAGE`](MARIADB_IMAGE). Any other value fails.
+`ADAPTER_TEST_MARIADB_IMAGE_FILE=MARIADB_NEXT_IMAGE` runs the MariaDB leg on the newest LTS instead.
 Specs run in random order; rerun a failure with the seed RSpec prints (`--seed N`).
 
 | Suite | What it covers |

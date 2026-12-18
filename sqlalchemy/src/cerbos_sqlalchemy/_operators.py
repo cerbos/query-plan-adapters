@@ -11,7 +11,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, ClassVar, NoReturn
 
@@ -63,8 +63,8 @@ _RFC3339_TIMESTAMP = re.compile(
     r"(?:\.(\d{1,9}))?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$"
 )
 _EXCESS_RFC3339_PRECISION = re.compile(r"(\.\d{6})\d+(?=(?:[Zz]|[+-]\d{2}:\d{2})$)")
-_MIN_CEL_TIMESTAMP = datetime(1, 1, 1, tzinfo=timezone.utc)
-_MAX_CEL_TIMESTAMP = datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc)
+_MIN_CEL_TIMESTAMP = datetime(1, 1, 1, tzinfo=UTC)
+_MAX_CEL_TIMESTAMP = datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
 
 
 # -- symbolic values ---------------------------------------------------------------------------
@@ -1203,7 +1203,7 @@ def _timestamp(value: Any, _: Any) -> Any:
     if parsed.tzinfo is None:
         raise UnsupportedPlanError(f"Timestamp literal must include an offset: {value}")
     try:
-        normalized = parsed.astimezone(timezone.utc)
+        normalized = parsed.astimezone(UTC)
     except (OverflowError, ValueError) as exc:
         raise UnsupportedPlanError(
             f"Timestamp literal is outside CEL's supported instant range: {value}"

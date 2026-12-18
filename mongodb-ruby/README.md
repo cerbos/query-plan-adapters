@@ -17,7 +17,7 @@ version of the `mongo` gem your application already uses. The gem has **no runti
 
 ## Requirements
 
-- Ruby 3.2 or newer
+- Ruby 3.3 or newer
 - MongoDB 7.0 or newer (CI runs the conformance suite against real 7.0 and 9.0 servers)
 - The official `mongo` driver (2.x) in your application, and a Cerbos client to obtain a plan —
   the [Cerbos Ruby SDK](https://github.com/cerbos/cerbos-sdk-ruby) (`cerbos` gem)

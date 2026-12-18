@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- EF Core 11 on .NET 11 is supported and tested, with no change to the emitted SQL predicates. The
+  package now references EF Core 10.0.0, not 10.0.15, so it no longer forces a newer 10.0.x patch.
+
 - Fixes an over-grant: membership in a concatenation (`R.attr.scope in (R.attr.mainCategory.subNames + ["dept.eng"])`)
   allowed a row whose stored list is absent when the needle was in the literal part. CEL errors on the
   absent part, so the row is now denied.

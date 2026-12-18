@@ -10,7 +10,7 @@ shapes no policy can produce.
 """
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import ClassVar
 
 import pytest
@@ -392,7 +392,7 @@ class TestTimestampLiterals:
         )
         assert "adversarial_resource.created_at" in statement
         assert list(params.values()) == [
-            datetime(2026, 8, 11, 9, 13, 39, 123456, tzinfo=timezone.utc)
+            datetime(2026, 8, 11, 9, 13, 39, 123456, tzinfo=UTC)
         ]
 
     @pytest.mark.parametrize(

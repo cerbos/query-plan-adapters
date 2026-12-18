@@ -79,6 +79,17 @@ jobs:
       - name: Conformance suite
         run: go test -count=1 -run TestAdversarialConformance -timeout 30m ./...
 
+      # The same harness on the newest supported major (conformance/README.md, "Store variants").
+      - name: Conformance suite (newest PostgreSQL)
+        run: ../conformance/scripts/run-harness.sh ent
+        env:
+          QPA_STORE_VARIANT: pg-next
+
+      - name: Conformance suite (newest MySQL LTS)
+        run: ../conformance/scripts/run-harness.sh ent
+        env:
+          QPA_STORE_VARIANT: mysql-next
+
   # The example application: the adapter used the way a consumer uses it, against the shared demo
   # domain. It covers the one thing the job above structurally cannot — the usage shapes. That
   # harness runs a single flat filtered query through a hand-built entsql.Selector against

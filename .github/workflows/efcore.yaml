@@ -47,6 +47,9 @@ jobs:
       fail-fast: false
       matrix:
         database: [sqlite, postgres, sqlserver]
+        # EF Core version sets declared in the test project. `floor` is the release the package
+        # references, so the lowest one a consumer may run; `next` is EF Core 11 on .NET 11.
+        orm: [baseline, floor, next]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -61,11 +64,32 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: efcore/global.json
+          dotnet-version: ${{ matrix.orm == 'next' && '11.0.x' || '' }}
 
-      - name: Conformance suite (${{ matrix.database }})
+      # global.json holds the build to the .NET 10 SDK, which cannot target .NET 11.
+      - name: Select the .NET 11 SDK
+        if: matrix.orm == 'next'
+        run: sed -i 's/latestFeature/latestMajor/' global.json
+
+      - name: Conformance suite (${{ matrix.database }}, ${{ matrix.orm }})
         run: dotnet test
         env:
           ADAPTER_TEST_DB: ${{ matrix.database }}
+          ADAPTER_TEST_ORM: ${{ matrix.orm }}
+
+      # The same harness on the newest supported major (conformance/README.md, "Store variants").
+      - name: Conformance suite (newest PostgreSQL)
+        if: matrix.orm == 'baseline' && matrix.database == 'postgres'
+        run: ../conformance/scripts/run-harness.sh efcore postgres
+        env:
+          QPA_STORE_VARIANT: pg-next
+
+      - name: Conformance suite (newest SQL Server)
+        if: matrix.orm == 'baseline' && matrix.database == 'sqlserver'
+        run: dotnet test
+        env:
+          ADAPTER_TEST_DB: sqlserver
+          ADAPTER_TEST_SQLSERVER_IMAGE_FILE: SQLSERVER_NEXT_IMAGE
 
   # The example packs the adapter, restores that .nupkg and composes the predicate with paging and
   # an application filter, which the suite above does not. See

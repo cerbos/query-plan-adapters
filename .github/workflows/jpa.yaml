@@ -39,7 +39,7 @@ jobs:
       # A failed `next` leg should not cancel the baseline leg.
       fail-fast: false
       matrix:
-        java-version: ["17", "21"]
+        java-version: ["17", "21", "25"]
         # ORM version sets declared in build.gradle.kts. `next` is Hibernate 7; `floor` is
         # Hibernate 6.6.0, the lowest release README.md claims.
         orm: [baseline, next, floor]
@@ -49,6 +49,10 @@ jobs:
             java-version: "21"
           - orm: floor
             java-version: "21"
+          - orm: next
+            java-version: "25"
+          - orm: floor
+            java-version: "25"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -142,6 +146,13 @@ jobs:
           ADAPTER_TEST_ORM: ${{ matrix.orm }}
           ADAPTER_TEST_DB: ${{ matrix.database }}
           ADAPTER_TEST_MYSQL_SERVER_PREP_STMTS: ${{ matrix.server-prep-stmts || '' }}
+
+      # The same harness on the newest supported major (conformance/README.md, "Store variants").
+      - name: Conformance suite (newest ${{ matrix.database }})
+        if: matrix.orm == 'baseline'
+        run: ../conformance/scripts/run-harness.sh jpa ${{ matrix.database }}${{ matrix.server-prep-stmts && '-server-prep' || '' }}
+        env:
+          QPA_STORE_VARIANT: ${{ matrix.database == 'postgres' && 'pg-next' || 'mysql-next' }}
 
       - name: Store reports
         if: failure()

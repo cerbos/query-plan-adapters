@@ -144,7 +144,7 @@ def _seed(engine, ledger_store: str) -> None:
         }
 
     def instant(value):
-        return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+        return datetime.fromisoformat(value) if value else None
 
     rows: dict[Any, list[dict[str, Any]]] = {
         model: []

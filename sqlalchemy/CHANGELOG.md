@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** requires Python 3.11 or newer. Python 3.10 reached end of life in October 2026.
+
 ## v0.8.1
 
 ### Changed

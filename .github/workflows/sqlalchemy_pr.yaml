@@ -60,7 +60,7 @@ jobs:
       - uses: pdm-project/setup-pdm@544d7237314ee09c256785bd360f6b30add38b37 # v4.6
         name: Setup PDM
         with:
-          python-version: "3.10"
+          python-version: "3.11"
           prerelease: true
           enable-pep582: true
 
@@ -111,6 +111,19 @@ jobs:
       # sqlalchemy/*_IMAGE). No PDP runs here: the plans and the decisions are recorded. Both
       # SQLAlchemy majors run it, since each renders the SQL the stores execute.
       - run: pdm run test
+
+      # The same harness on the newest supported major (conformance/README.md, "Store variants").
+      - name: Conformance suite (newest PostgreSQL)
+        if: matrix.sqlalchemy.constraint == ''
+        run: ../conformance/scripts/run-harness.sh sqlalchemy
+        env:
+          QPA_STORE_VARIANT: pg-next
+
+      - name: Conformance suite (newest MySQL LTS)
+        if: matrix.sqlalchemy.constraint == ''
+        run: ../conformance/scripts/run-harness.sh sqlalchemy
+        env:
+          QPA_STORE_VARIANT: mysql-next
 
   # Runs the example against the built wheel, testing packaging and usage shapes.
   # See docs/adr/0002-examples-install-the-packed-artifact.md.

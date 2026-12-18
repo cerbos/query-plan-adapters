@@ -97,6 +97,20 @@ jobs:
           ADAPTER_TEST_DB: ${{ matrix.database }}
         run: ./scripts/test.sh spec/conformance_spec.rb
 
+      # The same harness on the newest supported major, for the newest ActiveRecord (conformance/README.md, "Store variants").
+      - name: Run the conformance suite (newest ${{ matrix.database }})
+        if: matrix.activerecord-version == '8.1' && contains(fromJSON('["postgres","mysql"]'), matrix.database)
+        run: ../conformance/scripts/run-harness.sh activerecord ${{ matrix.database }}
+        env:
+          QPA_STORE_VARIANT: ${{ matrix.database == 'postgres' && 'pg-next' || 'mysql-next' }}
+
+      - name: Run the conformance suite (newest MariaDB LTS)
+        if: matrix.activerecord-version == '8.1' && matrix.database == 'mariadb'
+        env:
+          ADAPTER_TEST_DB: mariadb
+          ADAPTER_TEST_MARIADB_IMAGE_FILE: MARIADB_NEXT_IMAGE
+        run: ./scripts/test.sh spec/conformance_spec.rb
+
       - name: Lint
         if: matrix.ruby-version == '4.0' && matrix.activerecord-version == '8.1' && matrix.database == 'sqlite'
         run: ./scripts/lint.sh
