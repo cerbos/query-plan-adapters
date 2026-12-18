@@ -367,7 +367,7 @@ adversarial cases.
 | --- | --- |
 | core | 32 / 32 |
 | extended | 110 / 121 |
-| adversarial | 579 / 713 |
+| adversarial | 581 / 715 |
 
 Every case that does not pass is either refused with `ErrUnsupported` or a recorded divergence;
 [`conformance-ledger.json`](conformance-ledger.json) lists each one with its reason, and one ledger

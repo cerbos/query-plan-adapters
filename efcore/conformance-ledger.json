@@ -21,6 +21,10 @@
       "status": "unsupported",
       "reason": "Division by a value read from the store has no translation unless it is the dividend itself: CEL divides by zero into an infinity of the zero's sign, which SQL cannot read from a stored zero, and the comparison depends on it."
     },
+    "arithmetic/divide/negated-different-offsets": {
+      "status": "unsupported",
+      "reason": "EF Core only translates a variable double divisor for self-division. These offsets differ, and the adapter cannot generally recover the sign of a zero divisor from SQL."
+    },
     "arithmetic/divide/nested-division-divisor": {
       "status": "unsupported",
       "reason": "Division by a value read from the store has no translation unless it is the dividend itself: CEL divides by zero into an infinity of the zero's sign, which SQL cannot read from a stored zero, and the comparison depends on it."

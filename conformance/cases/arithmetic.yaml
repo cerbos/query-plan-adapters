@@ -219,6 +219,13 @@ cases:
   condition:
     match:
       expr: 'int(R.attr.aNumber) / 2 == -2'
+- id: 'arithmetic/divide/negated-different-offsets'
+  tier: adversarial
+  intent: 'Divide two differences from the same attribute, then negate the positive comparison.'
+  trap: 'On a1 the quotient is 1/0, so +Infinity > 0 is true and the negation denies a1. Mistaking the two offsets for the same parameter makes the quotient NaN and allows a1. On a9 the numerator is zero and the negation allows it.'
+  condition:
+    match:
+      expr: '!((R.attr.aNumber - 4.0) / (R.attr.aNumber - 5.0) > 0.0)'
 - id: 'arithmetic/divide/negated-int-by-ternary'
   tier: adversarial
   intent: 'Negated int division by a ternary over int literals (!(int(aNumber) / (aBool ? 2 : 1) == 1)).'
@@ -233,6 +240,13 @@ cases:
   condition:
     match:
       expr: '!(int(R.attr.aNumber) / 2 == 1)'
+- id: 'arithmetic/divide/negated-same-offsets'
+  tier: adversarial
+  intent: 'Divide a difference by itself, then negate the positive comparison.'
+  trap: 'On a1 both differences are zero, so NaN > 0 is false and the negation allows a1. A SQL NULL guard drops it. The missing attribute on j2 stays unknown.'
+  condition:
+    match:
+      expr: '!((R.attr.aNumber - 5.0) / (R.attr.aNumber - 5.0) > 0.0)'
 - id: 'arithmetic/divide/negated-self-division-equals'
   tier: adversarial
   intent: 'Negated equality !(aNumber / aNumber == 1.0), where the zero row yields NaN.'
