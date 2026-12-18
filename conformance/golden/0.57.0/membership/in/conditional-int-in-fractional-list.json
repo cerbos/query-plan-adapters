@@ -1,0 +1,63 @@
+{
+  "allowed": [
+    "a1"
+  ],
+  "degenerateReason": null,
+  "id": "membership/in/conditional-int-in-fractional-list",
+  "intent": "A ternary over two integer attributes as the needle of a list holding a fraction ((aBool ? aNumber : parent.aNumber) in [2.5, 5.0]).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aBool"
+                },
+                {
+                  "variable": "request.resource.attr.aNumber"
+                },
+                {
+                  "variable": "request.resource.attr.parent.aNumber"
+                }
+              ],
+              "operator": "if"
+            }
+          },
+          {
+            "value": [
+              2.5,
+              5
+            ]
+          }
+        ],
+        "operator": "in"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "membership/in/conditional-int-in-fractional-list",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "(R.attr.aBool ? R.attr.aNumber : R.attr.parent.aNumber) in [2.5, 5.0]"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "MySQL 9.7 rounds the list to integers when the needle is an integer expression and not a bare column, so a CASE over two integer columns grants a3 and a8, whose aNumber is 2."
+}

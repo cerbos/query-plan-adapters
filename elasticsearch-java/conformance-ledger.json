@@ -1124,6 +1124,10 @@
       "status": "unsupported",
       "reason": "This predicate combines field arithmetic and nested-to-outer field comparison, neither expressible by Elasticsearch Query DSL without scripts"
     },
+    "membership/in/arithmetic-int-in-fractional-list": {
+      "status": "unsupported",
+      "reason": "Unexpected sub expression in leaf operand: a Query DSL leaf compares one document field against a literal, and computing sub over a field needs a script."
+    },
     "membership/in/comparison-result-in-bool-list": {
       "status": "unsupported",
       "reason": "Unexpected gt expression in leaf operand: a Query DSL leaf compares one document field against a literal, and computing gt over a field needs a script"

@@ -215,7 +215,7 @@ case in that tier:
 | --- | --- |
 | core | 32 / 32 |
 | extended | 115 / 121 |
-| adversarial | 656 / 710 |
+| adversarial | 659 / 713 |
 
 Cases marked as a planner divergence in their golden file are skipped, not compared: no adapter can
 pass them. On 0.58.0 that is three extended cases and four adversarial cases. `arithmetic/add/int-literal-plus-constant` and `arithmetic/add/int-literal-negated`: the planner

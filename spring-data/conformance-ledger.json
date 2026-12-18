@@ -223,6 +223,10 @@
       "status": "unsupported",
       "reason": "`||` as an operand of `==`: JPA Criteria compares expressions, and the adapter does not lower a predicate as a comparison operand."
     },
+    "membership/in/arithmetic-int-in-fractional-list": {
+      "status": "unsupported",
+      "reason": "Unsupported in operand combination: EXPRESSION sub() / VALUE (LIST_VALUE)."
+    },
     "membership/in/comparison-result-in-bool-list": {
       "status": "unsupported",
       "reason": "Unsupported in operand combination: EXPRESSION gt() / VARIABLE 'request.resource.attr.aBoolList'."

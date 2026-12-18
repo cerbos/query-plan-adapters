@@ -623,6 +623,10 @@
       "status": "unsupported",
       "reason": "`aString || aBool` reads a string field as a boolean: a CEL no-overload error that only a true aBool absorbs, and Prisma has no filter that answers UNKNOWN for the string operand, so a non-boolean field in boolean position is refused."
     },
+    "membership/in/arithmetic-int-in-fractional-list": {
+      "status": "unsupported",
+      "reason": "`in` requires a field member and literal list, or a literal member and field collection: the member is arithmetic over two columns, which a Prisma filter cannot compute."
+    },
     "membership/in/comparison-result-in-bool-list": {
       "status": "unsupported",
       "reason": "In requires a field member and literal list, or a literal member and field collection."
