@@ -53,6 +53,195 @@
         "overrides"
       ],
       "rangeStrategy": "bump"
+    },
+    {
+      "description": "The Go adapters, which their examples and domain harnesses `replace` with the local directory. The required version is never resolved, so bumping it changes nothing.",
+      "matchPackageNames": [
+        "/^github\\.com/cerbos/query-plan-adapters/(ent|pgx)$/"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Baseline service images. Each stands for the older major an adapter supports, so a new major goes in a `*_NEXT_IMAGE` file, which runs as its own leg and does take majors.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "postgres",
+        "mysql",
+        "mariadb",
+        "mongo",
+        "mcr.microsoft.com/mssql/server",
+        "docker.elastic.co/elasticsearch/elasticsearch"
+      ],
+      "matchFileNames": [
+        "**/*",
+        "!**/*_NEXT_IMAGE"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Hibernate 6 is the baseline the jpa and spring-data examples and domain harnesses run. Hibernate 7 runs in the `next` ORM set.",
+      "matchPackageNames": [
+        "org.hibernate.orm:hibernate-core"
+      ],
+      "matchCurrentVersion": "(,7)",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Spring Data JPA 3 and Spring Boot 3 pair with Hibernate 6. Spring Data JPA 4, the Spring Boot 4 pair, runs in the `next` ORM set.",
+      "matchPackageNames": [
+        "org.springframework.data:spring-data-jpa",
+        "org.springframework.boot",
+        "org.springframework.boot:org.springframework.boot.gradle.plugin"
+      ],
+      "matchCurrentVersion": "(,4)",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The Elasticsearch example's client matches the 8.19 baseline server it runs against.",
+      "matchPackageNames": [
+        "co.elastic.clients:elasticsearch-java"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The npm aliases that install Prisma 6 beside Prisma 7, so CI tests both majors of the peer range.",
+      "matchDepNames": [
+        "@prisma/client-v6",
+        "prisma-v6"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "An `overrides` entry that clears an advisory in @prisma/config, which is written against effect 3. Under effect 4 Prisma cannot load its config file (#800).",
+      "matchPackageNames": [
+        "effect"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "An `overrides` entry that clears an advisory in jest's dependencies, which 14 already does.",
+      "matchPackageNames": [
+        "glob"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "ts-jest's peer range is `typescript <7`. Remove this rule when it admits 7.",
+      "matchPackageNames": [
+        "typescript"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The adapters support Node.js 22. Types for a newer major would let a call Node.js 22 lacks compile.",
+      "matchPackageNames": [
+        "@types/node"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Language runtimes in workflows are the versions an adapter supports. A new one is added to a matrix by hand, beside the old ones.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepNames": [
+        "node",
+        "java-jdk",
+        "ruby"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": ".NET 10 and EF Core 10 are the efcore adapter's baseline. A new major is a test-only `next` set, never a replacement.",
+      "matchPackageNames": [
+        "dotnet-sdk",
+        "/^Microsoft\\.EntityFrameworkCore(\\.|$)/",
+        "Npgsql.EntityFrameworkCore.PostgreSQL",
+        "System.Security.Cryptography.Pkcs"
+      ],
+      "matchCurrentVersion": "/^10\\./",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The EF Core release the published package references, which is the lowest one its users may run. Moving it is a deliberate edit.",
+      "matchPackageNames": [
+        "/^Microsoft\\.EntityFrameworkCore(\\.|$)/",
+        "Npgsql.EntityFrameworkCore.PostgreSQL"
+      ],
+      "matchCurrentValue": "/^10\\.0\\.0$/",
+      "enabled": false
+    },
+    {
+      "description": "The adapters support Node.js 22, so they compile against its library and syntax. Renovate replaces each @tsconfig/nodeNN with the next LTS's, which lets a Node.js 26-only API such as Temporal compile (#766).",
+      "matchPackageNames": [
+        "@tsconfig/node22"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "replacement"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The `next` legs take MySQL's newest LTS. The innovation releases above 9.7 lose support within months. Raise this when the next LTS ships.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "mysql"
+      ],
+      "matchFileNames": [
+        "**/*_NEXT_IMAGE"
+      ],
+      "allowedVersions": "<10"
+    },
+    {
+      "description": "As for MySQL: 12.3 is MariaDB's newest LTS, and 13.x releases lose support within months.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "mariadb"
+      ],
+      "matchFileNames": [
+        "**/*_NEXT_IMAGE"
+      ],
+      "allowedVersions": "<13"
     }
   ],
   "customManagers": [
@@ -88,6 +277,32 @@
         "\"baseline\" to mapOf\\(\"exposed\" to \"(?<currentValue>[^\"]+)\"\\)"
       ],
       "depNameTemplate": "org.jetbrains.exposed:exposed-core",
+      "datasourceTemplate": "maven"
+    },
+    {
+      "customType": "regex",
+      "description": "`hibernate` in the `baseline` and `next` ORM sets of the jpa and spring-data builds, which Renovate's Gradle manager cannot read inside a map. The `floor` set is deliberately not matched.",
+      "managerFilePatterns": [
+        "/^(jpa|spring-data)/build\\.gradle\\.kts$/"
+      ],
+      "matchStrings": [
+        "\"baseline\" to mapOf\\([^)]*?\"hibernate\" to \"(?<currentValue>[^\"]+)\"",
+        "\"next\" to mapOf\\([^)]*?\"hibernate\" to \"(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "org.hibernate.orm:hibernate-core",
+      "datasourceTemplate": "maven"
+    },
+    {
+      "customType": "regex",
+      "description": "`springDataJpa` in the `baseline` and `next` ORM sets of the jpa and spring-data builds, which Renovate's Gradle manager cannot read inside a map. The `floor` set is deliberately not matched.",
+      "managerFilePatterns": [
+        "/^(jpa|spring-data)/build\\.gradle\\.kts$/"
+      ],
+      "matchStrings": [
+        "\"baseline\" to mapOf\\([^)]*?\"springDataJpa\" to \"(?<currentValue>[^\"]+)\"",
+        "\"next\" to mapOf\\([^)]*?\"springDataJpa\" to \"(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "org.springframework.data:spring-data-jpa",
       "datasourceTemplate": "maven"
     }
   ]
