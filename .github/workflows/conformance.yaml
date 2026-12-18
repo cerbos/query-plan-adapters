@@ -67,6 +67,9 @@ jobs:
             exit 1
           fi
 
+      - name: Test the generator
+        run: go -C conformance/generator test ./...
+
       # Starts both pinned PDPs, replans every case and replays check() for every seed, then fails
       # if the policy, resources.json, any golden or golden/CHANGES.md differs from what is
       # committed. A drift here means a case, the dataset or a pin changed without re-running

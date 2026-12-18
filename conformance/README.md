@@ -283,10 +283,14 @@ schedule. The seed and the PDP pins fix the run: the same seed gives the same ca
   both mappers and reports the declared mapping as `<store>` and the inferred one as its own leg,
   `<store>+schema`; `fuzz-shrink` takes that name and runs the `<store>` harness. A harness that
   compares the two mappings inside one case (exposed, drizzle) reports one leg.
-- **Report.** `fuzz-report` tabulates every leg and lists each failing case. A case every
-  translating leg got wrong with the same rows is listed apart as a suspected planner divergence
-  and does not fail the run: that agreement points at the plan and `check()` disagreeing. The
-  refusal rate is not a failure, but a rise in it is worth a look.
+- **Report.** `fuzz-report` requires exactly one verdict per recorded case and PDP tag in each
+  result file. A missing, duplicate or unexpected verdict fails the run. In fuzz mode the
+  PostgreSQL array leg of SQLAlchemy therefore replays every case. A suspected planner divergence
+  is reported separately and does not fail the run when at least two independent translators
+  agree on the same wrong rows and every other leg agrees or refuses. The same translator can
+  serve several stores, mappings or adapters (ent and pgx, jpa and spring-data). Each leg has
+  already removed seeds it cannot store, so differences on the remaining seeds all count.
+  A rise in the refusal rate is worth investigating even when the run passes.
 - **Steering.** Every leaf records its features in `cases.json`: the grammar production it came
   from (`string.lowerAscii`), the attributes it reads (`attr:R.attr.createdBy`), or the corpus case
   it was taken from (`corpus:<id>`); a case adds its tree operators (`tree.not`, `tree.deny`). The
