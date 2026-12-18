@@ -45,14 +45,14 @@ jobs:
         mongodb-image-file:
           - MONGO_IMAGE
           - MONGO_NEXT_IMAGE
-        ruby-version: ["3.2", "3.3", "3.4"]
+        ruby-version: ["3.3", "3.4", "4.0"]
         # The server dimension only discriminates the conformance harness, which is gated to the
         # baseline Ruby leg, so off that leg the second server would run byte-identical work.
         exclude:
           - mongodb-image-file: MONGO_NEXT_IMAGE
-            ruby-version: "3.2"
-          - mongodb-image-file: MONGO_NEXT_IMAGE
             ruby-version: "3.3"
+          - mongodb-image-file: MONGO_NEXT_IMAGE
+            ruby-version: "4.0"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
