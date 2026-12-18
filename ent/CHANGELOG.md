@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixes an over-grant on MySQL 9.7: `in` over a list with a fractional number
+  (`R.attr.parent.aNumber in [2.5, 5.0]`) allowed rows holding 2 when the left side was a to-one
+  relation's BIGINT column or another BIGINT expression. MySQL 9.7 rounds such a list to integers.
+  The fractional members are now compared as doubles. MySQL 8.4 was not affected.
+
 ## v0.5.0
 
 - `exists`, `all` and `exists_one` over a relation whose body cannot be NULL (comparisons and `in`
