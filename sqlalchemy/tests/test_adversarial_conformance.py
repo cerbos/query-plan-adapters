@@ -105,10 +105,12 @@ def _params():
         for mapping in MAPPINGS:
             for tag in PDP_TAGS:
                 for case in GOLDEN[tag]:
-                    # Only a declared collection's storage tells the two PostgreSQL shapes
-                    # apart, so the array shape runs just the cases that read one.
-                    if store == "postgresql-pgArray" and not reads_declared_collection(
-                        case
+                    # Fuzz reports require one verdict per recorded case on every leg.
+                    # In ordinary replay only a declared collection tells the shapes apart.
+                    if (
+                        not FUZZ_DIR
+                        and store == "postgresql-pgArray"
+                        and not reads_declared_collection(case)
                     ):
                         continue
                     yield pytest.param(

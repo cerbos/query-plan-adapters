@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -100,11 +101,7 @@ func runFuzzReport(args []string) error {
 	if err != nil {
 		return err
 	}
-	unheld, err := requiringRows(*dir)
-	if err != nil {
-		return err
-	}
-	report, failures := fuzzReport(m, cases, legs, unheld)
+	report, failures := fuzzReport(m, cases, legs)
 	if err := os.WriteFile(filepath.Join(*dir, "report.md"), []byte(report), 0o644); err != nil {
 		return err
 	}
@@ -115,30 +112,27 @@ func runFuzzReport(args []string) error {
 	return nil
 }
 
-// legFailure is one leg's failing verdict on one case.
+type verdictKey struct{ pdp, id string }
+
 type legFailure struct {
-	leg string
-	r   fuzzCaseVerdict
+	source *fuzzLegResults
+	r      fuzzCaseVerdict
 }
 
-// fuzzReport renders report.md and counts the failures that fail the run: every failing verdict on
-// a case some leg answered differently from the rest, and every leg that reported nothing. A case
-// every translating leg got wrong in the same way is listed apart and not counted: that agreement
-// points at the plan and check() disagreeing, which no adapter can fix. A leg that reports fewer
-// results than the run holds is noted with the cases it lacks, since a harness may replay only the
-// cases a store shape reads (sqlalchemy's postgresql-pgArray), but a case that hung leaves a gap too.
-func fuzzReport(m fuzzManifest, cases []*fuzzCase, legs []*fuzzLegResults, unheld map[string]bool) (string, int) {
+// A case can be absent from the previous PDP. Count only the pairs recorded
+// for this run, and require each leg to report each pair exactly once.
+func fuzzReport(m fuzzManifest, cases []*fuzzCase, legs []*fuzzLegResults) (string, int) {
 	describe := map[string]string{}
+	var expected []verdictKey
 	for _, fc := range cases {
 		describe[fc.ID] = fc.describe()
-	}
-	want := 0
-	for _, fc := range cases {
-		want += len(fc.tags(m.Tags))
+		for _, tag := range fc.tags(m.Tags) {
+			expected = append(expected, verdictKey{tag, fc.ID})
+		}
 	}
 
-	type key struct{ pdp, id string }
-	byCase := map[key][]legFailure{}
+	byCase := map[verdictKey][]legFailure{}
+	matched := map[verdictKey]bool{}
 	var b strings.Builder
 	failures := 0
 
@@ -173,14 +167,20 @@ func fuzzReport(m fuzzManifest, cases []*fuzzCase, legs []*fuzzLegResults, unhel
 	fmt.Fprintf(&b, "%d of %d generated cases kept (manifest.json says why the others were dropped), replayed against PDP %s. Reproduce with `go -C conformance/generator run . %s -out <dir>`.\n\n",
 		m.Kept, m.Count, strings.Join(m.Tags, " and "), reproduce)
 	b.WriteString("| Leg | Match | Refused | Over-grant | Under-grant | Error | Refusal rate |\n|---|---:|---:|---:|---:|---:|---:|\n")
-	var partial []string
+	var invalid []string
 	for _, l := range legs {
+		if problem := checkVerdicts(expected, l.Results); problem != "" {
+			invalid = append(invalid, fmt.Sprintf("- %s: %s", l.leg(), problem))
+			failures++
+		}
 		n := map[string]int{}
 		for _, r := range l.Results {
 			n[r.Verdict]++
-			if failing(r.Verdict) {
-				k := key{r.PDP, r.ID}
-				byCase[k] = append(byCase[k], legFailure{l.leg(), r})
+			k := verdictKey{r.PDP, r.ID}
+			if r.Verdict == verdictMatch {
+				matched[k] = true
+			} else if failing(r.Verdict) {
+				byCase[k] = append(byCase[k], legFailure{l, r})
 			}
 		}
 		rate := 0.0
@@ -188,19 +188,12 @@ func fuzzReport(m fuzzManifest, cases []*fuzzCase, legs []*fuzzLegResults, unhel
 			rate = 100 * float64(n[verdictRefused]) / float64(len(l.Results))
 		}
 		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d | %.0f%% |\n", l.leg(), n[verdictMatch], n[verdictRefused], n[verdictOverGrant], n[verdictUnderGrant], n[verdictError], rate)
-		switch {
-		case len(l.Results) == 0:
-			partial = append(partial, fmt.Sprintf("- %s reported no results: its harness replayed nothing.", l.leg()))
-			failures++
-		case len(l.Results) < want:
-			partial = append(partial, fmt.Sprintf("- %s reported %d results; the run holds %d. Missing: %s.", l.leg(), len(l.Results), want, missingCases(l, cases, m.Tags)))
-		}
 	}
-	if len(partial) > 0 {
-		b.WriteString("\n## Partial legs\n\n" + strings.Join(partial, "\n") + "\n")
+	if len(invalid) > 0 {
+		fmt.Fprintf(&b, "\n## Invalid legs\n\n%s\n", strings.Join(invalid, "\n"))
 	}
 
-	keys := make([]key, 0, len(byCase))
+	keys := make([]verdictKey, 0, len(byCase))
 	for k := range byCase {
 		keys = append(keys, k)
 	}
@@ -210,9 +203,9 @@ func fuzzReport(m fuzzManifest, cases []*fuzzCase, legs []*fuzzLegResults, unhel
 		}
 		return keys[i].pdp < keys[j].pdp
 	})
-	var adapter, planner []key
+	var adapter, planner []verdictKey
 	for _, k := range keys {
-		if suspectPlanner(byCase[k], legs, k.pdp, k.id, unheld) {
+		if !matched[k] && suspectPlanner(byCase[k]) {
 			planner = append(planner, k)
 			continue
 		}
@@ -220,7 +213,7 @@ func fuzzReport(m fuzzManifest, cases []*fuzzCase, legs []*fuzzLegResults, unhel
 		failures += len(byCase[k])
 	}
 
-	section := func(title, lead string, ks []key) {
+	section := func(title, lead string, ks []verdictKey) {
 		if len(ks) == 0 {
 			return
 		}
@@ -229,13 +222,13 @@ func fuzzReport(m fuzzManifest, cases []*fuzzCase, legs []*fuzzLegResults, unhel
 			fmt.Fprintf(&b, "\n### %s (PDP %s)\n\n`%s`\n\n", k.id, k.pdp, describe[k.id])
 			b.WriteString("| Leg | Verdict | Expected | Returned | Detail |\n|---|---|---|---|---|\n")
 			for _, f := range byCase[k] {
-				fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", f.leg, f.r.Verdict, idList(f.r.Expected), idList(f.r.Returned), tableCell(f.r.Detail))
+				fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", f.source.leg(), f.r.Verdict, idList(f.r.Expected), idList(f.r.Returned), tableCell(f.r.Detail))
 			}
 		}
 	}
 	section("Adapter failures", fmt.Sprintf("%d cases, by PDP. Shrink one with `go -C conformance/generator run . fuzz-shrink -dir <dir> -case <id> -adapter <adapter> -store <store>`.", len(adapter)), adapter)
 	section("Suspected planner divergences", fmt.Sprintf("%d cases, by PDP, that every leg that translated them answered with the same wrong rows. Not counted as failures: check whether the plan and `check()` disagree before blaming an adapter.", len(planner)), planner)
-	if len(keys) == 0 {
+	if len(keys) == 0 && failures == 0 {
 		b.WriteString("\nNo failures.\n")
 	}
 	if spots := weakSpots(cases, legs, 12); spots != "" {
@@ -245,69 +238,78 @@ func fuzzReport(m fuzzManifest, cases []*fuzzCase, legs []*fuzzLegResults, unhel
 	return b.String(), failures
 }
 
-// missingCases names, up to ten, the cases a leg has no verdict for: a case that hung until the test
-// runner's timeout leaves no verdict behind, which this is the only place to see.
-func missingCases(l *fuzzLegResults, cases []*fuzzCase, tags []string) string {
-	seen := map[string]bool{}
-	for _, r := range l.Results {
-		seen[r.PDP+" "+r.ID] = true
+// checkVerdicts reports the first bad pair per leg. A duplicate can mask a
+// missing case even when the number of verdicts is correct.
+func checkVerdicts(expected []verdictKey, results []fuzzCaseVerdict) string {
+	if len(results) == 0 {
+		return "No results."
 	}
-	var missing []string
-	for _, fc := range cases {
-		for _, tag := range fc.tags(tags) {
-			if !seen[tag+" "+fc.ID] {
-				missing = append(missing, fmt.Sprintf("%s (PDP %s)", fc.ID, tag))
-			}
+	seen := make(map[verdictKey]bool, len(expected))
+	for _, k := range expected {
+		seen[k] = false
+	}
+	for _, r := range results {
+		k := verdictKey{r.PDP, r.ID}
+		if duplicate, ok := seen[k]; !ok {
+			return fmt.Sprintf("Unexpected verdict for %s (PDP %s).", k.id, k.pdp)
+		} else if duplicate {
+			return fmt.Sprintf("Duplicate verdict for %s (PDP %s).", k.id, k.pdp)
+		}
+		seen[k] = true
+	}
+	for _, k := range expected {
+		if !seen[k] {
+			return fmt.Sprintf("Missing verdict for %s (PDP %s), reported %d of %d.", k.id, k.pdp, len(results), len(expected))
 		}
 	}
-	if len(missing) > 10 {
-		missing = append(missing[:10], fmt.Sprintf("and %d more", len(missing)-10))
-	}
-	return strings.Join(missing, ", ")
+	return ""
 }
 
-// suspectPlanner reports whether two or more legs translated the case, and every one that did
-// got the same rows wrong. It compares the wrong rows rather than the rows returned, and leaves out
-// the rows that require a store capability, since a store that cannot hold one (j4) expects a
-// different set.
-func suspectPlanner(fails []legFailure, legs []*fuzzLegResults, pdp, id string, unheld map[string]bool) bool {
-	translated := 0
-	for _, l := range legs {
-		for _, r := range l.Results {
-			if r.PDP == pdp && r.ID == id && r.Verdict != verdictRefused {
-				translated++
-			}
-		}
+// A second store or mapping running the same translator cannot corroborate a
+// planner divergence. The Go adapters vendor one translator (ADR 0007), and
+// Spring Data delegates to JPA (ADR 0013).
+func translator(adapter string) string {
+	switch adapter {
+	case "spring-data":
+		return "jpa"
+	case "pgx":
+		return "ent"
+	default:
+		return adapter
 	}
-	if translated < 2 || len(fails) != translated {
+}
+
+// Called only when no leg matched. Every translating leg must report the
+// same nonempty difference. Each leg already drops unheld rows from expected,
+// so a difference on a capability-dependent row is still evidence.
+func suspectPlanner(fails []legFailure) bool {
+	translators := map[string]bool{}
+	first := wrongRows(fails[0].r)
+	if len(first) == 0 {
 		return false
 	}
-	first := wrongRows(fails[0].r, unheld)
 	for _, f := range fails {
-		if f.r.Verdict == verdictError || wrongRows(f.r, unheld) != first {
+		if f.r.Verdict == verdictError || !maps.Equal(wrongRows(f.r), first) {
 			return false
 		}
+		translators[translator(f.source.Adapter)] = true
 	}
-	return true
+	return len(translators) >= 2
 }
 
-// wrongRows is the rows a leg returned that it should not have, then the rows it missed.
-func wrongRows(r fuzzCaseVerdict, unheld map[string]bool) string {
-	diff := func(a, b []string) []string {
-		in := map[string]bool{}
-		for _, id := range b {
-			in[id] = true
-		}
-		var out []string
-		for _, id := range a {
-			if !in[id] && !unheld[id] {
-				out = append(out, id)
-			}
-		}
-		sort.Strings(out)
-		return out
+// Positive counts are extra rows, negative counts are missing rows.
+func wrongRows(r fuzzCaseVerdict) map[string]int {
+	diff := map[string]int{}
+	for _, id := range r.Returned {
+		diff[id]++
 	}
-	return strings.Join(diff(r.Returned, r.Expected), ",") + "|" + strings.Join(diff(r.Expected, r.Returned), ",")
+	for _, id := range r.Expected {
+		diff[id]--
+		if diff[id] == 0 {
+			delete(diff, id)
+		}
+	}
+	return diff
 }
 
 func tableCell(s string) string {
@@ -317,30 +319,4 @@ func tableCell(s string) string {
 		s = s[:200] + "…"
 	}
 	return s
-}
-
-// requiringRows is the ids of the rows that require a store capability, in the dataset the run was
-// recorded against: the fuzz directory's own, or the corpus's.
-func requiringRows(dir string) (map[string]bool, error) {
-	path := filepath.Join(dir, "seeds.json")
-	if _, err := os.Stat(path); err != nil {
-		conf, err := findConformanceDir()
-		if err != nil {
-			return nil, err
-		}
-		path = filepath.Join(conf, "seeds.json")
-	}
-	var f struct {
-		Seeds []map[string]any `json:"seeds"`
-	}
-	if err := decodeJSONFile(path, &f); err != nil {
-		return nil, err
-	}
-	out := map[string]bool{}
-	for _, s := range f.Seeds {
-		if s[requiresKey] != nil {
-			out[s["id"].(string)] = true
-		}
-	}
-	return out, nil
 }
