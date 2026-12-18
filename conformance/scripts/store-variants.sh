@@ -1,12 +1,13 @@
 # Store configuration variants, sourced by run-harness.sh (conformance/README.md, "Store variants").
 #
-# A variant is one non-default server setting, or the previous major, of PostgreSQL or MySQL. It is
+# A variant is one non-default server setting, or another major, of PostgreSQL or MySQL. It is
 # applied under the image names the harnesses already start (every */POSTGRES_IMAGE and
 # */MYSQL_IMAGE), by tagging a derived local image as that name for one leg and tagging the
 # original back afterwards, so no harness needs to know variants exist. A harness that pins the
 # same setting itself (a collation-server flag, an initdb locale) keeps its pin.
 
 STORE_VARIANTS_PG=(
+  pg-next
   pg-previous
   pg-timezone-east
   pg-timezone-west
@@ -16,7 +17,7 @@ STORE_VARIANTS_PG=(
 )
 
 STORE_VARIANTS_MYSQL=(
-  mysql-previous
+  mysql-next
   mysql-timezone
   mysql-high-not-precedence
   mysql-no-backslash-escapes
@@ -81,15 +82,25 @@ previous_major() { # <image>: the same image one major back
       major="${tag%%[!0-9]*}"
       echo "postgres:$((major - 1))${tag#"${major}"}"
       ;;
-    mysql:8.4*) echo "mysql:8.0" ;;
     *) return 1 ;;
   esac
+}
+
+next_major() { # <image>: the major pinned in conformance/*_NEXT_IMAGE, in the same distribution
+  local next tag="${1#*:}" flavour=""
+  case "$1" in
+    postgres:*) next="$(<"${REPO_ROOT}/conformance/POSTGRES_NEXT_IMAGE")" ;;
+    mysql:*) next="$(<"${REPO_ROOT}/conformance/MYSQL_NEXT_IMAGE")" ;;
+    *) return 1 ;;
+  esac
+  [[ "${tag}" == *-* ]] && flavour="-${tag#*-}"
+  echo "${next}${flavour}"
 }
 
 variant_dockerfile() { # <variant> <base image>
   local v="$1" base="$2"
   case "${v}" in
-    pg-previous | mysql-previous) printf 'FROM %s\n' "${base}" ;;
+    pg-next | pg-previous | mysql-next) printf 'FROM %s\n' "${base}" ;;
     pg-timezone-east) pg_settings "${base}" "timezone = 'Pacific/Chatham'" ;;
     pg-timezone-west) pg_settings "${base}" "timezone = 'America/St_Johns'" ;;
     pg-extra-float-digits) pg_settings "${base}" "extra_float_digits = 0" ;;
@@ -148,6 +159,10 @@ apply_store_variant() { # <variant>
     base="${saved}"
     if [[ "${v}" == *-previous ]]; then
       base="$(previous_major "${image}")" || return 1
+    elif [[ "${v}" == *-next ]]; then
+      base="$(next_major "${image}")" || return 1
+    fi
+    if [[ "${base}" != "${saved}" ]]; then
       docker image inspect "${base}" >/dev/null 2>&1 || docker pull -q "${base}" >/dev/null || return 1
     fi
     variant_dockerfile "${v}" "${base}" \

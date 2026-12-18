@@ -38,7 +38,7 @@ jobs:
       # neither a pass nor a failure for the repo's load-bearing signal.
       fail-fast: false
       matrix:
-        node-version: ["22", "24"]
+        node-version: ["22", "24", "26"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,6 +84,19 @@ jobs:
       - name: Run conformance harness (MySQL)
         if: matrix.node-version == '22'
         run: npm run test:adversarial:mysql
+
+      # The same harness on the newest supported major (conformance/README.md, "Store variants").
+      - name: Run conformance harness (newest PostgreSQL)
+        if: matrix.node-version == '22'
+        run: ../conformance/scripts/run-harness.sh drizzle postgres
+        env:
+          QPA_STORE_VARIANT: pg-next
+
+      - name: Run conformance harness (newest MySQL LTS)
+        if: matrix.node-version == '22'
+        run: ../conformance/scripts/run-harness.sh drizzle mysql
+        env:
+          QPA_STORE_VARIANT: mysql-next
 
   # The other versions the peer range admits: the lowest of each line, and the newest 1.x
   # prerelease, which is resolved at run time because npm's `latest` tag is still 0.45.

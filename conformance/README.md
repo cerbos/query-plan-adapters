@@ -171,6 +171,8 @@ a vacuous pass.
 Every service image a harness starts is pinned in one constant file that adapter's suites share,
 `<adapter>/<SERVICE>_IMAGE`, as `repo:tag`, never under `conformance/`, since a change there re-runs
 every adapter's workflow. Renovate bumps those files and the quoted pins in the adversarial suites.
+The exception is `conformance/*_NEXT_IMAGE`: every PostgreSQL and MySQL harness also runs on that
+newer major (`pg-next`, `mysql-next` in "Store variants"), so moving it should re-run them all.
 
 ### The ledger — `<adapter>/conformance-ledger.json`
 
@@ -328,7 +330,8 @@ setting each:
 
 | Variant | Setting |
 |---|---|
-| `pg-previous`, `mysql-previous` | the previous major (PostgreSQL N-1, MySQL 8.0 for 8.4) |
+| `pg-next`, `mysql-next` | the newest supported major, pinned in `conformance/POSTGRES_NEXT_IMAGE` and `MYSQL_NEXT_IMAGE` (for MySQL, the newest LTS) |
+| `pg-previous` | PostgreSQL N-1 |
 | `pg-timezone-east`, `pg-timezone-west` | `timezone` Pacific/Chatham (+12:45/+13:45), America/St_Johns (-03:30/-02:30) |
 | `pg-extra-float-digits` | `extra_float_digits = 0`, so a double prints 15 significant digits |
 | `pg-datestyle` | `datestyle = 'SQL, DMY'`, `intervalstyle = 'postgres_verbose'` |
@@ -343,7 +346,7 @@ setting each:
 `QPA_STORE_VARIANT=<variant> scripts/run-harness.sh <adapter> [store...]` runs the legs that start
 that engine on it, the corpus or a fuzz run alike; `--variants <adapter> <store>` lists what a leg
 takes. No harness knows about variants: for the leg, the script tags a derived image (an
-`ALTER SYSTEM` init script, a `conf.d` file, or the previous major) as the image name the harness
+`ALTER SYSTEM` init script, a `conf.d` file, or another major) as the image name the harness
 already starts, from `*/POSTGRES_IMAGE` and `*/MYSQL_IMAGE`, and tags the original back afterwards,
 or on the next run if it was killed. A setting a harness passes itself, such as `--collation-server`
 or an initdb locale, still wins over the variant's. A harness that checks its store, as the MySQL

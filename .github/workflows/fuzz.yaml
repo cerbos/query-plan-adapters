@@ -137,7 +137,7 @@ jobs:
         uses: pdm-project/setup-pdm@544d7237314ee09c256785bd360f6b30add38b37 # v4.6
         with:
           # cerbos-duckdb and cerbos-polars need Python 3.11.
-          python-version: ${{ matrix.adapter == 'sqlalchemy' && '3.10' || '3.11' }}
+          python-version: "3.11"
       - name: Install the SQLAlchemy harness
         if: matrix.adapter == 'sqlalchemy'
         working-directory: sqlalchemy

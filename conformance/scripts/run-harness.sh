@@ -259,7 +259,7 @@ run_adapter() { # <adapter> [store...]
     || die "no store variant '${variant}' (store-variants.sh lists them)"
   for store in "${stores[@]}"; do
     local leg_variant=default marker=""
-    if [[ "${variant}" != default ]] && leg_variants "${adapter}" "${store}" | grep -qx "${variant}"; then
+    if [[ "${variant}" != default ]] && grep -qx "${variant}" <<<"$(leg_variants "${adapter}" "${store}")"; then
       leg_variant="${variant}"
     fi
     echo "==> ${adapter} / ${store}$([[ "${leg_variant}" == default ]] || echo " [${leg_variant}]")" >&2

@@ -39,7 +39,7 @@ jobs:
       # extra CI cycle whenever a genuinely broken change would have failed both.
       fail-fast: false
       matrix:
-        node-version: ["22", "24"]
+        node-version: ["22", "24", "26"]
         prisma-version: ["6", "7"]
     runs-on: ubuntu-latest
     steps:
@@ -101,6 +101,19 @@ jobs:
       - name: Run conformance harness (MySQL)
         if: matrix.node-version == '22'
         run: npm run test:adversarial:mysql:v${{ matrix.prisma-version }}
+
+      # The same harness on the newest supported major (conformance/README.md, "Store variants").
+      - name: Run conformance harness (newest PostgreSQL)
+        if: matrix.node-version == '22'
+        run: ../conformance/scripts/run-harness.sh prisma postgres-v${{ matrix.prisma-version }}
+        env:
+          QPA_STORE_VARIANT: pg-next
+
+      - name: Run conformance harness (newest MySQL LTS)
+        if: matrix.node-version == '22'
+        run: ../conformance/scripts/run-harness.sh prisma mysql-v${{ matrix.prisma-version }}
+        env:
+          QPA_STORE_VARIANT: mysql-next
 
   # The lowest release each major of the `@prisma/client` peer range admits. `test` runs the latest.
   floor:

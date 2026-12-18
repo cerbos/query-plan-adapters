@@ -91,6 +91,13 @@ jobs:
           ADAPTER_TEST_DB: ${{ matrix.database }}
         run: ./scripts/test.sh spec/conformance_spec.rb
 
+      # The same harness on the newest supported major, for the newest Sequel (conformance/README.md, "Store variants").
+      - name: Run the conformance suite (newest ${{ matrix.database }})
+        if: matrix.sequel-version == '' && matrix.database != 'sqlite'
+        run: ../conformance/scripts/run-harness.sh sequel ${{ matrix.database }}
+        env:
+          QPA_STORE_VARIANT: ${{ matrix.database == 'postgres' && 'pg-next' || 'mysql-next' }}
+
       - name: Lint
         if: matrix.ruby-version == '4.0' && matrix.sequel-version == '' && matrix.database == 'sqlite'
         run: ./scripts/lint.sh

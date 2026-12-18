@@ -5,6 +5,7 @@
 #   ./scripts/test.sh                                    # all the specs
 #   ./scripts/test.sh spec/conformance_spec.rb
 #   ADAPTER_TEST_DB=postgres ./scripts/test.sh spec/conformance_spec.rb   # or mysql, mariadb
+#   ADAPTER_TEST_DB=mariadb ADAPTER_TEST_MARIADB_IMAGE_FILE=MARIADB_NEXT_IMAGE ./scripts/test.sh spec/conformance_spec.rb
 #   RUBY_VERSION=3.3 ACTIVERECORD_VERSION=7.1 ./scripts/test.sh
 set -euo pipefail
 
@@ -15,7 +16,12 @@ export ACTIVERECORD_VERSION="${ACTIVERECORD_VERSION:-8.1}"
 export ADAPTER_TEST_DB="${ADAPTER_TEST_DB:-sqlite}"
 POSTGRES_IMAGE="$(<POSTGRES_IMAGE)"
 MYSQL_IMAGE="$(<MYSQL_IMAGE)"
-MARIADB_IMAGE="$(<MARIADB_IMAGE)"
+mariadb_image_file="${ADAPTER_TEST_MARIADB_IMAGE_FILE:-MARIADB_IMAGE}"
+case "${mariadb_image_file}" in
+  MARIADB_IMAGE | MARIADB_NEXT_IMAGE) ;;
+  *) echo "ADAPTER_TEST_MARIADB_IMAGE_FILE must be MARIADB_IMAGE or MARIADB_NEXT_IMAGE" >&2; exit 2 ;;
+esac
+MARIADB_IMAGE="$(<"${mariadb_image_file}")"
 export POSTGRES_IMAGE MYSQL_IMAGE MARIADB_IMAGE
 
 case "${ADAPTER_TEST_DB}" in
