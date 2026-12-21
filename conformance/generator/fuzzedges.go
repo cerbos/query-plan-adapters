@@ -149,8 +149,9 @@ func numberEdges(x float64, double bool) []any {
 	return out
 }
 
-// timeEdges are t and a millisecond and a second either side. Never finer: a sub-millisecond
-// instant is a known mapping hazard on millisecond stores (README.md, "Mapping hazards").
+// timeEdges are t and a millisecond and a second either side, inside years 1 to 9999, the range
+// CEL and every store hold. Never finer: a sub-millisecond instant is a known mapping hazard on
+// millisecond stores (README.md, "Mapping hazards").
 func timeEdges(s string) []string {
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
@@ -158,7 +159,11 @@ func timeEdges(s string) []string {
 	}
 	var out []string
 	for _, d := range []time.Duration{0, time.Millisecond, -time.Millisecond, time.Second, -time.Second} {
-		out = append(out, t.Add(d).UTC().Format("2006-01-02T15:04:05.000Z"))
+		e := t.Add(d).UTC()
+		if e.Year() < 1 || e.Year() > 9999 {
+			continue
+		}
+		out = append(out, e.Format("2006-01-02T15:04:05.000Z"))
 	}
 	return out
 }
