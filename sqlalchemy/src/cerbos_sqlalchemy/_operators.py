@@ -18,6 +18,7 @@ from typing import Any, ClassVar, NoReturn
 from sqlalchemy import (
     ARRAY,
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Enum,
@@ -25,7 +26,6 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
-    TypeDecorator,
     and_,
     case,
     cast,
@@ -46,6 +46,12 @@ from sqlalchemy.sql.expression import ColumnElement, Grouping
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.visitors import InternalTraversal
 
+from cerbos_sqlalchemy._column_types import (
+    _base_type,
+    compare_uuid,
+    is_uuid,
+    uuid_members,
+)
 from cerbos_sqlalchemy._nullness import is_not_null, is_null
 from cerbos_sqlalchemy._regex import (
     AllCharactersIn,
@@ -433,13 +439,6 @@ def scalar_kind(value: Any) -> str:
     ):
         return "number"
     return ""
-
-
-def _base_type(type_: Any) -> Any:
-    """Unwrap type decorators, including SQLAlchemy 1.4's ``Variant`` from ``with_variant()``."""
-    while isinstance(type_, TypeDecorator):
-        type_ = type_.impl
-    return type_
 
 
 # -- strings -----------------------------------------------------------------------------------
@@ -966,7 +965,21 @@ def _modulo(*_: Any) -> NoReturn:
 # -- comparisons -------------------------------------------------------------------------------
 
 
+def _number_literal(value: Any, other: Any) -> Any:
+    """A number compared with SQL, bound as its own type rather than the other side's.
+
+    psycopg 3 casts a parameter to the type it is compared with, so ``2.5`` beside an
+    ``INTEGER`` would become ``2::INTEGER`` and ``3000000000`` would overflow it.
+    """
+    if not _is_number(value) or not hasattr(other, "type"):
+        return value
+    if isinstance(value, float):
+        return literal(value, Float(precision=53))
+    return literal(value, BigInteger)
+
+
 def _apply_comparison(operator: str, left: Any, right: Any) -> Any:
+    left, right = _number_literal(left, right), _number_literal(right, left)
     upper = any(
         isinstance(getattr(value, "type", None), _UpperAsciiString)
         for value in (left, right)
@@ -1025,6 +1038,8 @@ def _compare_shifted(operator: str, left: Any, right: Any) -> Any:
 
 
 def _compare_leaf(operator: str, left: Any, right: Any) -> Any:
+    if is_uuid(left) or is_uuid(right):
+        return compare_uuid(operator, left, right)
     if isinstance(left, ShiftedInstant) or isinstance(right, ShiftedInstant):
         return _compare_shifted(operator, left, right)
     if isinstance(left, timedelta) or isinstance(right, timedelta):
@@ -1130,6 +1145,14 @@ def _in(c: Any, values: Any) -> Any:
         values = list(values)
     members = values if isinstance(values, list) else [values]
     non_nulls = [member for member in members if member is not None]
+    if is_uuid(c):
+        comparable = uuid_members(c, non_nulls)
+        predicates = [c.in_(comparable)] if comparable else []
+        if non_nulls and not comparable:
+            predicates.append(case((is_not_null(c), false())))
+        if len(non_nulls) != len(members):
+            predicates.append(is_null(c))
+        return or_(*predicates) if predicates else false()
     # `5 in ["5"]` is false in CEL. Drop members of another type rather than let
     # the store coerce '5' to 5.
     column_kind = scalar_kind(c)
@@ -1154,7 +1177,7 @@ def _in(c: Any, values: Any) -> Any:
         ):
             predicates.append(_exact_in(c, comparable))
         else:
-            predicates.append(c.in_(comparable))
+            predicates.append(c.in_([_number_literal(m, c) for m in comparable]))
     elif non_nulls and hasattr(c, "isnot"):
         # All members dropped: FALSE if present, NULL if absent, like `c IN (...)`.
         predicates.append(case((is_not_null(c), false())))
@@ -1406,7 +1429,16 @@ def _holds_collection(value: Any) -> bool:
 _TEMPORAL_OPERATORS = frozenset({"add", "sub", "eq", "ne", "lt", "le", "gt", "ge"})
 
 
+#: What a UUID column takes part in: anything else reads it as the string CEL sees.
+_UUID_OPERATORS = frozenset({"eq", "ne", "in", "hasIntersection"})
+
+
 def require_lowerable(operator: str, operand: Any) -> None:
+    if is_uuid(operand) and operator not in _UUID_OPERATORS:
+        raise UnsupportedPlanError(
+            f"`{operator}` on a UUID column has no translation: its SQL value does not "
+            "spell the UUID as the string the application sends"
+        )
     if (
         isinstance(operand, (ShiftedInstant, timedelta))
         and operator not in _TEMPORAL_OPERATORS

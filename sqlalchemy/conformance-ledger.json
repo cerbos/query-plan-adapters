@@ -1,7 +1,8 @@
 {
   "adapter": "sqlalchemy",
   "lacks": {
-    "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored.", "stores": ["postgres"]}
+    "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored.", "stores": ["postgres"]},
+    "padded-char": {"reason": "MySQL strips a CHAR value's trailing spaces on read, so it cannot hold t2's \"ab   \".", "stores": ["mysql"]}
   },
   "cases": {
     "arithmetic/add/int-at-int32-max-plus-one": {
@@ -528,6 +529,38 @@
     "collection/map/negated-membership-missing-parent-needle": {
       "status": "unsupported",
       "reason": "In over map() is lowered for a scalar literal needle only."
+    },
+    "column/equals/float-exact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped."
+    },
+    "column/equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped."
+    },
+    "column/greater-than/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped."
+    },
+    "column/in/float-inexact-negated": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped."
+    },
+    "column/less-or-equal/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped."
+    },
+    "column/less-than/uuid-upper-case": {
+      "status": "unsupported",
+      "reason": "Only == and != translate on a UUID column: its SQL value does not spell the UUID as the string the application sends, so ordering it is refused."
+    },
+    "column/not-equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped."
+    },
+    "column/not-equals/float-to-double-field": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped."
     },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",

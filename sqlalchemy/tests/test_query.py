@@ -7,6 +7,7 @@ The corpus cannot vary caller arguments such as operator overrides or model styl
 so they are tested here. Policy-reachable shapes belong in the corpus. No PDP needed.
 """
 
+import enum
 import math
 import warnings
 
@@ -16,8 +17,24 @@ from cerbos.sdk.model import (
     PlanResourcesFilterKind,
     PlanResourcesResponse,
 )
-from sqlalchemy import Boolean, DateTime, String, column, create_engine, literal, table
-from sqlalchemy.dialects import postgresql
+from sqlalchemy import (
+    REAL,
+    Boolean,
+    DateTime,
+    Enum,
+    Float,
+    Interval,
+    LargeBinary,
+    String,
+    Time,
+    TypeDecorator,
+    cast,
+    column,
+    create_engine,
+    literal,
+    table,
+)
+from sqlalchemy.dialects import mysql, postgresql, sqlite
 
 from cerbos_sqlalchemy import UnsupportedPlanError, get_query
 
@@ -1300,3 +1317,90 @@ class TestEmptyBooleanOperators:
                     resource_table,
                     {"request.resource.attr.aBool": resource_table.aBool},
                 )
+
+
+class TestColumnTypes:
+    """Column declarations the harness's one mapping cannot vary (CODING_STANDARDS.md, kind 2).
+
+    Ways the type gate can fail, each pinned below or by the corpus's typed columns:
+    an enum whose stored label is not what the application sends translates; a TypeDecorator
+    that converts values is read through to its impl; an unknown type is compared as if it were
+    text; ``Float()`` passes on MySQL, where it is single precision, or is refused on
+    PostgreSQL, where it is double; a mapped expression's escape hatch is refused too.
+    """
+
+    @staticmethod
+    def _ne_plan(value):
+        return _conditional_plan(
+            {
+                "operator": "ne",
+                "operands": [
+                    {"variable": "request.resource.attr.x"},
+                    {"value": value},
+                ],
+            }
+        )
+
+    @staticmethod
+    def _table(type_):
+        return table("resource", column("x", type_))
+
+    def test_an_enum_whose_names_and_values_differ_is_refused(self):
+        class Status(enum.Enum):
+            DRAFT = "draft"
+
+        t = self._table(Enum(Status))
+        with pytest.raises(UnsupportedPlanError, match="names and values differ"):
+            get_query(self._ne_plan("draft"), t, {"request.resource.attr.x": t.c.x})
+
+    def test_a_cast_enum_states_the_stored_label_is_sent(self):
+        class Status(enum.Enum):
+            DRAFT = "draft"
+
+        t = self._table(Enum(Status))
+        get_query(
+            self._ne_plan("DRAFT"),
+            t,
+            {"request.resource.attr.x": cast(t.c.x, String)},
+        )
+
+    def test_an_enum_whose_names_are_its_values_translates(self):
+        class Status(enum.Enum):
+            draft = "draft"
+
+        t = self._table(Enum(Status))
+        get_query(self._ne_plan("draft"), t, {"request.resource.attr.x": t.c.x})
+
+    def test_a_value_converting_type_decorator_is_refused(self):
+        class Reversed(TypeDecorator):
+            impl = String
+            cache_ok = True
+
+            def process_bind_param(self, value, dialect):
+                return value[::-1]
+
+        t = self._table(Reversed())
+        with pytest.raises(UnsupportedPlanError, match="converts values"):
+            get_query(self._ne_plan("ab"), t, {"request.resource.attr.x": t.c.x})
+
+    @pytest.mark.parametrize("type_", [Time(), LargeBinary(), Interval()])
+    def test_an_unknown_column_type_is_refused(self, type_):
+        t = self._table(type_)
+        with pytest.raises(UnsupportedPlanError):
+            get_query(self._ne_plan("ab"), t, {"request.resource.attr.x": t.c.x})
+
+    def test_float_without_precision_is_refused_only_where_it_is_single(self):
+        t = self._table(Float())
+        query = get_query(self._ne_plan(0.1), t, {"request.resource.attr.x": t.c.x})
+        query.compile(dialect=postgresql.dialect())
+        with pytest.raises(UnsupportedPlanError, match="single-precision"):
+            query.compile(dialect=mysql.dialect())
+
+    def test_real_is_refused_only_where_sqlalchemy_creates_it_single(self):
+        # SQLAlchemy creates REAL as FLOAT: single precision on MySQL, double on PostgreSQL.
+        t = self._table(REAL())
+        query = get_query(self._ne_plan(0.1), t, {"request.resource.attr.x": t.c.x})
+        query.compile(dialect=sqlite.dialect())
+        query.compile(dialect=postgresql.dialect())
+        with pytest.raises(UnsupportedPlanError, match="single-precision"):
+            query.compile(dialect=mysql.dialect())

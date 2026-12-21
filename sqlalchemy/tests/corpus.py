@@ -10,6 +10,7 @@ copy of this file on purpose (ADR 0007). Test-only.
 
 import atexit
 import copy
+import enum
 import glob
 import itertools
 import json
@@ -35,20 +36,24 @@ from cerbos.sdk.model import (
 from cerbos.svc.v1 import svc_pb2_grpc
 from google.protobuf.json_format import ParseDict
 from sqlalchemy import (
+    CHAR,
     JSON,
     Boolean,
     Column,
+    Date,
     DateTime,
+    Enum,
     Float,
     ForeignKey,
     Integer,
+    Numeric,
     String,
     cast,
     literal,
     null,
     select,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import aliased, declarative_base, relationship
 
@@ -372,6 +377,30 @@ def _mysql_timestamp(type_, compiler, **kw):
 _TIMESTAMP = _Timestamp(timezone=True)
 
 
+class Status(enum.Enum):
+    """`aStatus`, whose labels are the values. Declared in the corpus's order, which is not
+    the labels' order, so a native enum orders them by declaration."""
+
+    PUBLISHED = "published"
+    DRAFT = "draft"
+    ARCHIVED = "archived"
+
+
+_STATUS = Enum(Status, name="a_status", values_callable=lambda e: [m.value for m in e])
+
+try:  # SQLAlchemy >= 2.0: native on PostgreSQL, CHAR(32) elsewhere.
+    from sqlalchemy import Uuid as _UUID
+except ImportError:  # SQLAlchemy 1.4 has PostgreSQL's UUID only.
+
+    class _UUID(UUID):
+        pass
+
+    @compiles(_UUID, "sqlite")
+    @compiles(_UUID, "mysql")
+    def _uuid_as_text(type_, compiler, **kw):
+        return "CHAR(36)"
+
+
 class AdvResource(AdvBase):
     __tablename__ = "adversarial_resource"
 
@@ -381,6 +410,16 @@ class AdvResource(AdvBase):
     a_string = Column(_STRING, nullable=True)
     a_number = Column(Integer, nullable=True)
     a_double = Column(Float(precision=53), nullable=True)
+    # The typed columns (conformance/README.md, "Typed columns").
+    a_status = Column(_STATUS, nullable=True)
+    a_uuid = Column(_UUID(as_uuid=True), nullable=True)
+    an_object_id = Column(_STRING, nullable=True)
+    a_float = Column(Float(precision=24), nullable=True)
+    a_char = Column(CHAR(5), nullable=True)
+    a_letter = Column(CHAR(1), nullable=True)
+    a_date = Column(Date, nullable=True)
+    # Read as floats: SQLAlchemy 1.4 warns that SQLite has no native decimal.
+    a_decimal = Column(Numeric(12, 2, asdecimal=False), nullable=True)
     a_optional_string = Column(_STRING, nullable=True)
     created_by = Column(_STRING, nullable=False)
     scope = Column(_STRING, nullable=True)
@@ -580,6 +619,19 @@ ATTRIBUTE_NULL_REPRESENTATION = {
     "request.resource.attr.obj.aString": "omitted",
     "request.resource.attr.aOptionalString": "omitted",
     "request.resource.attr.aDouble": "omitted",
+    **{
+        f"request.resource.attr.{name}": "omitted"
+        for name in (
+            "aStatus",
+            "aUuid",
+            "anObjectId",
+            "aFloat",
+            "aChar",
+            "aLetter",
+            "aDate",
+            "aDecimal",
+        )
+    },
     "request.resource.attr.scope": "omitted",
     "request.resource.attr.createdAt": "omitted",
     "request.resource.attr.updatedAt": "omitted",
@@ -660,7 +712,12 @@ _PEER_ATTRS = {
 # `obj` holds no `aString` on any row: a column no row carries.
 NO_ROW_CARRIES = cast(null(), _STRING)
 
+#: The application sends `aStatus` as the label the column stores, which a model mapping
+#: an enum whose names and values differ cannot say (the adapter refuses it unmapped).
+STATUS_LABEL = cast(AdvResource.a_status, String)
+
 ATTR_MAP = {
+    "request.resource.attr.aStatus": STATUS_LABEL,
     # Attributes that alias another column, or have no column of their own name.
     "request.resource.attr.owner": AdvResource.a_optional_string,
     "request.resource.attr.coOwner": AdvResource.scope,
@@ -777,6 +834,14 @@ DECLARED_ATTR_MAP = {
     "request.resource.attr.aString": AdvResource.a_string,
     "request.resource.attr.aNumber": AdvResource.a_number,
     "request.resource.attr.aDouble": AdvResource.a_double,
+    "request.resource.attr.aStatus": STATUS_LABEL,
+    "request.resource.attr.aUuid": AdvResource.a_uuid,
+    "request.resource.attr.anObjectId": AdvResource.an_object_id,
+    "request.resource.attr.aFloat": AdvResource.a_float,
+    "request.resource.attr.aChar": AdvResource.a_char,
+    "request.resource.attr.aLetter": AdvResource.a_letter,
+    "request.resource.attr.aDate": AdvResource.a_date,
+    "request.resource.attr.aDecimal": AdvResource.a_decimal,
     "request.resource.attr.aOptionalString": AdvResource.a_optional_string,
     "request.resource.attr.createdBy": AdvResource.created_by,
     "request.resource.attr.owner": AdvResource.a_optional_string,

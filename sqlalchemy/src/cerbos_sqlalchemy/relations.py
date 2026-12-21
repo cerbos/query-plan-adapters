@@ -23,6 +23,7 @@ from sqlalchemy import (
     true,
 )
 
+from cerbos_sqlalchemy._column_types import admit, require_comparable
 from cerbos_sqlalchemy._nullness import is_null, never_null
 from cerbos_sqlalchemy._operators import OPERATOR_FNS, exact_pair, require_lowerable
 from cerbos_sqlalchemy.errors import UnsupportedPlanError
@@ -241,7 +242,7 @@ def _members(relation: Relation, operator: str) -> Any:
         raise UnsupportedPlanError(
             f"{operator} over {relation!r} needs the Relation's member column"
         )
-    return relation.member
+    return admit(relation.member)
 
 
 def _has_intersection_fn(left: Any, right: Any) -> Any:
@@ -282,11 +283,11 @@ def _relation_membership(relation: Relation, value: Any) -> Any:
     if value is None:
         predicate = is_null(member)
     elif hasattr(value, "is_"):
+        require_comparable(member, value)
         left, right = exact_pair(member, value)
         predicate = or_(left == right, and_(is_null(member), is_null(value)))
     else:
-        left, right = exact_pair(member, value)
-        predicate = left == right
+        predicate = OPERATOR_FNS["in"](member, [value])
     return relation._guarded(relation._exists(predicate))
 
 

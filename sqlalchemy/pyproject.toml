@@ -42,8 +42,10 @@ excludes = ["tests"]
 [tool.pdm.dev-dependencies]
 test = [
     "pytest>=7.1.2",
-    # PostgreSQL driver for the harness. psycopg2, since SQLAlchemy 1.4 lacks psycopg 3.
+    # PostgreSQL drivers for the harness: psycopg 3 under SQLAlchemy 2, psycopg2 under 1.4,
+    # which lacks psycopg 3.
     "psycopg2-binary>=2.9.10",
+    "psycopg[binary]>=3.2",
     # Async driver for the harness's AsyncSession leg.
     "aiosqlite>=0.17",
     # MySQL driver for the harness. Pure Python, and the driver testcontainers' MySqlContainer
