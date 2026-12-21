@@ -81,18 +81,19 @@ const recognised = <T extends ResolvedMapperConfig | MapperConfig | undefined>(r
  * checked against it: no `valueType`, a `dateTime` (compared through its own path), or a
  * `valueParser`, which is the caller's explicit override of the constant.
  */
+/** The config that types a reference: its own, or for a relation its projected element field's. */
+const typedConfig = (config: MapperConfig | undefined): MapperConfig | undefined => {
+  const relation = config?.relation;
+
+  return relation ? (relation.field ? relation.fields?.[relation.field] : undefined) : config;
+};
+
 export const declaredScalarType = (
   reference: string,
   mapper: ScopedMapper,
 ): "number" | "string" | "boolean" | undefined => {
   const config = resolveMapperConfig(reference, mapper);
-  const relation = config?.relation;
-
-  const typed = relation
-    ? relation.field
-      ? relation.fields?.[relation.field]
-      : undefined
-    : config;
+  const typed = typedConfig(config);
 
   // An ObjectId field is read as its hex string wherever CEL's type matters, whatever parser the
   // caller gave its constants.
@@ -108,13 +109,8 @@ export const declaredScalarType = (
 };
 
 /** Whether a reference stores ObjectIds, as itself or, for a relation, its projected element field. */
-export const storesObjectIds = (reference: string, mapper: ScopedMapper): boolean => {
-  const config = resolveMapperConfig(reference, mapper);
-  const relation = config?.relation;
-  const typed = relation ? (relation.field ? relation.fields?.[relation.field] : undefined) : config;
-
-  return typed?.valueType === "objectId";
-};
+export const storesObjectIds = (reference: string, mapper: ScopedMapper): boolean =>
+  typedConfig(resolveMapperConfig(reference, mapper))?.valueType === "objectId";
 
 /**
  * Whether the caller's `valueParser` converts constants into a stored type the adapter does not
@@ -125,7 +121,7 @@ export const hasOpaqueStoredType = (reference: string, mapper: ScopedMapper): bo
   const config = resolveMapperConfig(reference, mapper);
 
   return (
-    !storesObjectIds(reference, mapper) &&
+    typedConfig(config)?.valueType !== "objectId" &&
     (config?.valueParser !== undefined || relationFieldConfig(reference, mapper)?.valueParser !== undefined)
   );
 };
