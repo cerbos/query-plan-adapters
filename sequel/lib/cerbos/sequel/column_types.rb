@@ -102,7 +102,7 @@ module Cerbos
         if single_precision?(database, db_type)
           return "a single-precision #{column[:db_type]} column: the database compares its binary value, but the application reads a rounded decimal"
         end
-        return if text_form(model, column) || RECOGNISED.include?(type(model, name))
+        return if RECOGNISED.include?(type(model, name))
 
         "a #{column[:db_type]} column, a type the adapter does not recognise"
       end
@@ -111,9 +111,7 @@ module Cerbos
       # column_encryption plugin is built on serialization.
       def decoration_of(model, name)
         return "an enum" if model.instance_variable_get(:@enum_methods)&.method_defined?(name)
-        return "a serialized" if model.respond_to?(:serialization_map) && model.serialization_map.key?(name)
-
-        nil
+        "a serialized" if model.respond_to?(:serialization_map) && model.serialization_map.key?(name)
       end
 
       # SQLite stores every float in eight bytes, so only a declared precision makes one single.
