@@ -2,7 +2,8 @@
   "adapter": "ent",
   "lacks": {
     "null-list": {"reason": "The harness stores aNumberList as element rows in a child table, so a null list and [] are both zero rows: a row sent to the PDP as null cannot be stored."},
-    "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored.", "stores": ["postgres"]}
+    "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored.", "stores": ["postgres"]},
+    "padded-char": {"reason": "MySQL strips a CHAR value's trailing spaces on read, so it cannot hold t2's \"ab   \".", "stores": ["mysql"]}
   },
   "cases": {
     "arithmetic/add/int-at-int32-max-plus-one": {
@@ -287,6 +288,30 @@
     "collection/map/negated-membership-missing-parent-needle": {
       "status": "unsupported",
       "reason": "Membership in a map() result translates only for a constant string, number or boolean needle."
+    },
+    "column/equals/float-inexact": {
+      "reason": "A single-precision column compares exactly only with a constant a float holds exactly: the store widens 0.1f to 0.10000000149011612, where the application sends 0.1, so the comparison is refused.",
+      "status": "unsupported"
+    },
+    "column/greater-than/float-inexact": {
+      "reason": "A single-precision column compares exactly only with a constant a float holds exactly: the store widens 0.1f to 0.10000000149011612, where the application sends 0.1, so the comparison is refused.",
+      "status": "unsupported"
+    },
+    "column/in/float-inexact-negated": {
+      "reason": "Same refusal as column/equals/float-inexact: 0.1 is not a constant a float holds exactly.",
+      "status": "unsupported"
+    },
+    "column/less-or-equal/float-inexact": {
+      "reason": "A single-precision column compares exactly only with a constant a float holds exactly: the store widens 0.1f to 0.10000000149011612, where the application sends 0.1, so the comparison is refused.",
+      "status": "unsupported"
+    },
+    "column/not-equals/float-inexact": {
+      "reason": "A single-precision column compares exactly only with a constant a float holds exactly: the store widens 0.1f to 0.10000000149011612, where the application sends 0.1, so the comparison is refused.",
+      "status": "unsupported"
+    },
+    "column/not-equals/float-to-double-field": {
+      "reason": "A single-precision column compared with a double column reads the widened float, not the decimal the application sends, so the comparison is refused.",
+      "status": "unsupported"
     },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",

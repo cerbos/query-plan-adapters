@@ -7,10 +7,12 @@ package conformanceschema
 
 import (
 	"entgo.io/ent"
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
+	"github.com/google/uuid"
 )
 
 // All is every type.
@@ -45,6 +47,15 @@ func (Resource) Fields() []ent.Field {
 		field.String("scope").Optional(),
 		field.Time("created_at").Optional(),
 		field.Time("updated_at").Optional(),
+		field.Enum("a_status").Values("published", "draft", "archived").Optional().
+			SchemaType(map[string]string{dialect.Postgres: "adversarial_status"}),
+		field.UUID("a_uuid", uuid.UUID{}).Optional(),
+		field.String("an_object_id").Optional(),
+		field.Float32("a_float").Optional(),
+		field.String("a_char").Optional().SchemaType(map[string]string{dialect.Postgres: "char(5)", dialect.MySQL: "char(5)"}),
+		field.String("a_letter").Optional().SchemaType(map[string]string{dialect.Postgres: "char(1)", dialect.MySQL: "char(1)"}),
+		field.Time("a_date").Optional().SchemaType(map[string]string{dialect.Postgres: "date", dialect.MySQL: "date"}),
+		field.Float("a_decimal").Optional().SchemaType(map[string]string{dialect.Postgres: "numeric(12,2)", dialect.MySQL: "decimal(12,2)"}),
 	)
 }
 

@@ -108,8 +108,14 @@ cannot express" from a mapping or configuration error. The corpus cases it refus
   and an edge, is left unmapped wherever it appears.
 - An M2M edge joins through its join table, and a chain of edges joins through each table on the
   way.
-- Each column's value type comes from its ent field: `bool`, `time.Time`, `string` and enum, and
-  the numeric types. Bytes, JSON, UUID and `field.Other` stay undeclared.
+- Each column's value type comes from its ent field (see [Column types](#column-types)): `bool`,
+  `time.Time`, `string`, enum, UUID, `float32` and the other numeric types. A `SchemaType` is read
+  too: a string stored as `char(n)` is `ValueChar`, and a float stored as `numeric` or `decimal` is
+  `ValueNumber`.
+- A column the adapter cannot compare exactly is not inferred: bytes, JSON, `field.Other`, and a
+  `SchemaType` that changes what the column holds, such as a `time.Time` stored as `date`. The
+  attribute is refused unless an override declares its `ValueType`, such as
+  `{Column: "due", ValueType: cerbosent.ValueDate}`.
 
 Resolution stays fail-closed. A name the schema does not have, or one that matches two things, is
 left unmapped, and the translator refuses it with `ErrUnsupported`. Nothing is guessed: every
@@ -171,7 +177,7 @@ error, never a guessed column name.
 | Field | Use |
 | --- | --- |
 | `Column` | Column on the row being read (the resource row, or the element row inside a collection). |
-| `ValueType` | `ValueTimestamp`, `ValueBool`, `ValueString`, `ValueNumber`, or `ValueDefault`. The plan carries no types; declare them where storage needs it (see [Declaring value types](#declaring-value-types)). |
+| `ValueType` | `ValueTimestamp`, `ValueBool`, `ValueString`, `ValueNumber`, `ValueUUID`, `ValueEnum`, `ValueChar`, `ValueDate`, `ValueFloat`, or `ValueDefault`. The plan carries no types; declare them where storage needs it (see [Declaring value types](#declaring-value-types)). |
 | `NullConvention` | Per-attribute NULL convention. See [NULL representation](#null-representation). |
 | `NotNull` | The column is `NOT NULL`. A macro whose body compares only such columns of the element with constants is a plain `EXISTS`, `NOT EXISTS` or count, with no subquery looking for an erroring element. `entcerbos` fills it from the ent schema. |
 | `Relation` | A collection- or object-valued attribute stored in another table. |
@@ -210,6 +216,23 @@ A related table has no row order, so `R.attr.tags[0]` and an ordered list equali
 position for its parent, `0, 1, 2, …` with no gaps. `list[k]` then reads the element row at `k`,
 and a position past the end, negative or fractional is CEL's error: UNKNOWN, so the row is
 excluded under both polarities. Without `Position` those shapes are refused.
+
+### Column types
+
+| Column | `ValueType` | Compared as |
+| --- | --- | --- |
+| text | `ValueString` | text, byte for byte |
+| integer, double, decimal | `ValueNumber` | a double |
+| boolean | `ValueBool` | a boolean |
+| timestamp | `ValueTimestamp` | an instant |
+| `uuid` (PostgreSQL), `char(36)` | `ValueUUID` | its lower-case text. On PostgreSQL a constant that is not a canonical UUID, such as a service account's principal id, matches nothing instead of failing the query |
+| enum (PostgreSQL native, MySQL `ENUM`, or text) | `ValueEnum` | its label, ordered by code point, not declaration order |
+| `char(n)` | `ValueChar` | its padded text on PostgreSQL, where the type's own comparison ignores trailing spaces. MySQL strips the padding on read |
+| `date` | `ValueDate` | `YYYY-MM-DD` text. On SQLite, the stored text's first ten characters |
+| single-precision float | `ValueFloat` | only against a constant a float holds exactly (`0.5`, not `0.1`) or another `ValueFloat` column. The store widens `0.1f` to `0.10000000149011612`, where the application sends `0.1`, so anything else is refused |
+
+On PostgreSQL, equality and `in` against canonical UUID or date constants read the column's own
+type, so they can use its index.
 
 ### Declaring value types
 
@@ -365,9 +388,9 @@ adversarial cases.
 
 | Tier | Passed / total (PDP 0.58.0) |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 110 / 121 |
-| adversarial | 580 / 715 |
+| core | 45 / 45 |
+| extended | 113 / 124 |
+| adversarial | 612 / 753 |
 
 Every case that does not pass is either refused with `ErrUnsupported` or a recorded divergence;
 [`conformance-ledger.json`](conformance-ledger.json) lists each one with its reason, and one ledger

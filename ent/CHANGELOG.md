@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Breaking:** `Schema.Mapper` no longer infers a column whose type the adapter cannot compare
+  exactly: bytes, JSON, `field.Other`, and a field whose `SchemaType` changes what the column
+  holds (a `time.Time` stored as `date`, a float stored as `real`, a string stored as `citext`).
+  Such an attribute is unmapped and refused, unless an override declares its `ValueType`. An
+  override naming such a column without a `ValueType` is an error. Regenerate `CerbosSchema`:
+  `entcerbos` now records enums, UUIDs and `SchemaType`s.
+- UUID and enum fields are inferred as `ValueUUID` and `ValueEnum`, `float32` as `ValueFloat`, a
+  string stored as `char(n)` as `ValueChar`, and a float stored as `numeric`/`decimal` as
+  `ValueNumber`. A UUID field compared on PostgreSQL failed the query (`operator does not exist:
+  uuid = text`), as did a native PostgreSQL enum and a principal id that is not a UUID.
+- Fixed an over-grant on PostgreSQL: `code == "ab"` matched a `char(5)` holding `"ab   "`. A
+  `ValueChar` column is compared with its padding.
+- Added `ValueDate` for a date column the application sends as `YYYY-MM-DD`. On SQLite it reads the
+  stored text's first ten characters.
+- **Breaking:** a `float32` field is inferred as `ValueFloat`, which compares only with a constant a
+  float holds exactly, or another `ValueFloat` column, and refuses arithmetic and `string()`. The
+  store widens `0.1f` to `0.10000000149011612` where the application sends `0.1`, so
+  `R.attr.score > 0.1` returned a row holding `0.1f`.
+
 - **Breaking:** `Translate` now rejects `WithNullRepresentation` values other than `NullOmitted` or `NullExplicit`.
 
 ## v0.5.1

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -118,8 +119,7 @@ func postgresParamType(v any) string {
 func write(b *sql.Builder, e queryplan.Expr) error {
 	switch t := e.(type) {
 	case queryplan.Column:
-		writeColumn(b, t)
-		return nil
+		return writeColumn(b, t)
 
 	case queryplan.Lit:
 		if t.V == nil {
@@ -152,6 +152,15 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		op, err := symbol(cmpSymbols, "comparison", t.Op)
 		if err != nil {
 			return err
+		}
+		if t.Op == queryplan.OpEq || t.Op == queryplan.OpNe {
+			l, r := t.L, t.R
+			if _, ok := l.(queryplan.Lit); ok {
+				l, r = r, l
+			}
+			if writePostgresNative(b, op, l, []queryplan.Expr{r}) {
+				return nil
+			}
 		}
 		if b.Dialect() == dialect.Postgres && t.Op != queryplan.OpEq && t.Op != queryplan.OpNe &&
 			(isText(t.L) || isText(t.R)) {
@@ -235,6 +244,9 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		})
 
 	case queryplan.InList:
+		if writePostgresNative(b, "IN", t.X, t.Vs) {
+			return nil
+		}
 		if b.Dialect() == dialect.MySQL {
 			return writeMySQLInList(b, t)
 		}
@@ -322,18 +334,128 @@ func fitsBigint(v any) bool {
 // is compared under it; an explicit COLLATE on either operand decides the comparison.
 const mysqlExactCollation = "utf8mb4_0900_bin"
 
-func writeColumn(b *sql.Builder, c queryplan.Column) {
-	collate := c.Type == queryplan.ValueString && b.Dialect() == dialect.MySQL
-	if collate {
+func writeColumn(b *sql.Builder, c queryplan.Column) error {
+	switch b.Dialect() {
+	case dialect.MySQL:
+		if !c.Type.IsString() {
+			writeColumnName(b, c)
+			return nil
+		}
 		b.WriteString("(")
+		if c.Type == queryplan.ValueDate {
+			b.WriteString("CONVERT(DATE_FORMAT(")
+			writeColumnName(b, c)
+			b.WriteString(", '%Y-%m-%d') USING utf8mb4)")
+		} else {
+			writeColumnName(b, c)
+		}
+		b.WriteString(" COLLATE " + mysqlExactCollation + ")")
+	case dialect.Postgres:
+		switch c.Type {
+		case queryplan.ValueUUID, queryplan.ValueEnum:
+			writeColumnName(b, c)
+			b.WriteString("::text")
+		case queryplan.ValueChar:
+			// A cast to text drops char(n)'s padding; the output function keeps it, as the driver does.
+			b.WriteString("textin(bpcharout(")
+			writeColumnName(b, c)
+			b.WriteString("))")
+		case queryplan.ValueDate:
+			b.WriteString("to_char(")
+			writeColumnName(b, c)
+			b.WriteString(", 'YYYY-MM-DD')")
+		default:
+			writeColumnName(b, c)
+		}
+	default:
+		if c.Type == queryplan.ValueDate {
+			// SQLite has no date type: ent writes a time as text whose first ten characters are its date.
+			b.WriteString("substr(")
+			writeColumnName(b, c)
+			b.WriteString(", 1, 10)")
+			return nil
+		}
+		writeColumnName(b, c)
 	}
+	return nil
+}
+
+func writeColumnName(b *sql.Builder, c queryplan.Column) {
 	if c.Qualifier != "" {
 		b.Ident(c.Qualifier).WriteByte('.')
 	}
 	b.Ident(c.Name)
-	if collate {
-		b.WriteString(" COLLATE " + mysqlExactCollation + ")")
+}
+
+var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// postgresNativeType returns the PostgreSQL type a string constant can be compared with column x
+// as, so the comparison reads the column itself and can use its index. It does so only where the
+// constant is the column type's own text spelling, so the answer is the text comparison's.
+func postgresNativeType(x, v queryplan.Expr) (queryplan.Column, string, bool) {
+	col, ok := x.(queryplan.Column)
+	if !ok {
+		return queryplan.Column{}, "", false
 	}
+	lit, ok := v.(queryplan.Lit)
+	if !ok {
+		return queryplan.Column{}, "", false
+	}
+	s, ok := lit.V.(string)
+	if !ok {
+		return queryplan.Column{}, "", false
+	}
+	switch col.Type {
+	case queryplan.ValueUUID:
+		if canonicalUUID.MatchString(s) {
+			return col, "uuid", true
+		}
+	case queryplan.ValueDate:
+		if d, err := time.Parse(time.DateOnly, s); err == nil && d.Format(time.DateOnly) == s && d.Year() >= 1 {
+			return col, "date", true
+		}
+	default:
+	}
+	return queryplan.Column{}, "", false
+}
+
+// writePostgresNative writes an equality or membership test against the column's own type when
+// every constant is that type's text spelling, reporting false when it does not apply.
+func writePostgresNative(b *sql.Builder, op string, x queryplan.Expr, vs []queryplan.Expr) bool {
+	if b.Dialect() != dialect.Postgres || len(vs) == 0 {
+		return false
+	}
+	var col queryplan.Column
+	typ := ""
+	constants := make([]any, 0, len(vs))
+	for _, v := range vs {
+		c, t, ok := postgresNativeType(x, v)
+		if !ok {
+			return false
+		}
+		col, typ = c, t
+		if lit, ok := v.(queryplan.Lit); ok {
+			constants = append(constants, lit.V)
+		}
+	}
+	b.Wrap(func(b *sql.Builder) {
+		writeColumnName(b, col)
+		b.WriteString(" " + op + " ")
+		if op == "IN" {
+			b.WriteString("(")
+		}
+		for i, v := range constants {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.Arg(v)
+			b.WriteString("::" + typ)
+		}
+		if op == "IN" {
+			b.WriteString(")")
+		}
+	})
+	return true
 }
 
 // errPostgresNUL refuses a string literal holding NUL on every dialect, for one behaviour across
@@ -367,7 +489,7 @@ func isText(e queryplan.Expr) bool {
 		_, ok := t.V.(string)
 		return ok
 	case queryplan.Column:
-		return t.Type == queryplan.ValueString
+		return t.Type.IsString()
 	case queryplan.Subquery:
 		return t.Kind == queryplan.SubqueryScalar && isText(t.Select)
 	case queryplan.Concat:
