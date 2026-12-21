@@ -90,6 +90,14 @@ interface Seed {
   stepParentSeedId?: string | null;
   aNumberList: (number | null)[];
   aBoolList: (boolean | null)[];
+  aStatus?: "published" | "draft" | "archived";
+  aUuid?: string;
+  anObjectId?: string;
+  aFloat?: number;
+  aChar?: string;
+  aLetter?: string;
+  aDate?: string;
+  aDecimal?: number;
   /** The store capabilities the row needs (conformance/README.md, "The harness contract"). */
   requires?: string[];
 }
@@ -198,6 +206,14 @@ interface ResourceRow {
   tagNamesJson: (string | null)[];
   aNumberListJson: (number | null)[];
   aBoolListJson: (boolean | null)[];
+  aStatus: "published" | "draft" | "archived" | null;
+  aUuid: string | null;
+  anObjectId: string | null;
+  aFloat: number | null;
+  aChar: string | null;
+  aLetter: string | null;
+  aDate: string | null;
+  aDecimal: number | null;
 }
 
 interface TagRow {
@@ -291,6 +307,14 @@ function seedRows(): SeedRows {
       tagNamesJson: seed.tags.map((tag) => tag.name),
       aNumberListJson: seed.aNumberList,
       aBoolListJson: seed.aBoolList,
+      aStatus: seed.aStatus ?? null,
+      aUuid: seed.aUuid ?? null,
+      anObjectId: seed.anObjectId ?? null,
+      aFloat: seed.aFloat ?? null,
+      aChar: seed.aChar ?? null,
+      aLetter: seed.aLetter ?? null,
+      aDate: seed.aDate ?? null,
+      aDecimal: seed.aDecimal ?? null,
     });
     const parentSeed = parentSeedOf(seed);
 
@@ -460,7 +484,15 @@ function sqliteStore(): AdversarialStore {
           a_number_list_json TEXT,
           a_bool_list_json TEXT,
           peer_id TEXT REFERENCES adversarial_resources(id),
-          step_parent_id TEXT UNIQUE REFERENCES adversarial_parents(id)
+          step_parent_id TEXT UNIQUE REFERENCES adversarial_parents(id),
+          a_status TEXT,
+          a_uuid TEXT,
+          an_object_id TEXT,
+          a_float REAL,
+          a_char TEXT,
+          a_letter TEXT,
+          a_date TEXT,
+          a_decimal REAL
         );
         CREATE TABLE adversarial_parents (
           id TEXT PRIMARY KEY,
@@ -622,6 +654,7 @@ function postgresStore(): AdversarialStore {
       db = drizzlePostgres({ client: pool });
 
       await db.execute(sql`
+        CREATE TYPE adversarial_status AS ENUM ('published', 'draft', 'archived');
         CREATE TABLE adversarial_resources (
           id                 text PRIMARY KEY,
           a_bool             boolean,
@@ -643,7 +676,15 @@ function postgresStore(): AdversarialStore {
           a_bool_list_json   jsonb,
           a_bool_list_plain_json json,
           a_bool_list_array  boolean[],
-          peer_id            text REFERENCES adversarial_resources(id)
+          peer_id            text REFERENCES adversarial_resources(id),
+          a_status           adversarial_status,
+          a_uuid             uuid,
+          an_object_id       text,
+          a_float            real,
+          a_char             char(5),
+          a_letter           char(1),
+          a_date             date,
+          a_decimal          numeric(12, 2)
         );
         CREATE TABLE adversarial_parents (
           id                 text PRIMARY KEY,
@@ -833,7 +874,15 @@ function mysqlStore(): AdversarialStore {
        tag_names_json     json,
        a_number_list_json json,
        a_bool_list_json   json,
-       peer_id            varchar(64) REFERENCES adversarial_resources(id)
+       peer_id            varchar(64) REFERENCES adversarial_resources(id),
+       a_status           enum('published', 'draft', 'archived'),
+       a_uuid             varchar(36),
+       an_object_id       varchar(24),
+       a_float            float,
+       a_char             char(5),
+       a_letter           char(1),
+       a_date             date,
+       a_decimal          decimal(12, 2)
      )`,
     `CREATE TABLE adversarial_parents (
        id                 varchar(64) PRIMARY KEY,

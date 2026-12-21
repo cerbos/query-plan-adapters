@@ -774,9 +774,10 @@ export const buildFilterFromExpression = (
   // to-one hop must require that hop, or `!R.attr.parent.aBool` returns every parentless row
   // (cerbos/query-plan-adapters#375).
   if (isNameOperand(expression)) {
-    // A column of another type in boolean position is a CEL type error, a denial either way.
+    // A column of another type in boolean position is a CEL type error: UNKNOWN, so neither a NOT
+    // nor a ternary's else guard over it turns it TRUE.
     if (NON_BOOLEAN_DATA_TYPES.has(dataTypeOf(columnForOperand(expression, mapper)) ?? "")) {
-      return constantCondition(false);
+      return UNKNOWN_CONDITION;
     }
 
     const resolved = resolveFieldReference(expression.name, mapper);

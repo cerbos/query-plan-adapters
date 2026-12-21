@@ -1,7 +1,8 @@
 {
   "adapter": "drizzle",
   "lacks": {
-    "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored.", "stores": ["postgres"]}
+    "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored.", "stores": ["postgres"]},
+    "padded-char": {"reason": "MySQL strips a CHAR value's trailing spaces on read, so it cannot hold t2's \"ab   \".", "stores": ["mysql"]}
   },
   "cases": {
     "arithmetic/add/int-of-string-plus-constant": {

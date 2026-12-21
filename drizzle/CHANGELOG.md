@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed an over-grant: a non-boolean attribute as a ternary condition (`R.attr.aNumber ? A : B`) took branch `B`. It is CEL's type error, which now denies every row.
+- Fixed over-grants on PostgreSQL column types the corpus did not cover. A `uuid` compares as its lower-case text, so an upper-case constant no longer matches, and a principal id that is not a UUID no longer fails the whole query. A `char(n)` compares padded to `n`, as the driver returns it, so `code == "ab"` no longer matches a stored `"ab   "`. An enum compares and orders as its label's text, not by declaration order. A `real` compares as the double the driver reads, so a stored `0.1` is no longer `> 0.1` or `!= 0.1`. A `numeric` in number mode compares as a double.
+- Fixed over-grants on MySQL `float` (a stored `0.1` matched `> 0.1`) and on a `date` in string mode on PostgreSQL and MySQL (`day == "2024-1-5"` matched `2024-01-05`). Both now compare as the value the driver reads: the float as its shortest round-tripping decimal, the date as its `YYYY-MM-DD` text.
+- **Breaking:** a plan that reads a column of a type the adapter does not recognise now throws `UnsupportedQueryPlanError`, unless the attribute has a `transform`. That covers `date` in date mode, `numeric`/`decimal` and `bigint` in string or `bigint` mode (`price == "1.5"` matched `1.50`, whatever the application sends), `time`, `interval`, binary, network, geometric and vector columns, and `customType`. The README's "Column types" lists what is read.
 - **Breaking:** `queryPlanToDrizzle` now throws `TypeError` for a call-level `nullAttributeRepresentation` other than `"omitted"` or `"explicit"`, even on unconditional plans.
 
 ## v0.7.1

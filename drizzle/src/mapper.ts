@@ -4,6 +4,7 @@ import type { AnyColumn, SQL } from "drizzle-orm";
 
 import { columnTable, dataTypeOf } from "./compat";
 import { exactString } from "./collation";
+import { assertRecognisedColumnType } from "./column-types";
 import { UnsupportedQueryPlanError } from "./errors";
 import { isNameOperand } from "./operands";
 import { bindRelation, rebindColumn, rebindColumns, relationAlias, resolveTableName } from "./relations";
@@ -227,7 +228,7 @@ const resolveRelationField = (
  * Resolve a reference to its mapping. An exact entry wins; otherwise the longest mapped prefix
  * that is a relation resolves the rest of the path through that relation's fields.
  */
-export const resolveFieldReference = (
+const resolveMapping = (
   reference: string,
   mapper: ResolvedMapper,
 ): ResolvedMapping => {
@@ -267,6 +268,24 @@ export const resolveFieldReference = (
   }
 
   throw unmappedReference(reference, `No mapping found for reference: ${reference}`);
+};
+
+export const resolveFieldReference = (
+  reference: string,
+  mapper: ResolvedMapper,
+): ResolvedMapping => {
+  const resolved = resolveMapping(reference, mapper);
+  const { mapping } = resolved;
+
+  const column = isColumn(mapping)
+    ? mapping
+    : isMappingConfig(mapping) && !mapping.transform
+      ? mapping.column
+      : undefined;
+
+  if (column !== undefined) assertRecognisedColumnType(column, reference);
+
+  return resolved;
 };
 
 /** The relation chain a collection reference iterates, root first. */

@@ -17,21 +17,32 @@ import { afterAll } from "@jest/globals";
 import type { AnyColumn, Table } from "drizzle-orm";
 import {
   boolean,
+  char as pgChar,
+  date as pgDate,
   doublePrecision,
   integer as pgInteger,
   json as pgJson,
   jsonb,
+  numeric,
+  pgEnum,
   pgTable,
+  real as pgReal,
   type AnyPgColumn,
   text as pgText,
   timestamp,
+  uuid,
 } from "drizzle-orm/pg-core";
 import {
   boolean as mysqlBoolean,
+  char as mysqlChar,
+  date as mysqlDate,
   datetime,
+  decimal,
   double,
+  float as mysqlFloat,
   int as mysqlInt,
   json as mysqlJson,
+  mysqlEnum,
   mysqlTable,
   type AnyMySqlColumn,
   varchar,
@@ -427,6 +438,14 @@ export interface AdversarialSchema {
     aBoolListJson: AnyColumn;
     peerId: AnyColumn;
     stepParentId: AnyColumn;
+    aStatus: AnyColumn;
+    aUuid: AnyColumn;
+    anObjectId: AnyColumn;
+    aFloat: AnyColumn;
+    aChar: AnyColumn;
+    aLetter: AnyColumn;
+    aDate: AnyColumn;
+    aDecimal: AnyColumn;
   };
   parents: Table & {
     id: AnyColumn;
@@ -628,6 +647,14 @@ export function sqliteSchema() {
     aBoolListJson: text("a_bool_list_json", { mode: "json" }).$type<(boolean | null)[]>(),
     peerId: text("peer_id").references((): AnySQLiteColumn => resources.id),
     stepParentId: text("step_parent_id").unique().references((): AnySQLiteColumn => parents.id),
+    aStatus: text("a_status"),
+    aUuid: text("a_uuid"),
+    anObjectId: text("an_object_id"),
+    aFloat: real("a_float"),
+    aChar: text("a_char"),
+    aLetter: text("a_letter"),
+    aDate: text("a_date"),
+    aDecimal: real("a_decimal"),
   });
 
   // The corpus's one real to-one chain, one owned row per level and per resource.
@@ -687,7 +714,12 @@ export function sqliteSchema() {
  * its own string form, so a CASE arm yielding `1` instead of `true`, or a timestamp bound in a
  * layout PostgreSQL cannot parse, passes there and fails here.
  */
+/** Declared in the corpus's order, so an ordering by declaration is not an ordering by label. */
+const STATUSES = ["published", "draft", "archived"] as const;
+
 export function postgresSchema() {
+  const status = pgEnum("adversarial_status", STATUSES);
+
   const resources = pgTable("adversarial_resources", {
     id: pgText("id").primaryKey(),
     aBool: boolean("a_bool"),
@@ -717,6 +749,14 @@ export function postgresSchema() {
     }),
     peerId: pgText("peer_id").references((): AnyPgColumn => resources.id),
     stepParentId: pgText("step_parent_id").unique().references((): AnyPgColumn => parents.id),
+    aStatus: status("a_status"),
+    aUuid: uuid("a_uuid"),
+    anObjectId: pgText("an_object_id"),
+    aFloat: pgReal("a_float"),
+    aChar: pgChar("a_char", { length: 5 }),
+    aLetter: pgChar("a_letter", { length: 1 }),
+    aDate: pgDate("a_date", { mode: "string" }),
+    aDecimal: numeric("a_decimal", { precision: 12, scale: 2, mode: "number" }),
   });
 
   // The corpus's one real to-one chain, one owned row per level and per resource.
@@ -809,6 +849,14 @@ export function mysqlSchema() {
     aBoolListJson: mysqlJson("a_bool_list_json").$type<(boolean | null)[]>(),
     peerId: varchar("peer_id", { length: 64 }).references((): AnyMySqlColumn => resources.id),
     stepParentId: varchar("step_parent_id", { length: 64 }).unique().references((): AnyMySqlColumn => parents.id),
+    aStatus: mysqlEnum("a_status", STATUSES),
+    aUuid: varchar("a_uuid", { length: 36 }),
+    anObjectId: varchar("an_object_id", { length: 24 }),
+    aFloat: mysqlFloat("a_float"),
+    aChar: mysqlChar("a_char", { length: 5 }),
+    aLetter: mysqlChar("a_letter", { length: 1 }),
+    aDate: mysqlDate("a_date", { mode: "string" }),
+    aDecimal: decimal("a_decimal", { precision: 12, scale: 2, mode: "number" }),
   });
 
   // The corpus's one real to-one chain, one owned row per level and per resource.
@@ -940,6 +988,14 @@ export function buildMapper(
       nullAttributeRepresentation: "omitted",
     },
     "request.resource.attr.createdBy": schema.resources.createdBy,
+    ...Object.fromEntries(
+      (["aStatus", "aUuid", "anObjectId", "aFloat", "aChar", "aLetter", "aDate", "aDecimal"] as const).map(
+        (attribute) => [
+          `request.resource.attr.${attribute}`,
+          { column: schema.resources[attribute], nullAttributeRepresentation: "omitted" as const },
+        ],
+      ),
+    ),
     "request.resource.attr.scope": {
       column: schema.resources.scope,
       nullAttributeRepresentation: "omitted",
