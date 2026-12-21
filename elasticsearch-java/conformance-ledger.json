@@ -896,6 +896,50 @@
       "status": "unsupported",
       "reason": "Negated membership in a map() projection cannot distinguish a missing collection from an empty collection in Elasticsearch"
     },
+    "column/equals/date": {
+      "status": "unsupported",
+      "reason": "A date field compares instants, where CEL compares the YYYY-MM-DD text; only timestamp() on both sides translates, and these cases compare the bare field."
+    },
+    "column/equals/date-as-timestamp": {
+      "status": "unsupported",
+      "reason": "A date field compares instants, where CEL compares the YYYY-MM-DD text; only timestamp() on both sides translates, and these cases compare the bare field."
+    },
+    "column/equals/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A date field compares instants, where CEL compares the YYYY-MM-DD text; only timestamp() on both sides translates, and these cases compare the bare field."
+    },
+    "column/equals/object-id-field-to-string-field": {
+      "status": "unsupported",
+      "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts."
+    },
+    "column/greater-than/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A date field compares instants, where CEL compares the YYYY-MM-DD text; only timestamp() on both sides translates, and these cases compare the bare field."
+    },
+    "column/less-than/date": {
+      "status": "unsupported",
+      "reason": "A date field compares instants, where CEL compares the YYYY-MM-DD text; only timestamp() on both sides translates, and these cases compare the bare field."
+    },
+    "column/not-equals/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A date field compares instants, where CEL compares the YYYY-MM-DD text; only timestamp() on both sides translates, and these cases compare the bare field."
+    },
+    "column/not-equals/float-to-double-field": {
+      "status": "unsupported",
+      "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts."
+    },
+    "column/not-equals/object-id-field-to-string-field": {
+      "status": "unsupported",
+      "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts."
+    },
+    "column/size/char-padded": {
+      "status": "unsupported",
+      "reason": "size() over a string field needs its length, which Query DSL cannot read without scripts."
+    },
+    "column/starts-with/date": {
+      "status": "unsupported",
+      "reason": "A date field compares instants, where CEL compares the YYYY-MM-DD text; only timestamp() on both sides translates, and these cases compare the bare field."
+    },
     "comparison/equals/bool-equals-equality-result": {
       "status": "unsupported",
       "reason": "Unexpected eq expression in leaf operand: a Query DSL leaf compares one document field against a literal, and computing eq over a field needs a script"

@@ -181,6 +181,14 @@ final class Corpus {
             Map.entry("request.resource.attr.aNumber", "aNumber"),
             Map.entry("request.resource.attr.aDouble", "aDouble"),
             Map.entry("request.resource.attr.aOptionalString", "aOptionalString"),
+            Map.entry("request.resource.attr.aStatus", "aStatus"),
+            Map.entry("request.resource.attr.aUuid", "aUuid"),
+            Map.entry("request.resource.attr.anObjectId", "anObjectId"),
+            Map.entry("request.resource.attr.aFloat", "aFloat"),
+            Map.entry("request.resource.attr.aChar", "aChar"),
+            Map.entry("request.resource.attr.aLetter", "aLetter"),
+            Map.entry("request.resource.attr.aDate", "aDate"),
+            Map.entry("request.resource.attr.aDecimal", "aDecimal"),
             Map.entry("request.resource.attr.createdBy", "createdBy"),
             Map.entry("request.resource.attr.createdAt", "createdAt"),
             Map.entry("request.resource.attr.updatedAt", "updatedAt"),
@@ -271,6 +279,10 @@ final class Corpus {
         types.put("updatedAt", timestamp);
         types.put("createdBy", timestamp);
         types.put("scope", string);
+        for (String typed : List.of("aStatus", "aUuid", "anObjectId", "aChar", "aLetter")) types.put(typed, string);
+        types.put("aFloat", ElasticsearchQueryPlanAdapter.ScalarType.FLOAT);
+        types.put("aDecimal", number);
+        types.put("aDate", timestamp);
         types.put("owner", string);
         types.put("coOwner", string);
         types.put("obj.inner", string);

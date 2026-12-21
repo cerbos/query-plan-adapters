@@ -172,7 +172,7 @@ Include every attribute path your policies emit, resource (`request.resource.att
 ### Declaring scalar types
 
 Declare the CEL type of every compared field with `withScalarTypes(Map<String, ScalarType>)`, keyed
-by Elasticsearch field name: `STRING`, `NUMBER`, `BOOLEAN` or `TIMESTAMP`. A flat array
+by Elasticsearch field name: `STRING`, `NUMBER`, `INTEGER`, `FLOAT`, `BOOLEAN` or `TIMESTAMP`. A flat array
 (`collectionFields`) declares its element type; a sub-field of a `nested` path is declared by its
 full path (`tags.name`). Declare a flat array of booleans in `collectionFields` as well: a term query
 for `true` matches an array holding `true`, so the adapter can only deny a list read as a condition,
@@ -196,6 +196,14 @@ a collection (`"2" in R.attr.aNumberList` is false), and a hierarchy relation ov
 `TIMESTAMP` field needs an explicit `timestamp()` wrapper in scalar comparisons, because the index no
 longer holds the original string, and `timestamp()` over a field not declared `TIMESTAMP` is refused,
 because CEL errors on any value of it that is not an RFC 3339 string.
+
+Declare a `float` field `FLOAT`, not `NUMBER`. CEL reads a stored `0.1f` as the double its
+shortest spelling names, `0.1`, and Elasticsearch rounds a query term to the nearest float, so the
+two agree for any constant that is the shortest spelling of a float. Any other constant is a number
+no float reads as: `==` matches nothing, `!=` holds wherever the field is present, it drops out of
+`field in [...]`, and an ordering against it is refused, since `>= 0.10000000149011612` would
+round to `>= 0.1f` and return the row CEL reads as `0.1`. Leave a `half_float` or `scaled_float`
+field undeclared: each rounds the query term its own way, so a comparison against it is refused.
 
 The declaration states the CEL type, not that the field is compared exactly: `STRING` does not
 make an analyzed `text` field safe — see [below](#why-an-analyzed-mapping-is-not-something-the-adapter-can-reject).
@@ -517,12 +525,14 @@ the current PDP (0.58.0), where the total is every golden case in the tier:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 31 / 32 |
-| extended | 54 / 121 |
-| adversarial | 252 / 715 |
+| core | 43 / 45 |
+| extended | 55 / 124 |
+| adversarial | 282 / 753 |
 
-Every case that does not pass is either refused with `UnsupportedPlanShapeException`, never answered
-with a wrong filter, or skipped as a planner divergence. The refused shapes are those in
+The adapter refuses 528 of the 922 cases on 0.58.0, 57%, most of them shapes the Query DSL
+cannot express without scripts (field-to-field comparison, arithmetic, string length). Every case
+that does not pass is either refused with `UnsupportedPlanShapeException`, never answered with a
+wrong filter, or skipped as a planner divergence. The refused shapes are those in
 [Unsupported shapes](#unsupported-shapes), and
 [`conformance-ledger.json`](conformance-ledger.json) lists each one with the reason. Planner-divergence
 cases are skipped, not compared, because the recorded plan and `check()` disagree and no adapter can

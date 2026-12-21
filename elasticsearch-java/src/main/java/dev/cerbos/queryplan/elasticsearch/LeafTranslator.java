@@ -19,6 +19,9 @@ import dev.cerbos.api.v1.engine.Engine.PlanResourcesFilter.Expression.Operand;
 import dev.cerbos.queryplan.elasticsearch.ElasticsearchQueryPlanAdapter.Options;
 import dev.cerbos.queryplan.elasticsearch.ElasticsearchQueryPlanAdapter.ScalarType;
 
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -670,6 +673,14 @@ final class LeafTranslator {
             throw unsupported(operator + " against " + value + " on '" + field + "', outside the "
                     + "range of an Elasticsearch integer field: the query is rejected");
         }
+        if (compatible && type == ScalarType.FLOAT && !readByFloat(value)) {
+            if (!"eq".equals(operator) && !"ne".equals(operator)) {
+                throw unsupported(operator + " against " + value + " on '" + field + "', a float "
+                        + "field: no float reads as that number, and Elasticsearch rounds it to "
+                        + "the nearest float, where CEL compares it unrounded");
+            }
+            compatible = false;
+        }
         if (compatible && !(STRING_OPERATORS.contains(operator) && type != ScalarType.STRING)) {
             return null;
         }
@@ -697,6 +708,7 @@ final class LeafTranslator {
         return values.stream()
                 .filter(element -> element == null || inhabits(type, element))
                 .filter(element -> type != ScalarType.INTEGER || element == null || fitsInteger(element))
+                .filter(element -> type != ScalarType.FLOAT || element == null || readByFloat(element))
                 .toList();
     }
 
@@ -706,7 +718,10 @@ final class LeafTranslator {
      */
     List<?> typedIntersection(String field, List<?> values, List<Operand> operands) {
         ScalarType type = declaredElementType(field, "hasIntersection", operands);
-        return values.stream().filter(element -> inhabits(type, element)).toList();
+        return values.stream()
+                .filter(element -> inhabits(type, element))
+                .filter(element -> type != ScalarType.FLOAT || readByFloat(element))
+                .toList();
     }
 
     private ScalarType declaredElementType(String field, String operator, List<Operand> operands) {
@@ -742,9 +757,29 @@ final class LeafTranslator {
     private static boolean inhabits(ScalarType type, Object value) {
         return switch (type) {
             case STRING, TIMESTAMP -> value instanceof String;
-            case NUMBER, INTEGER -> value instanceof Number;
+            case NUMBER, INTEGER, FLOAT -> value instanceof Number;
             case BOOLEAN -> value instanceof Boolean;
         };
+    }
+
+    /**
+     * Whether some float reads as {@code value} in CEL: whether it is the shortest spelling of the
+     * float nearest it. Elasticsearch rounds the query term to that float.
+     */
+    private static boolean readByFloat(Object value) {
+        double number = ((Number) value).doubleValue();
+        float nearest = (float) number;
+        if (!Float.isFinite(nearest)) {
+            return false;
+        }
+        BigDecimal exact = new BigDecimal(nearest);
+        for (int digits = 1; digits <= 9; digits++) {
+            BigDecimal shortest = exact.round(new MathContext(digits, RoundingMode.HALF_EVEN));
+            if (shortest.floatValue() == nearest) {
+                return shortest.doubleValue() == number;
+            }
+        }
+        return false;
     }
 
     private static boolean fitsInteger(Object value) {
