@@ -2272,6 +2272,7 @@ const listExpression = (
 
       return [storesObjectIds(operand.name, mapper) ? objectIdsAsHex(list) : list, undefined];
     }
+
     const relation = resolveMapperConfig(operand.name, mapper)?.relation;
 
     if (!(relation?.type === "many" && relation.field && relation.requiresParent === undefined)) {

@@ -1,6 +1,6 @@
 import type { Mapper, MapperConfig } from "./index";
 import { UnsupportedQueryPlanError } from "./errors";
-import { isFunction, isObject } from "./narrowing";
+import { isFunction, isObject, isString } from "./narrowing";
 import type { MongoValue } from "./expression";
 import { withSchema, type SchemaSource } from "./schema";
 
@@ -14,8 +14,7 @@ export type ResolvedMapperConfig = Omit<MapperConfig, "relation"> & {
 const VALUE_TYPES: ReadonlySet<unknown> = new Set(["number", "string", "boolean", "dateTime", "objectId"]);
 
 /** How an ObjectId prints: CEL compares the hex string exactly, so no other spelling equals one. */
-export const isObjectIdHex = (value: MongoValue): boolean =>
-  typeof value === "string" && /^[0-9a-f]{24}$/.test(value);
+export const isObjectIdHex = (value: MongoValue): boolean => isString(value) && /^[0-9a-f]{24}$/.test(value);
 
 export type ResolvedRelation = Omit<NonNullable<MapperConfig["relation"]>, "type" | "fields"> & {
   type: "one" | "many";
@@ -214,12 +213,13 @@ export const parsesToAnotherObjectId = (
   constant: MongoValue,
   mapper: ScopedMapper,
 ): boolean => {
-  if (typeof constant !== "string") return false;
+  if (!isString(constant)) return false;
   const parsed = applyValueParser(reference, constant, mapper);
 
   return (
     isObject(parsed) &&
-    Reflect.get(parsed, "_bsontype") === "ObjectId" &&
+    "_bsontype" in parsed &&
+    parsed["_bsontype"] === "ObjectId" &&
     String(parsed) !== constant &&
     String(parsed) === constant.toLowerCase()
   );
