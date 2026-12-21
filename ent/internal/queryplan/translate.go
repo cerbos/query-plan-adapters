@@ -121,12 +121,6 @@ var lambdaBinding = map[string]bool{
 // collection is a literal value list; exists_one folds into a strict count of them (strictlyOne).
 var foldable = map[string]bool{"exists": true, "all": true, "exists_one": true}
 
-// Declared column types that are never a CEL bool.
-var nonBoolean = map[ValueType]bool{
-	ValueString: true, ValueNumber: true, ValueTimestamp: true,
-	ValueUUID: true, ValueEnum: true, ValueChar: true, ValueDate: true, ValueFloat: true,
-}
-
 // Operators that yield a list rather than a boolean, so are a type error in boolean position.
 var collectionValued = map[string]bool{"filter": true, "map": true, "except": true, "intersect": true}
 
@@ -138,7 +132,7 @@ func (b *builder) predicate(n *node, m Mapper, negated bool) (Expr, error) {
 	switch {
 	case n.isVariable():
 		// A bare boolean attribute used as a conjunct, e.g. `R.attr.aBool`.
-		if entry, ok := m.Resolve(n.variable); ok && nonBoolean[entry.ValueType] {
+		if entry, ok := m.Resolve(n.variable); ok && entry.ValueType != ValueDefault && entry.ValueType != ValueBool {
 			// A column declared another type is a CEL type error: one UNKNOWN, which `&&` and `||` absorb as CEL does.
 			return Lit{V: nil}, nil
 		}
@@ -1601,7 +1595,7 @@ func nonNumericOperand(v value) bool {
 		return true
 	}
 	c, ok := scalarColumn(v)
-	return ok && (c.Type.IsString() || c.Type == ValueBool || c.Type == ValueTimestamp)
+	return ok && c.Type != ValueDefault && c.Type != ValueNumber && c.Type != ValueFloat
 }
 
 // nonStringOperand reports whether an operand is known not to be a string.
@@ -1611,7 +1605,7 @@ func nonStringOperand(v value) bool {
 		return true
 	}
 	c, ok := scalarColumn(v)
-	return ok && (c.Type == ValueNumber || c.Type == ValueFloat || c.Type == ValueBool || c.Type == ValueTimestamp)
+	return ok && c.Type != ValueDefault && !c.Type.IsString()
 }
 
 // isUntypedColumn reports whether an operand is a column the caller declared no type for.

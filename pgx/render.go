@@ -6,7 +6,6 @@ package cerbospgx
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -164,55 +163,9 @@ func (r *renderer) writeColumnName(c queryplan.Column) {
 	r.str(quoteIdent(c.Name))
 }
 
-var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-
-// nativeOperand returns the PostgreSQL type a string constant can be compared with column c as,
-// so the comparison reads the column itself and can use its index. It does so only where the
-// constant is the column type's own text spelling, so the answer is the text comparison's.
-func nativeOperand(c, v queryplan.Expr) (queryplan.Column, string, bool) {
-	col, ok := c.(queryplan.Column)
-	if !ok {
-		return queryplan.Column{}, "", false
-	}
-	lit, ok := v.(queryplan.Lit)
-	if !ok {
-		return queryplan.Column{}, "", false
-	}
-	s, ok := lit.V.(string)
-	if !ok {
-		return queryplan.Column{}, "", false
-	}
-	switch col.Type {
-	case queryplan.ValueUUID:
-		if canonicalUUID.MatchString(s) {
-			return col, "::uuid", true
-		}
-	case queryplan.ValueDate:
-		if d, err := time.Parse(time.DateOnly, s); err == nil && d.Format(time.DateOnly) == s && d.Year() >= 1 {
-			return col, "::date", true
-		}
-	default:
-	}
-	return queryplan.Column{}, "", false
-}
-
-// writeNativeEquality writes an equality or membership test against the column's own type when
-// every constant is that type's text spelling, reporting false when it does not apply.
-func (r *renderer) writeNativeEquality(op string, x queryplan.Expr, vs []queryplan.Expr) (bool, error) {
-	var col queryplan.Column
-	suffix := ""
-	constants := make([]any, 0, len(vs))
-	for _, v := range vs {
-		c, s, ok := nativeOperand(x, v)
-		if !ok {
-			return false, nil
-		}
-		col, suffix = c, s
-		if lit, ok := v.(queryplan.Lit); ok {
-			constants = append(constants, lit.V)
-		}
-	}
-	return true, r.paren(func() error {
+// writeNative writes col op constants in the column's own type, as queryplan.PostgresNative found.
+func (r *renderer) writeNative(col queryplan.Column, op string, constants []any, typ string) error {
+	return r.paren(func() error {
 		r.writeColumnName(col)
 		r.str(" ", op, " ")
 		if op == "IN" {
@@ -222,7 +175,7 @@ func (r *renderer) writeNativeEquality(op string, x queryplan.Expr, vs []querypl
 			if i > 0 {
 				r.str(", ")
 			}
-			r.bindAs(v, suffix)
+			r.bindAs(v, "::"+typ)
 		}
 		if op == "IN" {
 			r.str(")")
@@ -270,12 +223,8 @@ func (r *renderer) write(e queryplan.Expr) error {
 			return err
 		}
 		if t.Op == queryplan.OpEq || t.Op == queryplan.OpNe {
-			l, r2 := t.L, t.R
-			if _, ok := l.(queryplan.Lit); ok {
-				l, r2 = r2, l
-			}
-			if done, err := r.writeNativeEquality(op, l, []queryplan.Expr{r2}); done || err != nil {
-				return err
+			if col, constants, typ, ok := queryplan.PostgresNativeEquality(t.L, t.R); ok {
+				return r.writeNative(col, op, constants, typ)
 			}
 		}
 		if t.Op != queryplan.OpEq && t.Op != queryplan.OpNe && (isText(t.L) || isText(t.R)) {
@@ -350,10 +299,8 @@ func (r *renderer) write(e queryplan.Expr) error {
 		return r.writeBinary("IS NOT DISTINCT FROM", t.L, t.R)
 
 	case queryplan.InList:
-		if len(t.Vs) > 0 {
-			if done, err := r.writeNativeEquality("IN", t.X, t.Vs); done || err != nil {
-				return err
-			}
+		if col, constants, typ, ok := queryplan.PostgresNative(t.X, t.Vs); ok {
+			return r.writeNative(col, "IN", constants, typ)
 		}
 		return r.paren(func() error {
 			if err := r.write(t.X); err != nil {

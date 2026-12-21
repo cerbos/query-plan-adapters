@@ -7,8 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -50,12 +50,7 @@ WHERE a.attrelid = to_regclass(quote_ident($1)) AND a.attname = $2 AND a.attnum 
 // ValueNumber. A type with no ValueType at all, such as json or an array, is refused.
 func CheckColumns(ctx context.Context, q Querier, table string, mapper MapperMap) error {
 	var columns []mappedColumn
-	references := make([]string, 0, len(mapper))
-	for reference := range mapper {
-		references = append(references, reference)
-	}
-	sort.Strings(references)
-	for _, reference := range references {
+	for _, reference := range slices.Sorted(maps.Keys(mapper)) {
 		columns = collectColumns(columns, reference, table, mapper[reference])
 	}
 
@@ -90,12 +85,7 @@ func collectColumns(out []mappedColumn, reference, table string, e Entry) []mapp
 		if r.Field != nil {
 			out = collectColumns(out, reference+"[]", r.Table, *r.Field)
 		}
-		names := make([]string, 0, len(r.Fields))
-		for name := range r.Fields {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
+		for _, name := range slices.Sorted(maps.Keys(r.Fields)) {
 			out = collectColumns(out, reference+"[]."+name, r.Table, r.Fields[name])
 		}
 		return out

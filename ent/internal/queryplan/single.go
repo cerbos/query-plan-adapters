@@ -8,9 +8,6 @@ import (
 	"strconv"
 )
 
-// errSingleComparison refuses a comparison of a ValueFloat column with a number it does not hold
-// exactly. The store widens the column to a double, 0.1f to 0.10000000149011612, where the
-// application sends the shortest decimal that reads back as it, 0.1.
 var errSingleComparison = errors.New(
 	"a single-precision column compares exactly only with a constant a float holds exactly and writes as itself, or " +
 		"another single-precision column: the store widens 0.1f to 0.10000000149011612, where " +
