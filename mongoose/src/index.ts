@@ -29,8 +29,11 @@ export type MapperConfig = {
    */
   nullable?: boolean;
   valueParser?: (value: any) => any;
-  /** Stored scalar type; dateTime loses the original CEL timestamp string spelling. */
-  valueType?: "number" | "string" | "boolean" | "dateTime";
+  /**
+   * Stored scalar type; dateTime loses the original CEL timestamp string spelling. `objectId` is an
+   * ObjectId (or an array of them) the application sends as its lower-case hex string.
+   */
+  valueType?: "number" | "string" | "boolean" | "dateTime" | "objectId";
   relation?: {
     name: string;
     /** Left out, it is read from the schema passed as `schema`: a subdocument is `"one"`, a document array `"many"`. */
@@ -92,7 +95,8 @@ export interface QueryPlanToMongooseArgs {
   nullAttributeRepresentation?: NullAttributeRepresentation;
   /**
    * The Model (or its Schema) the filter will query. Relation types, element fields and the
-   * `valueType` of `String`, `Number`, `Boolean` and `Date` paths are read from it, and a resource
+   * `valueType` of `String`, `Number`, `Boolean`, `Date` and `ObjectId` paths are read from it, a
+   * path of any other stored type is refused when the plan reads it, and a resource
    * attribute with no mapper entry resolves to the schema path of the same name. A mapper entry
    * still overrides what the schema says.
    */

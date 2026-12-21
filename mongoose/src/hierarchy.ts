@@ -4,7 +4,7 @@ import { UnsupportedQueryPlanError } from "./errors";
 import { buildFieldFilter, withNullableGuards } from "./guards";
 import type { MongooseFilter } from "./index";
 import type { ScopedMapper } from "./mapper";
-import { resolveFieldReference, resolveMapperConfig } from "./mapper";
+import { hasOpaqueStoredType, resolveFieldReference, resolveMapperConfig } from "./mapper";
 import { isExpression, isValue, isVariable } from "./operands";
 import { escapeRegexValue } from "./regex";
 import { isString } from "./narrowing";
@@ -82,7 +82,7 @@ export const buildHierarchyFilter = (
     if (operand.kind === "field") {
       const type = resolveMapperConfig(operand.name, mapper)?.valueType;
 
-      if (type !== undefined && type !== "string") {
+      if ((type !== undefined && type !== "string") || hasOpaqueStoredType(operand.name, mapper)) {
         throw new UnsupportedQueryPlanError(
           "hierarchy requires a string field: the declared scalar type cannot be compared with a path prefix",
         );

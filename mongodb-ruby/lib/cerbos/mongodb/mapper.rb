@@ -15,7 +15,7 @@ module Cerbos
     #     nullable: true,                 # a stored null IS a missing Cerbos attribute; left
     #                                     # undeclared, it follows the call's convention
     #     value_parser: ->(v) { ... },    # rewrites each constant compared with this field
-    #     value_type: :string,            # :number, :string, :boolean or :date_time
+    #     value_type: :string,            # :number, :string, :boolean, :date_time or :object_id
     #     relation: {
     #       name: "tags",                 # the path of the subdocument or array
     #       type: :many,                  # :one (subdocument) or :many (array of subdocuments)
@@ -41,7 +41,8 @@ module Cerbos
 
       CONFIG_KEYS = %i[field nullable value_parser value_type relation].freeze
       RELATION_KEYS = %i[name type field requires_parent fields].freeze
-      VALUE_TYPES = %i[number string boolean date_time].freeze
+      VALUE_TYPES = %i[number string boolean date_time object_id].freeze
+      OBJECT_ID_HEX = /\A[0-9a-f]{24}\z/
       RELATION_TYPES = %i[one many].freeze
 
       # @param source [Hash, #call, Mapper]
@@ -159,10 +160,42 @@ module Cerbos
         resolve_config(reference)&.value_type
       end
 
+      # Whether +reference+ stores ObjectIds, as itself or, for a relation, its projected field.
+      def object_ids?(reference)
+        config = resolve_config(reference)
+        relation = config&.relation
+        typed = relation ? (relation.field && relation.fields[relation.field]) : config
+        typed&.value_type == :object_id
+      end
+
+      # Whether a value_parser converts constants into a stored type the adapter does not know.
+      # An expression reads the stored value and a string function matches it, and neither can
+      # apply the parser, so <tt>R.attr.owner != R.attr.name</tt> would compare an ObjectId with
+      # a string.
+      def opaque?(reference)
+        return false if object_ids?(reference)
+
+        !(lookup(reference)&.value_parser || relation_field_config(reference)&.value_parser).nil?
+      end
+
+      # The constant as the field stores it. An ObjectId field takes only an ObjectId's
+      # lower-case hex, the string the application sends CEL; any other spelling stays a string,
+      # which equals no stored ObjectId, as in CEL. A parser that turns an upper-case spelling into
+      # that ObjectId is not applied either: the application sends CEL the lower-case +to_s+.
       def apply_value_parser(reference, value)
         # Unlike resolve_config, a reference's own entry does not shadow its relation's parser.
         parser = lookup(reference)&.value_parser || relation_field_config(reference)&.value_parser
-        parser ? parser.call(value) : value
+        if object_ids?(reference)
+          return value unless value.is_a?(String) && OBJECT_ID_HEX.match?(value)
+
+          return parser ? parser.call(value) : parse_object_id(value)
+        end
+        return value if parser.nil?
+
+        parsed = parser.call(value)
+        return value if value.is_a?(String) && defined?(::BSON::ObjectId) && parsed.is_a?(::BSON::ObjectId) && parsed.to_s != value && parsed.to_s == value.downcase
+
+        parsed
       end
 
       Resolved = Struct.new(:path, :relation)
@@ -225,6 +258,13 @@ module Cerbos
       end
 
       private
+
+      def parse_object_id(hex)
+        require "bson"
+        ::BSON::ObjectId.from_string(hex)
+      rescue LoadError
+        raise MapperError, "value_type: :object_id needs the bson gem, which the mongo driver depends on"
+      end
 
       # The document path +reference+ maps to, or nil when the mapper has no entry for it.
       def lookup_field(reference)

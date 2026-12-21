@@ -6,9 +6,11 @@ import type { ScopedMapper } from "./mapper";
 import { filterValue, mapValue } from "./logic";
 import {
   declaredScalarType,
+  hasOpaqueStoredType,
   isNullableReference,
   relationOfReference,
   resolveFieldReference,
+  storesObjectIds,
   valueTypeOf,
 } from "./mapper";
 import { getOperandAt, isExpression, isValue, isVariable, strictVariableNames } from "./operands";
@@ -100,6 +102,39 @@ const build = buildAggregationExpression;
  * so shorten the list.
  */
 const fieldPath = (name: string, mapper: ScopedMapper): MongoValue => {
+  if (hasOpaqueStoredType(name, mapper)) {
+    throw new UnsupportedQueryPlanError(
+      `${name} declares a valueParser, so it stores a type an expression cannot compare with the value CEL sees`,
+    );
+  }
+
+  const stored = storedFieldPath(name, mapper);
+
+  return storesObjectIds(name, mapper) ? objectIdsAsHex(stored) : stored;
+};
+
+/**
+ * `value` with each ObjectId, itself or an element of it, as the lower-case hex string the
+ * application sends CEL. Any other value, a missing one included, is left as it is.
+ */
+export const objectIdsAsHex = (value: MongoValue): MongoValue => {
+  const hex = (input: string) => ({ $cond: [{ $eq: [{ $type: input }, "objectId"] }, { $toString: input }, input] });
+
+  return {
+    $let: {
+      vars: { cerbos_oid: value },
+      in: {
+        $cond: [
+          { $isArray: "$$cerbos_oid" },
+          { $map: { input: "$$cerbos_oid", as: "cerbos_oid_element", in: hex("$$cerbos_oid_element") } },
+          hex("$$cerbos_oid"),
+        ],
+      },
+    },
+  };
+};
+
+const storedFieldPath = (name: string, mapper: ScopedMapper): MongoValue => {
   const { path, relation } = resolveFieldReference(name, mapper);
 
   if (relation?.type !== "many") return `$${path.join(".")}`;
@@ -824,7 +859,7 @@ const celKind = (operand: PlanExpressionOperand, mapper: ScopedMapper): CelKind 
   if (isVariable(operand)) {
     const type = valueTypeOf(operand.name, mapper);
 
-    return type === "string" || type === "dateTime"
+    return type === "string" || type === "dateTime" || type === "objectId"
       ? "string"
       : type === "number"
         ? "number"

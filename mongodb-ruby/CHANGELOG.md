@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Added `value_type: :object_id` for a `BSON::ObjectId` field or an array of them. A constant that
+  is an ObjectId's lower-case hex is sent as a `BSON::ObjectId`, any other constant equals no stored
+  id, and an expression reads the field as its hex string. The README quick start now declares it:
+  the mapping it showed before returned every document for `!=` and a negated `in` on an ObjectId
+  `owner_id`.
+- Fixed over-grants on ObjectId fields mapped with a `value_parser`: a field compared with a string
+  field (`R.attr.owner != R.attr.ownerName`) or inside a ternary compared an ObjectId with a string,
+  `hasIntersection` did not apply the parser, and a parser that accepted upper-case hex matched the
+  stored id.
+- **Breaking:** a field with a `value_parser` and no `value_type: :object_id` is refused inside an
+  expression and as the receiver of `contains`, `startsWith`, `endsWith`, `matches` or a hierarchy
+  function. These read the stored value, which the parser's constants may not compare with.
 - **Breaking:** requires Ruby 3.3 or newer. Ruby 3.2 reached end of life in April 2026. CI now also
   runs Ruby 4.0.
 - Fixes over-grants found by property-based fuzzing:

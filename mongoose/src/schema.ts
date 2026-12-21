@@ -8,6 +8,9 @@ export type SchemaTypeLike = {
   readonly $isSingleNested?: boolean;
   readonly $isMongooseDocumentArray?: boolean;
   readonly schema?: SchemaLike;
+  /** An array's element type: `embeddedSchemaType` from Mongoose 9, `caster` before it. */
+  readonly embeddedSchemaType?: { readonly instance?: string };
+  readonly caster?: { readonly instance?: string };
 };
 
 /** The part of a Mongoose `Schema` the adapter reads, so the adapter need not import `mongoose`. */
@@ -25,13 +28,23 @@ const RESOURCE_ATTR = "request.resource.attr.";
 const SCALAR_TYPES = {
   String: "string",
   Number: "number",
+  Double: "number",
+  Int32: "number",
   Boolean: "boolean",
   Date: "dateTime",
+  ObjectId: "objectId",
 } as const satisfies Record<string, NonNullable<MapperConfig["valueType"]>>;
+
+/** Types stored as a value CEL reads as is, so a path of one is untyped rather than refused. */
+const UNTYPED = new Set(["Mixed", "Map"]);
+
+/** The element types of an array path whose elements compare as CEL compares them, uncast. */
+const UNTYPED_ELEMENTS = new Set(["String", "Number", "Double", "Int32", "Boolean", "Date", "Mixed", "Array"]);
 
 type Stored =
   | { kind: "one" | "many" }
   | { kind: "scalar"; valueType?: MapperConfig["valueType"] }
+  | { kind: "unrecognised"; type: string }
   | { kind: "absent" };
 
 const schemaOf = (source: SchemaSource): SchemaLike =>
@@ -39,8 +52,10 @@ const schemaOf = (source: SchemaSource): SchemaLike =>
 
 /**
  * What a document path holds. A single-nested subdocument or a nested object is to-one, a document
- * array is to-many, and an array of scalars, `Mixed`, `ObjectId` or `Map` is a scalar with no type
- * the adapter can check a literal against.
+ * array is to-many, and a `Mixed`, a `Map` or an array of scalars is a scalar with no type the
+ * adapter can check a literal against. An `ObjectId`, or an array of them, is `objectId`. Any
+ * other stored type (`Buffer`, `Decimal128`, `UUID`, `BigInt`, an array of one) is unrecognised:
+ * CEL sees the application's rendering of it, which the adapter cannot reproduce.
  */
 const storedAt = (schema: SchemaLike, path: string): Stored => {
   const pathType = schema.pathType(path);
@@ -55,9 +70,23 @@ const storedAt = (schema: SchemaLike, path: string): Stored => {
 
   if (type?.$isMongooseDocumentArray) return { kind: "many" };
 
-  const valueType = type?.instance ? lookup(SCALAR_TYPES, type.instance) : undefined;
+  const instance = type?.instance;
 
-  return valueType ? { kind: "scalar", valueType } : { kind: "scalar" };
+  if (instance === undefined || UNTYPED.has(instance)) return { kind: "scalar" };
+
+  if (instance === "Array") {
+    const element = type?.embeddedSchemaType?.instance ?? type?.caster?.instance;
+
+    if (element === "ObjectId") return { kind: "scalar", valueType: "objectId" };
+
+    return element === undefined || UNTYPED_ELEMENTS.has(element)
+      ? { kind: "scalar" }
+      : { kind: "unrecognised", type: `array of ${element}` };
+  }
+
+  const valueType = lookup(SCALAR_TYPES, instance);
+
+  return valueType ? { kind: "scalar", valueType } : { kind: "unrecognised", type: instance };
 };
 
 /** The immediate child names under a to-one or to-many document path. */
@@ -89,6 +118,11 @@ const inferAt = (
 
   if (stored.kind === "one" || stored.kind === "many") {
     return { ...rest, relation: inferRelation(schema, path, { name, type: stored.kind }) };
+  }
+
+  // A caller's valueParser or valueType states how the field compares, which the schema cannot.
+  if (stored.kind === "unrecognised" && config.valueParser === undefined && config.valueType === undefined) {
+    return { ...rest, field: name, unrecognisedType: stored.type };
   }
 
   return stored.kind === "scalar" && stored.valueType && config.valueType === undefined
@@ -158,7 +192,9 @@ const enclosingRelation = (
  * - A relation that omits `type` takes it from the schema path its `name` names, and its element
  *   `fields` gain every schema path the caller did not declare, typed.
  * - An entry naming a `field` that holds a subdocument or document array becomes that relation; one
- *   that holds a `String`, `Number`, `Boolean` or `Date` gains the matching `valueType`.
+ *   that holds a `String`, `Number`, `Boolean`, `Date` or `ObjectId` gains the matching
+ *   `valueType`, and one of a type the adapter does not recognise is refused when the plan reads it,
+ *   unless the entry declares a `valueType` or a `valueParser` itself.
  * - A resource attribute with no entry resolves to the document path of the same name when the
  *   schema has one, through a to-one relation if a prefix of it is one. A name the schema does not
  *   hold stays unmapped and is refused, so a typo still cannot reach `$ne` as an absent path

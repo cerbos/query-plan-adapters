@@ -1,13 +1,21 @@
 import type { Mapper, MapperConfig } from "./index";
 import { UnsupportedQueryPlanError } from "./errors";
-import { isFunction } from "./narrowing";
+import { isFunction, isObject } from "./narrowing";
 import type { MongoValue } from "./expression";
 import { withSchema, type SchemaSource } from "./schema";
 
 /** A mapping whose every relation, at any depth, has its `type` settled. */
 export type ResolvedMapperConfig = Omit<MapperConfig, "relation"> & {
   relation?: ResolvedRelation;
+  /** A schema type the adapter cannot compare with a CEL value, refused when the plan reads it. */
+  unrecognisedType?: string;
 };
+
+const VALUE_TYPES: ReadonlySet<unknown> = new Set(["number", "string", "boolean", "dateTime", "objectId"]);
+
+/** How an ObjectId prints: CEL compares the hex string exactly, so no other spelling equals one. */
+export const isObjectIdHex = (value: MongoValue): boolean =>
+  typeof value === "string" && /^[0-9a-f]{24}$/.test(value);
 
 export type ResolvedRelation = Omit<NonNullable<MapperConfig["relation"]>, "type" | "fields"> & {
   type: "one" | "many";
@@ -47,7 +55,26 @@ export const resolveMapperConfig = (
   reference: string,
   mapper: ScopedMapper,
 ): MapperConfig | undefined =>
-  mapper.lookup(reference) || relationFieldConfig(reference, mapper);
+  recognised(reference, mapper.lookup(reference) || relationFieldConfig(reference, mapper));
+
+/** `config`, unless it stores a type the adapter does not know how to compare. */
+const recognised = <T extends ResolvedMapperConfig | MapperConfig | undefined>(reference: string, config: T): T => {
+  const unrecognised = config && "unrecognisedType" in config ? config.unrecognisedType : undefined;
+
+  if (unrecognised !== undefined) {
+    throw new UnsupportedQueryPlanError(
+      `${reference} is stored as a ${unrecognised}, which the adapter cannot compare with the value CEL sees`,
+    );
+  }
+
+  if (config?.valueType !== undefined && !VALUE_TYPES.has(config.valueType)) {
+    throw new TypeError(
+      `The mapper entry for ${reference} declares valueType ${String(config.valueType)}: it must be "number", "string", "boolean", "dateTime" or "objectId"`,
+    );
+  }
+
+  return config;
+};
 
 /**
  * The scalar type a reference's stored value is declared with — for a relation mapped to one
@@ -68,11 +95,40 @@ export const declaredScalarType = (
       : undefined
     : config;
 
+  // An ObjectId field is read as its hex string wherever CEL's type matters, whatever parser the
+  // caller gave its constants.
+  if (typed?.valueType === "objectId") {
+    return "string";
+  }
+
   if (!typed || typed.valueParser || config?.valueParser) {
     return undefined;
   }
 
   return typed.valueType === "dateTime" ? undefined : typed.valueType;
+};
+
+/** Whether a reference stores ObjectIds, as itself or, for a relation, its projected element field. */
+export const storesObjectIds = (reference: string, mapper: ScopedMapper): boolean => {
+  const config = resolveMapperConfig(reference, mapper);
+  const relation = config?.relation;
+  const typed = relation ? (relation.field ? relation.fields?.[relation.field] : undefined) : config;
+
+  return typed?.valueType === "objectId";
+};
+
+/**
+ * Whether the caller's `valueParser` converts constants into a stored type the adapter does not
+ * know. An expression reads the stored value and a string function matches it, and neither can
+ * apply the parser, so `R.attr.owner != R.attr.name` would compare an ObjectId with a string.
+ */
+export const hasOpaqueStoredType = (reference: string, mapper: ScopedMapper): boolean => {
+  const config = resolveMapperConfig(reference, mapper);
+
+  return (
+    !storesObjectIds(reference, mapper) &&
+    (config?.valueParser !== undefined || relationFieldConfig(reference, mapper)?.valueParser !== undefined)
+  );
 };
 
 /** `config` with `nullable: true` wherever it, or a relation field beneath it, declares nothing. */
@@ -148,6 +204,27 @@ export const applyValueParser = (
   return parser ? parser(value) : value;
 };
 
+/**
+ * Whether the caller's parser turns an upper-case spelling of an ObjectId into that ObjectId.
+ * `new Types.ObjectId("65A1…")` matches the stored id, where CEL compares the lower-case string
+ * `toString()` gives the application with the constant and finds them unequal.
+ */
+export const parsesToAnotherObjectId = (
+  reference: string,
+  constant: MongoValue,
+  mapper: ScopedMapper,
+): boolean => {
+  if (typeof constant !== "string") return false;
+  const parsed = applyValueParser(reference, constant, mapper);
+
+  return (
+    isObject(parsed) &&
+    Reflect.get(parsed, "_bsontype") === "ObjectId" &&
+    String(parsed) !== constant &&
+    String(parsed) === constant.toLowerCase()
+  );
+};
+
 export type ResolvedFieldReference = {
   /** The document path; a to-many relation keeps its array segment first so it can be split off. */
   path: string[];
@@ -173,9 +250,11 @@ const lookupFieldReference = (
   reference: string,
   mapper: ScopedMapper,
 ): ResolvedFieldReference | undefined => {
-  const config = mapper.lookup(reference);
+  const config = recognised(reference, mapper.lookup(reference));
 
   if (config?.relation) {
+    if (config.relation.field) recognised(reference, config.relation.fields?.[config.relation.field]);
+
     return relationReference(config.relation, config.relation.field);
   }
 
@@ -196,6 +275,8 @@ const lookupFieldReference = (
     }
 
     if (parentRelation) {
+      recognised(reference, parentRelation.fields?.[lastPart]);
+
       return relationReference(
         parentRelation,
         parentRelation.fields?.[lastPart]?.field || lastPart,

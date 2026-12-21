@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Added `valueType: "objectId"`, read from the schema for `ObjectId` paths and arrays of them. A constant that is not an ObjectId's lower-case hex equals no stored id, and an expression reads the field as its hex string.
+
+- Fixed over-grants on `ObjectId` fields: `!(P.id in R.attr.members)` returned every document without a `valueParser`, a field compared with a string field (`R.attr.owner != R.attr.ownerName`) or inside a ternary returned documents even with one, and an upper-case hex constant matched the stored id. A principal id that is not an ObjectId no longer fails the whole query with a `CastError`.
+
+- **Breaking:** a field with a `valueParser` and no `valueType: "objectId"` is refused inside an expression (a comparison with another field, a ternary, arithmetic) and as the receiver of `contains`, `startsWith`, `endsWith`, `matches` or a hierarchy function. These read the stored value, which the parser's constants may not compare with.
+
+- **Breaking:** with `schema`, a path stored as a type the adapter does not recognise (`Buffer`, `Decimal128`, `UUID`, `BigInt`, or an array of one) is refused when the plan reads it, unless its mapper entry declares a `valueType` or `valueParser`. An unknown `valueType` in a mapper entry throws `TypeError`. `Double` and `Int32` paths are now read as `number`.
+
 - **Breaking:** `queryPlanToMongoose` now throws `TypeError` for a call-level `nullAttributeRepresentation` other than `"omitted"` or `"explicit"`, even on unconditional plans.
 
 ## v5.0.0

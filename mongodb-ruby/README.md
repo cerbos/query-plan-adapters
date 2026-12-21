@@ -41,8 +41,8 @@ plan = cerbos.plan_resources(
 result = Cerbos::MongoDB.query_plan_to_filter(
   plan: plan,
   mapper: {
-    "request.resource.attr.ownerId" => {field: "owner_id"},
-    "request.resource.attr.public" => {field: "is_public"}
+    "request.resource.attr.ownerId" => {field: "owner_id", value_type: :object_id},
+    "request.resource.attr.public" => {field: "is_public", value_type: :boolean}
   }
 )
 
@@ -109,7 +109,7 @@ silently ignored would drop a guard.
 
 ```ruby
 {
-  "request.resource.id" => {field: "_id", value_parser: ->(id) { BSON::ObjectId.from_string(id) }},
+  "request.resource.id" => {field: "_id", value_type: :object_id},
   "request.resource.attr.title" => {field: "title", value_type: :string},
   "request.resource.attr.deletedAt" => {field: "deleted_at", value_type: :date_time, nullable: true},
   "request.resource.attr.owner" => {relation: {name: "owner", type: :one, fields: {"id" => {field: "_id"}}}},
@@ -121,9 +121,28 @@ silently ignored would drop a guard.
 | --- | --- |
 | `field` | The document path; dotted for a subdocument. |
 | `nullable` | A stored `null` is a **missing** Cerbos attribute (the application omits it from `check()`). Comparisons then keep null documents out, and a `not` CEL is certain to evaluate keeps the guard outside its `$nor`; a `not` that may skip the field (a ternary branch, a lambda body) or reads it through a to-many relation is refused. Do not set it where `null` is an explicit Cerbos value. Left undeclared, it follows the call's [`null_attribute_representation:`](#null-attribute-representation): off under `:explicit`, on under `:omitted`. |
-| `value_parser` | Rewrites each constant compared with the field — for example a string id into a `BSON::ObjectId`. |
-| `value_type` | `:number`, `:string`, `:boolean` or `:date_time`. Declares the field a scalar: a field with neither `value_type` nor `value_parser` may hold an array, which a query matches by any element where CEL compares the list whole, so each comparison with a constant also checks the field is not an array. Settles an equality or an ordering against a constant of another type without a query, and refuses shapes a stored `Date` cannot answer (a bare comparison of two date fields: MongoDB has discarded the strings CEL compares). |
+| `value_parser` | Rewrites each constant compared with the field. An expression (a field compared with another field, a ternary) and a string function cannot apply it, so a plan that reads the field that way is refused, unless the field declares `value_type: :object_id`. |
+| `value_type` | `:number`, `:string`, `:boolean`, `:date_time` or `:object_id` (see [ObjectIds](#objectids)). Unknown values raise `MapperError`. Declares the field a scalar: a field with neither `value_type` nor `value_parser` may hold an array, which a query matches by any element where CEL compares the list whole, so each comparison with a constant also checks the field is not an array. Settles an equality or an ordering against a constant of another type without a query, and refuses shapes a stored `Date` cannot answer (a bare comparison of two date fields: MongoDB has discarded the strings CEL compares). |
 | `relation` | `type: :one` for an embedded subdocument (a to-one hop, required to be present outside any negation), `type: :many` for an array of subdocuments (`$elemMatch`). `field` names the element field the relation stands for, `fields` maps element fields, `requires_parent` names an optional to-one parent array the path is reached through. |
+
+### ObjectIds
+
+**Declare every `BSON::ObjectId` field, or array of them, as `value_type: :object_id`.** The driver
+sends a constant as it is, and a string never equals an ObjectId, so an undeclared `owner_id`
+answers `R.attr.ownerId != P.id` and `!(P.id in R.attr.members)` with every document. The adapter
+assumes your application sends each id to `check()` as its lower-case hex string (`id.to_s`):
+
+- A constant that is 24 lower-case hex digits is sent as a `BSON::ObjectId` (the `bson` gem, which
+  the `mongo` driver depends on). Any other constant, such as a service account's principal id or an
+  upper-case spelling, stays a string, which equals no stored id, as in CEL.
+- A field compared with another field, inside a ternary, or with a string function is read as its
+  hex string, so `R.attr.ownerId != R.attr.ownerName` compares what CEL compares.
+- An ordering against a string that is not an ObjectId's hex is refused.
+
+A `value_parser` such as `->(id) { BSON::ObjectId.from_string(id) }` without the type still
+converts constants for a plain comparison, but the adapter cannot tell what the field stores, so it
+refuses the field inside an expression or a string function, and does not apply a parser that turns
+an upper-case spelling into an ObjectId.
 
 **An unmapped reference raises `Cerbos::MongoDB::MapperError`** rather than being used verbatim as
 a document path. No real document stores `request.resource.attr.status`, and MongoDB's `$ne` and
@@ -213,9 +232,9 @@ case in that tier:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 115 / 121 |
-| adversarial | 661 / 715 |
+| core | 45 / 45 |
+| extended | 118 / 124 |
+| adversarial | 699 / 753 |
 
 Cases marked as a planner divergence in their golden file are skipped, not compared: no adapter can
 pass them. On 0.58.0 that is three extended cases and four adversarial cases. `arithmetic/add/int-literal-plus-constant` and `arithmetic/add/int-literal-negated`: the planner

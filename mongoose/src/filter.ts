@@ -11,6 +11,7 @@ import {
   compare,
   isComparison,
   isListTyped,
+  objectIdsAsHex,
   temporalMismatch,
 } from "./aggregation";
 import type { ComparisonOperator } from "./aggregation";
@@ -37,10 +38,14 @@ import {
   applyValueParser,
   createScopedMapper,
   declaredScalarType,
+  hasOpaqueStoredType,
   isNullableReference,
+  parsesToAnotherObjectId,
+  isObjectIdHex,
   relationOfReference,
   resolveFieldReference,
   resolveMapperConfig,
+  storesObjectIds,
   withOmittedNullDefault,
 } from "./mapper";
 import {
@@ -1162,7 +1167,12 @@ const scalarOnly = (
 ): MongooseFilter => {
   const config = resolveMapperConfig(name, ctx.mapper);
 
-  if (ctx.scope.kind !== "root" || config?.valueType !== undefined || config?.valueParser !== undefined) {
+  // An ObjectId field may be an array of them, which Mongoose also matches by any element.
+  if (
+    ctx.scope.kind !== "root" ||
+    (config?.valueType !== undefined && config.valueType !== "objectId") ||
+    (config?.valueParser !== undefined && config.valueType === undefined)
+  ) {
     return filter;
   }
 
@@ -1465,10 +1475,15 @@ const emitUncastListMembership = (
   }
 
   const field = `$${path.join(".")}`;
+  // An ObjectId needle reaches here as its hex string, or as whatever the caller's parser made it.
+  const objectIds = storesObjectIds(fieldName, ctx.mapper);
 
   // A fresh array operand per needle: Mongoose's caster rewrites `$cond` in place.
   const memberships = needles.map((needle) => ({
-    $in: [{ $literal: needle }, { $cond: [{ $isArray: field }, field, []] }],
+    $in: [
+      objectIds && needle !== null ? { $toObjectId: { $literal: needle } } : { $literal: needle },
+      { $cond: [{ $isArray: field }, field, []] },
+    ],
   }));
 
   return withNullableGuards(
@@ -1503,6 +1518,8 @@ const translateMatches = (
   ) {
     throw new UnsupportedQueryPlanError("matches operator requires a string regex pattern");
   }
+
+  assertReadableAsString(fieldOperand.name, ctx);
 
   const lowered = lowerRe2PatternForMongo(patternOperand.value);
 
@@ -1565,6 +1582,10 @@ function translateStringPredicate(
     `${operator} operator requires a needle`,
   );
 
+  if (isVariable(leftOperand) && hasOpaqueStoredType(leftOperand.name, mapper)) {
+    assertReadableAsString(leftOperand.name, ctx);
+  }
+
   if (
     !isVariable(leftOperand) ||
     !isValue(rightOperand) ||
@@ -1612,6 +1633,19 @@ function translateStringPredicate(
 
 const isStringOrUntyped = (valueType: string | undefined): boolean =>
   valueType === undefined || valueType === "string";
+
+/**
+ * A string function's receiver must store what CEL reads: an ObjectId is matched as a stored
+ * ObjectId, which no `$regex` matches, and a `valueParser` stands for a stored type only the caller
+ * knows. A negation would then return every document.
+ */
+const assertReadableAsString = (name: string, ctx: TranslateContext): void => {
+  if (storesObjectIds(name, ctx.mapper) || hasOpaqueStoredType(name, ctx.mapper)) {
+    throw new UnsupportedQueryPlanError(
+      `${name} does not store the string CEL reads, so a string function over it has no query`,
+    );
+  }
+};
 
 const translateHasIntersection = (
   operands: PlanExpressionOperand[],
@@ -1707,6 +1741,14 @@ const canEqualDeclaredType = (
   constant: MongoValue,
   mapper: ScopedMapper,
 ): boolean => {
+  if (storesObjectIds(reference, mapper)) {
+    return constant === null || isObjectIdHex(constant);
+  }
+
+  if (parsesToAnotherObjectId(reference, constant, mapper)) {
+    return false;
+  }
+
   const declared = declaredScalarType(reference, mapper);
 
   return (
@@ -1730,6 +1772,14 @@ const canOrderAgainstDeclaredType = (
     !isBoolean(constant)
   ) {
     return false;
+  }
+
+  // A string that is not an ObjectId's hex still orders against one in CEL, by its characters,
+  // where Mongoose would refuse to cast it.
+  if (storesObjectIds(reference, mapper) && isString(constant) && !isObjectIdHex(constant)) {
+    throw new UnsupportedQueryPlanError(
+      `An ordering of the ObjectId field ${reference} against a string that is not an ObjectId's lower-case hex`,
+    );
   }
 
   const declared = declaredScalarType(reference, mapper);
@@ -2178,7 +2228,7 @@ const translateCompositeEquality = (
   if (isVariable(other)) {
     const config = resolveMapperConfig(other.name, mapper);
 
-    if (config?.valueType && !config.valueParser) {
+    if (config?.valueType && config.valueType !== "objectId" && !config.valueParser) {
       return withNullableGuards({ $expr: { $eq: [operator === "ne", true] } }, [other], mapper);
     }
   }
@@ -2217,7 +2267,11 @@ const listExpression = (
   if (isVariable(operand)) {
     const resolved = resolveFieldReference(operand.name, mapper);
 
-    if (!resolved.relation) return [`$${resolved.path.join(".")}`, undefined];
+    if (!resolved.relation) {
+      const list = `$${resolved.path.join(".")}`;
+
+      return [storesObjectIds(operand.name, mapper) ? objectIdsAsHex(list) : list, undefined];
+    }
     const relation = resolveMapperConfig(operand.name, mapper)?.relation;
 
     if (!(relation?.type === "many" && relation.field && relation.requiresParent === undefined)) {
@@ -2303,9 +2357,10 @@ const projectedList = (
   }
 
   const path = config?.field ?? field;
+  const element = `$$this.${path}`;
 
   return [
-    { $map: { input: `$${relation.name}`, in: `$$this.${path}` } },
+    { $map: { input: `$${relation.name}`, in: config?.valueType === "objectId" ? objectIdsAsHex(element) : element } },
     { [relation.name]: { $type: "array" } },
   ];
 };

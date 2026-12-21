@@ -26,7 +26,7 @@ module Cerbos
           next unless operand.kind == :field
 
           type = mapper.value_type(operand.name)
-          unless type.nil? || type == :string
+          if !(type.nil? || type == :string) || mapper.opaque?(operand.name)
             raise UnsupportedError,
               "hierarchy requires a string field: the declared scalar type cannot be compared with a path prefix"
           end
