@@ -18,6 +18,17 @@
 
 ### Fixed
 
+- A plan reading a column whose Java type is not `String`, `Boolean`, an integral type, `Double`,
+  `BigDecimal` or a date-time throws `UnmappedAttributeException`. An enum, `UUID` or `Character`
+  column was compared as a type mismatch, so `status != "DRAFT"` and `!(status in [...])` on an
+  `@Enumerated` field returned every row, drafts included, and `==` returned none. A `Float`
+  column compared its widened value with a constant the PDP may have read rounded. Map a
+  read-only `String` view of an enum column instead (README, "Column types").
+- A date-time column `in` a list of strings, compared with a string on an attribute declared
+  `EXPLICIT`, or a `java.util.Date` column compared with a string column, throws
+  `UnsupportedPlanShapeException`. Each was decided as a type mismatch, so
+  `!(R.attr.createdAt in ["2024-01-05T00:00:00Z"])` granted the row the PDP denies.
+
 - `x in coll.map(t, ...)` is UNKNOWN when `x` errors, such as a field read through a missing to-one parent. It lowered to a count that is 0 over an empty collection, so `!(R.attr.parent.inner.aString in R.attr.tags.map(t, t.id))` granted rows CEL denies.
 - `x in []` left by a ternary arm (`!(R.attr.s in (c ? [] : ["x"]))`) is UNKNOWN for a missing `x`, as CEL's error is, instead of false, which the negation granted.
 - A macro body that reads only outer columns (`R.attr.aBoolList.all(v, R.attr.aString == "x")`) translates on PostgreSQL and MySQL. The aggregate over it read no column of its own subquery, so the database assigned it to the outer query and failed the whole query.

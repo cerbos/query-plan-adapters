@@ -178,8 +178,17 @@ final class LeafTranslator {
                 && value instanceof Long l && (l > Integer.MAX_VALUE || l < Integer.MIN_VALUE);
     }
 
-    /** Whether two types compare in SQL as in CEL: the same type, or both numbers. */
+    /**
+     * Whether two types compare in SQL as in CEL: the same type, or both numbers. A date-time
+     * against a string is refused rather than called a mismatch, because the PDP received the
+     * date-time as a string.
+     */
     static boolean compatibleTypes(Class<?> left, Class<?> right) {
+        if (PlanValues.isTemporal(left) && String.class.equals(right)
+                || String.class.equals(left) && PlanValues.isTemporal(right)) {
+            throw Refusals.unsupported("a date-time column compared with a string is not"
+                    + " supported: without timestamp() CEL compares the strings the PDP received");
+        }
         return left.equals(right)
                 || (Number.class.isAssignableFrom(left) && Number.class.isAssignableFrom(right));
     }

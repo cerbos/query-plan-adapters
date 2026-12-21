@@ -169,6 +169,30 @@ A plan variable the mapping does not name, or names the wrong way round for its 
 `relation` compared as a scalar, a `field` walked by a macro), throws `UnmappedAttributeException`
 rather than guessing a column.
 
+### Column types
+
+A mapped column must be a `String`, `Boolean`, `Byte`, `Short`, `Integer`, `Long`, `Double`,
+`BigDecimal` or date-time attribute (primitives included). The plan does not say how the
+application turned an enum, `UUID` or `Character` into the attribute the PDP saw (`name()`,
+`toString()`, upper case), nor whether a `Float` was widened or rounded, so a plan reading a
+column of any other type throws `UnmappedAttributeException`. Comparing such a column with a guess
+returned rows the PDP denies: `status != "DRAFT"` on an `@Enumerated` field matched drafts.
+
+To filter on an `@Enumerated(EnumType.STRING)` column, map a read-only `String` view of the same
+column and point the attribute at it, sending the enum's `name()` to the PDP:
+
+```java
+@Enumerated(EnumType.STRING)
+private Status status;
+
+@Column(name = "status", insertable = false, updatable = false)
+private String statusName;
+```
+
+A date-time column compared with a string, bare or inside `in`, throws
+`UnsupportedPlanShapeException`: CEL compares the strings the PDP received, the database compares
+instants. Use `timestamp()`.
+
 ### Map-valued attributes
 
 An attribute that is a map in the policy (`R.attr.parent`, a to-one relation or an embedded
@@ -222,7 +246,7 @@ three exception types, all extending `IllegalArgumentException`:
 | Exception | Meaning | What to do |
 |---|---|---|
 | `UnsupportedPlanShapeException` | Well-formed plan the Criteria API cannot express faithfully — a regex `LIKE` cannot spell, casts, list index without a declared position field, `int()` arithmetic that may overflow int64, `except()` outside `size()` and short list equality, macros nested past the depth bound | Rewrite the policy, register an `OperatorFunction` where [Not yet supported](#not-yet-supported) says one reaches, or use per-row `check()` |
-| `UnmappedAttributeException` | The mapping doesn't cover the plan — unmapped variable, `Relation` where a scalar is needed (or vice versa), a temporal column type that doesn't pin an instant | Change the mapping |
+| `UnmappedAttributeException` | The mapping doesn't cover the plan — unmapped variable, `Relation` where a scalar is needed (or vice versa), a column type the adapter cannot compare (see [Column types](#column-types)), a temporal column type that doesn't pin an instant | Change the mapping |
 | `MalformedPlanException` | The plan breaks the planner's wire contract — wrong arity, lambda without a variable, conditional plan without a condition | Hand-built plan, or an upstream bug to report |
 
 A conditional plan is translated when `toPredicate` builds its predicate, so that is where these

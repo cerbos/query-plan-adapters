@@ -15,6 +15,12 @@
 
 ### Fixed
 
+- Through the jpa core, a plan reading an enum, `UUID`, `Character`, `Float` or other column type
+  the adapter cannot compare throws `UnmappedAttributeException`. `status != "DRAFT"` and
+  `!(status in [...])` on an `@Enumerated` field returned every row, drafts included. A date-time
+  column `in` a list of strings, or compared with a string on an `EXPLICIT` attribute, throws
+  `UnsupportedPlanShapeException` instead of granting rows the PDP denies.
+
 - Picks up the jpa core fixes for the shapes property-based fuzzing found: an erroring needle in `x in coll.map(...)`, a missing `x` against an empty ternary arm, macro bodies that read only outer columns, list attributes as the member of `in`, timestamp columns compared with strings, and NUL string constants.
 - A whole-number literal at or past 2^53 in int arithmetic, or compared with an int expression, is refused with `UnsupportedPlanShapeException`. The plan carries every number as a double, which cannot say which int the policy wrote, so `int(R.attr.x) == 9007199254740993` matched 9007199254740992.
 - A macro nested over `categories.subCategories` whose body reads a to-one association of the resource (`R.attr.parent.x`) LEFT-joins it inside the inner subquery. It was joined as an inner join there, so a missing parent made `!exists(...)` and `all(...)` grant rows CEL denies (jpa fix).
