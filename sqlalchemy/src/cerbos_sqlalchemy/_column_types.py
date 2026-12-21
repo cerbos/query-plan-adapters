@@ -9,6 +9,7 @@ comparison can disagree with that value is rewritten here, or refused when it is
 
 import re
 import uuid
+from datetime import date
 from typing import Any
 
 from sqlalchemy import (
@@ -28,12 +29,16 @@ from sqlalchemy import (
     case,
     cast,
     literal,
+    true,
 )
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.elements import True_, UnaryExpression
 from sqlalchemy.sql.expression import ColumnElement
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.sqltypes import NullType
+from sqlalchemy.types import UserDefinedType
 
 from cerbos_sqlalchemy._nullness import is_not_null
 from cerbos_sqlalchemy.errors import UnsupportedPlanError
@@ -310,3 +315,90 @@ def _double_precision(element, compiler, **kw):
             _single_precision_refusal(_described(column), compiler.dialect.name)
         )
     return compiler.process(column, **kw)
+
+
+# -- indexable prefilters ---------------------------------------------------------------------
+
+
+class _Bpchar(UserDefinedType):
+    cache_ok = True
+
+    def get_col_spec(self, **kw):
+        return "BPCHAR"
+
+
+class _Prefiltered(FunctionElement):
+    """``exact``, a test of a text view against string literals, after the same test on the
+    column itself in the store's own type, which every row ``exact`` keeps also passes. The
+    pair has ``exact``'s three-valued result, and an index on the column serves the prefilter,
+    where the text view reads every row."""
+
+    name = "cerbos_prefiltered"
+    type = Boolean()
+    inherit_cache = True
+    _is_implicitly_boolean = True
+
+    # A predicate already: not `(...) = 1` on MySQL, where no index serves that.
+    def self_group(self, against=None):
+        return self
+
+    def _negate(self):
+        return UnaryExpression(self, operator=operators.inv)
+
+
+@compiles(_Prefiltered)
+def _prefiltered(element, compiler, **kw):
+    postgresql, mysql, exact = element.clauses.clauses
+    prefilter = {"postgresql": postgresql, "mysql": mysql}.get(compiler.dialect.name)
+    if prefilter is None or isinstance(prefilter, True_):
+        return f"({compiler.process(exact, **kw)})"
+    return f"({compiler.process(prefilter, **kw)} AND {compiler.process(exact, **kw)})"
+
+
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _iso_date(value: str) -> bool:
+    if _ISO_DATE.fullmatch(value) is None:
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def prefiltered(view: Any, values: list[Any], exact: Any) -> Any:
+    """``exact`` with an indexable prefilter when ``view`` is a text view of a ``CHAR(n)`` or
+    ``DATE`` column and every literal can be read back in the column's own type; else ``exact``."""
+    if not values or not all(isinstance(value, str) for value in values):
+        return exact
+    if isinstance(view, _PaddedChar):
+        (column,) = view.clauses.clauses
+        width = getattr(_base_type(column.type), "length", None) or 1
+        # rpad() returns exactly `width` characters, so no other literal can equal it; bpchar
+        # equality ignores trailing spaces, as `rpad(CAST(col AS TEXT), n)` reads them.
+        members = [value for value in values if len(value) == width]
+        if not members:
+            return exact
+        postgresql = column.in_(
+            [cast(literal(v, String()), _Bpchar()) for v in members]
+        )
+        return _Prefiltered(postgresql, true(), exact)
+    if isinstance(view, _DateText):
+        # to_char() also prints a BC date and a date past 9999 in this shape, and infinity as
+        # ''. Only canonical AD dates can be read back, so any other literal drops the
+        # prefilter; a BC date spells the same.
+        if not all(_iso_date(value) for value in values):
+            return exact
+        (column,) = view.clauses.clauses
+        postgresql = column.in_(
+            [
+                cast(literal(v, String()), Date())
+                for value in values
+                for v in (value, f"{value} BC")
+            ]
+        )
+        mysql = column.in_([cast(literal(v, String()), Date()) for v in values])
+        return _Prefiltered(postgresql, mysql, exact)
+    return exact

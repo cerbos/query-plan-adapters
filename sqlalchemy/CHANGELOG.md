@@ -18,6 +18,7 @@
 
 ### Changed
 
+- Queries keep the database's index on the compared column. `in` over a column is a plain `IN`, without a `CASE WHEN column IS NOT NULL` wrapper that hid the index on every store. On MySQL, `==` and `in` against string literals put the byte-exact collation on the literal instead of the column. `==` and `in` against a `CHAR(n)` (PostgreSQL) or `Date` (PostgreSQL, MySQL) column first compare the column in its own type. On 1M rows a 3-id `in` went from 66 ms to 0.2 ms on PostgreSQL.
 - **Breaking:** requires Python 3.11 or newer. Python 3.10 reached end of life in October 2026.
 
 ## v0.8.1

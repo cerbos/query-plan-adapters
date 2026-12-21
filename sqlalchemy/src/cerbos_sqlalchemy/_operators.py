@@ -50,6 +50,7 @@ from cerbos_sqlalchemy._column_types import (
     _base_type,
     compare_uuid,
     is_uuid,
+    prefiltered,
     uuid_members,
 )
 from cerbos_sqlalchemy._nullness import is_not_null, is_null
@@ -278,20 +279,37 @@ def _eq(left: Any, right: Any) -> Any:
     return left == right
 
 
+def _bound_against(value: str, column: Any) -> Any:
+    """A literal under the exact collation, bound against ``column``'s own type. The column
+    stays bare, so MySQL still reads it through an index built under its own collation."""
+    return _ExactBound(literal(value, column.type))
+
+
 def _exact_in(needle: Any, members: list[Any]) -> Any:
     wrapped = exact(needle)
     if wrapped is not needle:
+        if all(isinstance(member, str) for member in members):
+            return prefiltered(
+                needle,
+                members,
+                needle.in_([_bound_against(member, needle) for member in members]),
+            )
         return wrapped.in_(members)
     return needle.in_([exact(member) for member in members])
 
 
 def exact_pair(left: Any, right: Any, *, ordering: bool = False) -> tuple[Any, Any]:
-    """Both sides of a string comparison, with one explicit collation: the column's where
-    there is one, so a literal still binds against the column's own type."""
+    """Both sides of a string comparison, with one explicit collation. Against a literal an
+    equality collates the literal, bound against the column's own type, so MySQL keeps the
+    column's index; an ordering collates the column."""
     if isinstance(right, str) and exact(left, ordering=ordering) is not left:
-        return exact(left, ordering=ordering), right
+        if ordering:
+            return exact(left, ordering=True), right
+        return left, _bound_against(right, left)
     if isinstance(left, str) and exact(right, ordering=ordering) is not right:
-        return left, exact(right, ordering=ordering)
+        if ordering:
+            return left, exact(right, ordering=True)
+        return _bound_against(left, right), right
     return exact(left, ordering=ordering), exact(right, ordering=ordering)
 
 
@@ -980,6 +998,15 @@ def _number_literal(value: Any, other: Any) -> Any:
 
 def _apply_comparison(operator: str, left: Any, right: Any) -> Any:
     left, right = _number_literal(left, right), _number_literal(right, left)
+    if operator == "eq":
+        view, value = (right, left) if isinstance(left, str) else (left, right)
+        return prefiltered(
+            view, [value], _apply_exact_comparison(operator, left, right)
+        )
+    return _apply_exact_comparison(operator, left, right)
+
+
+def _apply_exact_comparison(operator: str, left: Any, right: Any) -> Any:
     upper = any(
         isinstance(getattr(value, "type", None), _UpperAsciiString)
         for value in (left, right)
