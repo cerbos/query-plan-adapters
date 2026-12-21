@@ -36,6 +36,15 @@ module CorpusAttributes
     # No row carries obj.aString.
     "request.resource.attr.obj.aString" => omitted("absent_string"),
 
+    "request.resource.attr.aStatus" => omitted("a_status"),
+    "request.resource.attr.aUuid" => omitted("a_uuid"),
+    "request.resource.attr.anObjectId" => omitted("an_object_id"),
+    "request.resource.attr.aFloat" => omitted("a_float"),
+    "request.resource.attr.aChar" => omitted("a_char"),
+    "request.resource.attr.aLetter" => omitted("a_letter"),
+    "request.resource.attr.aDate" => omitted("a_date"),
+    "request.resource.attr.aDecimal" => omitted("a_decimal"),
+
     # `R.id` arrives as its own variable, not under `R.attr`, so it needs its own mapping.
     "request.resource.id" => field("id"),
 

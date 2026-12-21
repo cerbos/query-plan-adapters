@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Fixed over-grants on PostgreSQL `uuid`, enum and `char(n)` columns and on `date` columns everywhere: each is compared as the text the application sends (a lower-case uuid, the enum's label, the value with its padding, `YYYY-MM-DD`). An upper-case uuid constant matched the column, `aDate == "2024-1-5"` matched 5 January, `code == "ab"` matched `"ab   "`, and an enum ordered by declaration. A principal id that is not a uuid, or a label outside the enum, no longer fails the whole query on PostgreSQL. Equality with a canonical uuid or date still compares the column, so its index serves the query.
 - Fixed an over-grant on MySQL and SQLite: a comparison or other predicate compared as a bool value (`R.attr.aBool == (R.attr.a == R.attr.b)`, `(R.attr.n > 2) in R.attr.flags`) is parenthesised, where `a = b = c` was read as `(a = b) = c`. PostgreSQL rejected the same SQL.
 - Fixed an over-grant: `int()` arithmetic that leaves int64 is CEL's overflow error, UNKNOWN under both polarities, where SQL computed it in doubles or widened it to a REAL. On PostgreSQL an integer column is computed in 64 bits, where `int(R.attr.n) * 3` failed the query past 32 bits. A whole constant of 2^53 or more beside an `int()` raises `Cerbos::ActiveRecord::UnsupportedOperatorError`: the plan carries it as a double, which cannot hold the int literal exactly.
 - Fixed an over-grant: `x in (cond ? [] : [...])` keeps a missing `x` an error in the empty arm, where it was FALSE and its negation granted the row.
@@ -15,6 +16,9 @@
 
 ### Changed
 
+- **Breaking:** a single-precision float column (PostgreSQL `real`, a MySQL `FLOAT` such as a bare Rails `t.float` there, a declared `float(p)` up to 24 on SQLite) raises `Cerbos::ActiveRecord::UnmappedAttributeError`: the database compares its binary value, so `score > 0.1` and `score != 0.1` matched a row holding `0.1`.
+- **Breaking:** `timestamp()` over a `date` column raises `Cerbos::ActiveRecord::UnsupportedOperatorError`, as it does over any string column: the application sends a date as `YYYY-MM-DD`, which CEL's `timestamp()` rejects, so the PDP denies where the filter compared dates.
+- **Breaking:** a column type the adapter does not recognise (binary, json, a MySQL `SET`, ...) or an attribute whose type an `attribute` declaration replaces raises `Cerbos::ActiveRecord::UnmappedAttributeError` when a plan reads it, as an enum or serialized attribute does.
 - **Breaking:** a temporal column read without `timestamp()` and compared with a string (`R.attr.createdAt == "2024-01-01T00:00:00Z"`, `<`) raises `Cerbos::ActiveRecord::UnsupportedOperatorError`: CEL compares the RFC-3339 text the request carried, whose spelling the column does not keep.
 - **Breaking:** an `int()` compared with a whole number of 2^53 or more raises `Cerbos::ActiveRecord::UnsupportedOperatorError`: the plan carries it as a double, which cannot hold the int literal exactly.
 

@@ -35,7 +35,14 @@ module ConformanceStore
 
   def define_schema!
     ActiveRecord::Schema.verbose = false
+    store = Database::STORE
     ActiveRecord::Schema.define do
+      if store == "postgres"
+        drop_table :adversarial_resources, if_exists: true
+        execute "DROP TYPE IF EXISTS adversarial_status"
+        create_enum :adversarial_status, %w[published draft archived]
+      end
+
       create_table :adversarial_resources, id: false, force: true do |t|
         t.string :id, null: false, primary_key: true
         # Nullable: seeds j1, j2 and j3 each leave one of these NULL, a missing attribute (#488).
@@ -52,6 +59,27 @@ module ConformanceStore
         t.string :peer_id
         t.string :step_parent_id
         t.string :absent_string
+        # conformance/README.md, "Typed columns". A bare `float` is single precision on MySQL.
+        case store
+        when "postgres"
+          t.enum :a_status, enum_type: :adversarial_status
+          t.uuid :a_uuid
+          t.column :a_float, :real
+        when "sqlite"
+          t.string :a_status
+          t.string :a_uuid
+          # SQLite stores it in eight bytes, but the declared precision is single.
+          t.column :a_float, "float(24)"
+        else
+          t.column :a_status, "ENUM('published', 'draft', 'archived')"
+          t.string :a_uuid
+          t.float :a_float
+        end
+        t.string :an_object_id
+        t.column :a_char, "char(5)"
+        t.column :a_letter, "char(1)"
+        t.date :a_date
+        t.decimal :a_decimal, precision: 12, scale: 2
       end
 
       # The corpus's one real to-one relation (ADR 0005): `parent` and `parent.inner` are
@@ -137,7 +165,15 @@ module ConformanceStore
         created_at: ConformanceCorpus.derived(seed, "createdAt")&.then { |iso| Time.iso8601(iso) },
         updated_at: ConformanceCorpus.derived(seed, "updatedAt")&.then { |iso| Time.iso8601(iso) },
         peer_id: seed["peerSeedId"],
-        step_parent_id: seed["stepParentSeedId"] && "#{id}-step"
+        step_parent_id: seed["stepParentSeedId"] && "#{id}-step",
+        a_status: seed["aStatus"],
+        a_uuid: seed["aUuid"],
+        an_object_id: seed["anObjectId"],
+        a_float: seed["aFloat"],
+        a_char: seed["aChar"],
+        a_letter: seed["aLetter"],
+        a_date: seed["aDate"]&.then { |date| Date.iso8601(date) },
+        a_decimal: seed["aDecimal"]&.then { |decimal| BigDecimal(decimal.to_s) }
       )
 
       step_seed = seed["stepParentSeedId"] && ConformanceCorpus::SEEDS_BY_ID.fetch(seed["stepParentSeedId"])

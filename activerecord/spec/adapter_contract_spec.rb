@@ -423,8 +423,9 @@ RSpec.describe Cerbos::ActiveRecord do
     end
   end
 
-  # The database holds an enum's integer and a serialized attribute's encoded text, where the
-  # application sends the name and the decoded value. No ActiveRecord model in the corpus has one.
+  # The database holds an enum's integer, a serialized attribute's encoded text and a custom
+  # type's stored form, where the application sends the name, the decoded value and the cast
+  # one. No ActiveRecord model in the corpus has one.
   describe "attributes whose stored form is not the value the application sends" do
     def decorated(condition, attributes)
       described_class.query_plan_to_relation(
@@ -452,6 +453,16 @@ RSpec.describe Cerbos::ActiveRecord do
         decorated(expression("in", value("topic"), variable("tags")),
           "tags" => relation(:tags, member_field: "kind"))
       end.to raise_error(Cerbos::ActiveRecord::UnmappedAttributeError, /enum/)
+    end
+
+    it "raises for an attribute whose type the model replaces" do
+      expect { decorated(expression("eq", variable("c"), value("X")), "c" => field("code")) }
+        .to raise_error(Cerbos::ActiveRecord::UnmappedAttributeError, /custom-typed/)
+    end
+
+    it "raises for a column type it does not recognise" do
+      expect { decorated(expression("eq", variable("d"), value("x")), "d" => field("digest")) }
+        .to raise_error(Cerbos::ActiveRecord::UnmappedAttributeError, /does not recognise/)
     end
 
     it "raises for a column the table does not have" do

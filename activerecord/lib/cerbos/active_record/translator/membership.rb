@@ -231,7 +231,7 @@ module Cerbos
         # The CEL kind of a `member_field` relation's values, from its column type. Nil if the
         # type is not classified.
         def member_kind(scope)
-          kind_of_column_type(scope.model.columns_hash[scope.mapping.member_field.to_s]&.type)
+          kind_of_column_type(ColumnTypes.type(scope.model, scope.mapping.member_field))
         end
 
         # A constant whose CEL kind differs from the elements' can never equal one of them.

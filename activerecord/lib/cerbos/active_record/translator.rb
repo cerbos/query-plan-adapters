@@ -252,7 +252,7 @@ module Cerbos
 
       # @private
       def register_column_type(node, owner_model, column_name)
-        type = owner_model.columns_hash[column_name.to_s]&.type
+        type = ColumnTypes.type(owner_model, column_name)
         @column_types[node] = type if type
         node
       end
