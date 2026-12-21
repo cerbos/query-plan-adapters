@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Breaking:** a single-precision `float` column is compared only against constants a float holds
+  exactly (`0.5`, `3`); `R.attr.aFloat > 0.1`, arithmetic over it and a comparison with a double
+  column now throw `UnsupportedPlanShapeException`. `!= 0.1` returned the row holding `0.1f`, which
+  CEL reads as `0.1`.
+- **Breaking:** a fixed-width `char(n)` column now throws `UnmappedAttributeException`. PostgreSQL
+  and H2 ignored its trailing spaces, so `== "ab"` returned a row holding `"ab   "`.
+- Fixed: a one-character `char()` column is compared byte for byte, like `varchar`; it followed the
+  database collation, ordering case-insensitively on MySQL.
 - **Breaking:** a string constant holding a NUL character (`R.attr.aString == "a\u0000x"`, or one in
   an `in` list) now throws `UnsupportedPlanShapeException` on every database. PostgreSQL text cannot
   hold one, so the query failed there.

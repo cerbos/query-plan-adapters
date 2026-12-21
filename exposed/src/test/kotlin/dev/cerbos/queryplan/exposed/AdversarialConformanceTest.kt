@@ -68,6 +68,14 @@ class AdversarialConformanceTest {
         val parentSeedId: String?,
         val peerSeedId: String? = null,
         val stepParentSeedId: String? = null,
+        val aStatus: String? = null,
+        val aUuid: String? = null,
+        val anObjectId: String? = null,
+        val aFloat: Float? = null,
+        val aChar: String? = null,
+        val aLetter: String? = null,
+        val aDate: String? = null,
+        val aDecimal: java.math.BigDecimal? = null,
     )
 
     /** One seed's `derived-fields.json` entry. */
@@ -118,6 +126,9 @@ class AdversarialConformanceTest {
             ).derived
             testStore = TestStore.open()
             transaction(testStore!!.database) {
+                if (TestStore.selected() == "postgres") {
+                    exec("CREATE TYPE $STATUS_PG_TYPE AS ENUM ('published', 'draft', 'archived')")
+                }
                 SchemaUtils.create(tables = ADVERSARIAL_TABLES.toTypedArray())
             }
             seed()
@@ -176,6 +187,14 @@ class AdversarialConformanceTest {
                     it[scope] = d.scope
                     it[createdAt] = d.createdAt?.let(Instant::parse)
                     it[updatedAt] = d.updatedAt?.let(Instant::parse)
+                    it[aStatus] = s.aStatus?.let { v -> Status.entries.first { it.value == v } }
+                    it[aUuid] = s.aUuid?.let(java.util.UUID::fromString)
+                    it[anObjectId] = s.anObjectId
+                    it[aFloat] = s.aFloat
+                    it[aChar] = s.aChar
+                    it[aLetter] = s.aLetter?.single()
+                    it[aDate] = s.aDate?.let(java.time.LocalDate::parse)
+                    it[aDecimal] = s.aDecimal
                 }
                 s.stepParentSeedId?.let { step ->
                     val stepSeed = byId[step] ?: error("seeds.json: \"${s.id}\" names step parent \"$step\", not a seed id")
