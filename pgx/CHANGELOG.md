@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Added `ValueUUID`, `ValueEnum`, `ValueChar`, `ValueDate` and `ValueFloat`. A comparison on a
+  `uuid`, `date` or native enum column failed the query with `operator does not exist: uuid =
+  text`, and so did a principal id that is not a UUID, such as a service account name. Declared,
+  these columns compare as the text the application sends: `!= P.id` with a non-UUID id allows
+  the row, and an upper-case UUID matches nothing. Equality with a canonical UUID or date constant
+  still reads the column's own type, so it can use the index.
+- Fixed an over-grant: `code == "ab"` matched a `char(5)` holding `"ab   "`, since PostgreSQL's
+  char comparison ignores trailing spaces. Declare such columns `ValueChar`.
+- `ValueFloat` declares a `real` column. PostgreSQL widens `0.1f` to `0.10000000149011612` where
+  the application sends `0.1`, so it is compared only with a constant a float holds exactly, or
+  another `ValueFloat` column; arithmetic and `string()` over it are refused.
+- Added `CheckColumns`, which reads the type of every column a `MapperMap` maps and refuses one the
+  adapter does not compare exactly for its declared `ValueType`, such as an undeclared `char(n)`,
+  `real`, `json` or array column. Call it at startup.
+
 - **Breaking:** `Translate` now rejects negative placeholder offsets, offsets that overflow `int`
   when numbering arguments, and `WithNullRepresentation` values other than `NullOmitted` or `NullExplicit`.
 

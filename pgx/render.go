@@ -6,6 +6,7 @@ package cerbospgx
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -68,10 +69,14 @@ func (f fragment) number(offset int) string {
 }
 
 func (r *renderer) bind(v any) {
+	r.bindAs(v, pgTypeSuffix(v))
+}
+
+func (r *renderer) bindAs(v any, suffix string) {
 	r.args = append(r.args, v)
 	r.segments = append(r.segments, r.sb.String())
 	r.sb.Reset()
-	r.sb.WriteString(pgTypeSuffix(v))
+	r.sb.WriteString(suffix)
 }
 
 // pgTypeSuffix pins the SQL type of a bound parameter.
@@ -134,10 +139,96 @@ func (r *renderer) list(xs []queryplan.Expr, sep string) error {
 }
 
 func (r *renderer) writeColumn(c queryplan.Column) {
+	switch c.Type {
+	case queryplan.ValueUUID, queryplan.ValueEnum:
+		r.writeColumnName(c)
+		r.str("::text")
+	case queryplan.ValueChar:
+		// A cast to text drops char(n)'s padding; the output function keeps it, as the driver does.
+		r.str("textin(bpcharout(")
+		r.writeColumnName(c)
+		r.str("))")
+	case queryplan.ValueDate:
+		r.str("to_char(")
+		r.writeColumnName(c)
+		r.str(", 'YYYY-MM-DD')")
+	default:
+		r.writeColumnName(c)
+	}
+}
+
+func (r *renderer) writeColumnName(c queryplan.Column) {
 	if c.Qualifier != "" {
 		r.str(quoteIdent(c.Qualifier), ".")
 	}
 	r.str(quoteIdent(c.Name))
+}
+
+var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// nativeOperand returns the PostgreSQL type a string constant can be compared with column c as,
+// so the comparison reads the column itself and can use its index. It does so only where the
+// constant is the column type's own text spelling, so the answer is the text comparison's.
+func nativeOperand(c, v queryplan.Expr) (queryplan.Column, string, bool) {
+	col, ok := c.(queryplan.Column)
+	if !ok {
+		return queryplan.Column{}, "", false
+	}
+	lit, ok := v.(queryplan.Lit)
+	if !ok {
+		return queryplan.Column{}, "", false
+	}
+	s, ok := lit.V.(string)
+	if !ok {
+		return queryplan.Column{}, "", false
+	}
+	switch col.Type {
+	case queryplan.ValueUUID:
+		if canonicalUUID.MatchString(s) {
+			return col, "::uuid", true
+		}
+	case queryplan.ValueDate:
+		if d, err := time.Parse(time.DateOnly, s); err == nil && d.Format(time.DateOnly) == s && d.Year() >= 1 {
+			return col, "::date", true
+		}
+	default:
+	}
+	return queryplan.Column{}, "", false
+}
+
+// writeNativeEquality writes an equality or membership test against the column's own type when
+// every constant is that type's text spelling, reporting false when it does not apply.
+func (r *renderer) writeNativeEquality(op string, x queryplan.Expr, vs []queryplan.Expr) (bool, error) {
+	var col queryplan.Column
+	suffix := ""
+	constants := make([]any, 0, len(vs))
+	for _, v := range vs {
+		c, s, ok := nativeOperand(x, v)
+		if !ok {
+			return false, nil
+		}
+		col, suffix = c, s
+		if lit, ok := v.(queryplan.Lit); ok {
+			constants = append(constants, lit.V)
+		}
+	}
+	return true, r.paren(func() error {
+		r.writeColumnName(col)
+		r.str(" ", op, " ")
+		if op == "IN" {
+			r.str("(")
+		}
+		for i, v := range constants {
+			if i > 0 {
+				r.str(", ")
+			}
+			r.bindAs(v, suffix)
+		}
+		if op == "IN" {
+			r.str(")")
+		}
+		return nil
+	})
 }
 
 // write emits one expression node. A single type switch over the tree is clearer here than
@@ -177,6 +268,15 @@ func (r *renderer) write(e queryplan.Expr) error {
 		op, err := symbol(cmpSymbols, "comparison", t.Op)
 		if err != nil {
 			return err
+		}
+		if t.Op == queryplan.OpEq || t.Op == queryplan.OpNe {
+			l, r2 := t.L, t.R
+			if _, ok := l.(queryplan.Lit); ok {
+				l, r2 = r2, l
+			}
+			if done, err := r.writeNativeEquality(op, l, []queryplan.Expr{r2}); done || err != nil {
+				return err
+			}
 		}
 		if t.Op != queryplan.OpEq && t.Op != queryplan.OpNe && (isText(t.L) || isText(t.R)) {
 			return r.paren(func() error {
@@ -250,6 +350,11 @@ func (r *renderer) write(e queryplan.Expr) error {
 		return r.writeBinary("IS NOT DISTINCT FROM", t.L, t.R)
 
 	case queryplan.InList:
+		if len(t.Vs) > 0 {
+			if done, err := r.writeNativeEquality("IN", t.X, t.Vs); done || err != nil {
+				return err
+			}
+		}
 		return r.paren(func() error {
 			if err := r.write(t.X); err != nil {
 				return err
@@ -301,7 +406,7 @@ func isText(e queryplan.Expr) bool {
 		_, ok := t.V.(string)
 		return ok
 	case queryplan.Column:
-		return t.Type == queryplan.ValueString
+		return t.Type.IsString()
 	case queryplan.Concat:
 		return true
 	case queryplan.Subquery:

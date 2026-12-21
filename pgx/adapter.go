@@ -47,6 +47,8 @@ type (
 	// NullConvention declares one attribute's NULL representation, overriding
 	// NullRepresentation for that attribute.
 	NullConvention = queryplan.NullConvention
+	// ValueType declares how a column's value is stored.
+	ValueType = queryplan.ValueType
 )
 
 // Value types.
@@ -56,6 +58,11 @@ const (
 	ValueBool      = queryplan.ValueBool
 	ValueString    = queryplan.ValueString
 	ValueNumber    = queryplan.ValueNumber
+	ValueUUID      = queryplan.ValueUUID
+	ValueEnum      = queryplan.ValueEnum
+	ValueChar      = queryplan.ValueChar
+	ValueDate      = queryplan.ValueDate
+	ValueFloat     = queryplan.ValueFloat
 )
 
 // Restriction comparisons, for Relation.SubqueryFilter and Hop.SubqueryFilter.

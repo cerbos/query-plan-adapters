@@ -61,6 +61,14 @@ type Seed struct {
 	ABoolList        []*bool    `json:"aBoolList"`
 	ANumber          *int       `json:"aNumber"`
 	ABool            *bool      `json:"aBool"`
+	AStatus          *string    `json:"aStatus"`
+	AUUID            *string    `json:"aUuid"`      //nolint:tagliatelle // The corpus spells it aUuid.
+	AnObjectID       *string    `json:"anObjectId"` //nolint:tagliatelle // The corpus spells it anObjectId.
+	AFloat           *float64   `json:"aFloat"`
+	AChar            *string    `json:"aChar"`
+	ALetter          *string    `json:"aLetter"`
+	ADate            *string    `json:"aDate"`
+	ADecimal         *float64   `json:"aDecimal"`
 	// Requires names the store capabilities the row needs; a store that lacks one cannot hold it.
 	Requires []string `json:"requires"`
 }

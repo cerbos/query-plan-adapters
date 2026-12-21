@@ -137,7 +137,37 @@ const (
 	ValueString
 	// ValueNumber declares a numeric column, preventing SQL coercion in string operators.
 	ValueNumber
+	// ValueUUID marks a uuid column the application sends as the store's text spelling of it, the
+	// lower-case canonical form on PostgreSQL. It is a string to CEL, so it is compared as its
+	// text: a constant that is not a canonical UUID, such as a service account's principal id,
+	// matches nothing rather than failing the query, and an upper-case one matches nothing as CEL
+	// says.
+	ValueUUID
+	// ValueEnum marks a native enum column the application sends as its label. It is compared as
+	// the label's text, ordered by code point rather than by the enum's declaration order.
+	ValueEnum
+	// ValueChar marks a fixed-width, blank-padded char(n) column the application sends as the
+	// padded value the driver returns. It is compared with its padding, as CEL compares the sent
+	// string, where PostgreSQL's own char comparison ignores trailing spaces.
+	ValueChar
+	// ValueDate marks a date column the application sends as an ISO 8601 "YYYY-MM-DD" string.
+	ValueDate
+	// ValueFloat marks a single-precision float column the application sends as the shortest
+	// decimal that reads back as the stored value, 0.1 for 0.1f. The store widens it to a double,
+	// 0.10000000149011612, so it is compared only with a constant a float holds exactly or with
+	// another ValueFloat column, and arithmetic or string() over it is refused.
+	ValueFloat
 )
+
+// IsString reports whether a column of this type is a string to CEL.
+func (t ValueType) IsString() bool {
+	switch t {
+	case ValueString, ValueUUID, ValueEnum, ValueChar, ValueDate:
+		return true
+	default:
+		return false
+	}
+}
 
 // NullConvention declares, for one attribute, that its column can be SQL NULL and how the caller
 // represents that NULL in the attributes it sends to check().
