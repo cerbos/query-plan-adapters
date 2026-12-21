@@ -19,9 +19,12 @@ do.
    The harness covers conformance cases only: an adapter fix that passes it can still fail the unit,
    typecheck or example jobs in CI.
 4. **The example**, if the adapter's public API or `demo/` changed: `demo/scripts/run-example.sh <adapter>`.
-5. **Try to make it fail.** For a translation fix, revert the fix and rerun the case it adds: the
+5. **Column types.** If the change reads a field's type or adds a mapping, run the `column/*` cases
+   on every leg, and check a column type the harness does not store is refused at mapping rather
+   than translated as text or a double.
+6. **Try to make it fail.** For a translation fix, revert the fix and rerun the case it adds: the
    case must fail without it. For a new refusal, show the refusal type and message.
-6. **Changelog.** Shipped code under an adapter changed: a line under `## Unreleased` in its
+7. **Changelog.** Shipped code under an adapter changed: a line under `## Unreleased` in its
    `CHANGELOG.md`, or the PR carries the `no-changelog` label.
 
 Never edit a golden, a case's expected rows or a ledger entry to turn a check green. A ledger entry

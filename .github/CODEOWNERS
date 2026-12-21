@@ -12,6 +12,9 @@
 /conformance/generator/             @alexolivier
 /conformance/resources.json         @alexolivier
 /conformance/seeds.json             @alexolivier
+/conformance/derived-fields.json    @alexolivier
+/conformance/mutation/              @alexolivier
+/conformance/domains/               @alexolivier
 /conformance/pdp-versions.json      @alexolivier
 **/conformance-ledger.json          @alexolivier
 /tools/release/                     @alexolivier

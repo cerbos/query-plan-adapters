@@ -13,6 +13,11 @@ was possible is an under-grant: worth reporting, never Important on its own.
   a real store or planner limit, not a failing case parked to turn CI green.
 - When null handling, `in`, negation or string ordering changes, check the explicit and omitted
   null conventions and every store leg: past over-grants hid there.
+- When a translation compares a mapped field, ask what column type the field can be: enum, uuid,
+  ObjectId, single-precision float, char(n), date, decimal. A store compares those by its own rules
+  (case, padding, declaration order, widening), so a translation proven on text and doubles can
+  over-grant on them. An unrecognised type must be refused at mapping, and a recognised one needs a
+  `column/*` case (conformance/README.md, "Typed columns").
 - Skip lockfiles, generated code (`conformance/golden/`, `_planner_operators.*`) and anything CI
   already checks.
 - Style and naming are a Nit. Report five at most.
