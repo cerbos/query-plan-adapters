@@ -65,7 +65,7 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.20.4",
-    "better-sqlite3": "^12.0.0",
+    "better-sqlite3": "^13.0.0",
     "drizzle-orm": "^0.45.0",
     "jest": "^30.5.2",
     "mysql2": "^3.23.3",
