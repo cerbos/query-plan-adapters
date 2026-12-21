@@ -53,7 +53,9 @@
     "o1",
     "o2",
     "o3",
-    "o4"
+    "o4",
+    "t1",
+    "t2"
   ],
   "degenerateReason": null,
   "id": "arithmetic/multiply/negative-multiplier",

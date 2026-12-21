@@ -1,0 +1,52 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "b1",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/not-equals/object-id-principal-id",
+  "intent": "An ObjectId attribute not equal to the principal id, which is not an ObjectId.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.anObjectId"
+          },
+          {
+            "value": "u1"
+          }
+        ],
+        "operator": "ne"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/not-equals/object-id-principal-id",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.anObjectId != P.id"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Parsing \"u1\" into an ObjectId throws and fails the query; CEL allows every row with an ObjectId."
+}

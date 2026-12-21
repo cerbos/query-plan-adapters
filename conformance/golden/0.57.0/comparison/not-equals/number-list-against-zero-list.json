@@ -55,7 +55,9 @@
     "n1",
     "o2",
     "o3",
-    "o4"
+    "o4",
+    "t1",
+    "t2"
   ],
   "degenerateReason": null,
   "id": "comparison/not-equals/number-list-against-zero-list",

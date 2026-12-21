@@ -1,0 +1,49 @@
+{
+  "allowed": [
+    "a3",
+    "b1",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/less-than/enum-declaration-order",
+  "intent": "An enum attribute ordered against a member, declared in the order published, draft, archived.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aStatus"
+          },
+          {
+            "value": "draft"
+          }
+        ],
+        "operator": "lt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/less-than/enum-declaration-order",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aStatus < \"draft\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A native enum orders by declaration, so published sorts before draft; CEL orders the strings by code point, so archived does."
+}

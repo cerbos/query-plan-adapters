@@ -57,7 +57,9 @@
     "o1",
     "o2",
     "o3",
-    "o4"
+    "o4",
+    "t1",
+    "t2"
   ],
   "degenerateReason": "Every seed sends tagNames, empty or not, so CEL allows every seed. A store that does not index an empty list denies those rows.",
   "id": "null/has/flat-list-empty",

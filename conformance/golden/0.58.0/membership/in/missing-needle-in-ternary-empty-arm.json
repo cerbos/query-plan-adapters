@@ -50,7 +50,9 @@
     "o1",
     "o2",
     "o3",
-    "o4"
+    "o4",
+    "t1",
+    "t2"
   ],
   "degenerateReason": null,
   "id": "membership/in/missing-needle-in-ternary-empty-arm",

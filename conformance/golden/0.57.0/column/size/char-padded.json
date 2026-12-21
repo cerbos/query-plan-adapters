@@ -1,0 +1,76 @@
+{
+  "allowed": [
+    "a2",
+    "a5",
+    "b3"
+  ],
+  "degenerateReason": null,
+  "id": "column/size/char-padded",
+  "intent": "The size of a char(5) attribute below 5, or a negative aNumber.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.aChar"
+                      }
+                    ],
+                    "operator": "size"
+                  }
+                },
+                {
+                  "value": 5
+                }
+              ],
+              "operator": "lt"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aNumber"
+                },
+                {
+                  "value": 0
+                }
+              ],
+              "operator": "lt"
+            }
+          }
+        ],
+        "operator": "or"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/size/char-padded",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "size(R.attr.aChar) < 5 || R.attr.aNumber < 0"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "PostgreSQL length() of a char ignores trailing spaces and gives 2 for t2; CEL counts all five characters."
+}

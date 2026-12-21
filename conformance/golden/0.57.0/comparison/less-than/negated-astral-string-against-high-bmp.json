@@ -27,7 +27,8 @@
     "o1",
     "o2",
     "o3",
-    "o4"
+    "o4",
+    "t2"
   ],
   "degenerateReason": null,
   "id": "comparison/less-than/negated-astral-string-against-high-bmp",

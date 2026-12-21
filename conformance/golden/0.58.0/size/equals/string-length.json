@@ -2,7 +2,8 @@
   "allowed": [
     "a6",
     "b4",
-    "d2"
+    "d2",
+    "t2"
   ],
   "degenerateReason": null,
   "id": "size/equals/string-length",

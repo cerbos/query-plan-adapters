@@ -47,7 +47,9 @@
     "m2",
     "n1",
     "o2",
-    "o3"
+    "o3",
+    "t1",
+    "t2"
   ],
   "degenerateReason": null,
   "id": "collection/all/body-reads-to-one-relation-only",

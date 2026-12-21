@@ -1,0 +1,50 @@
+{
+  "allowed": [
+    "a2",
+    "a4",
+    "a5",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/greater-than/float-inexact",
+  "intent": "A single-precision float attribute greater than 0.1.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aFloat"
+          },
+          {
+            "value": 0.1
+          }
+        ],
+        "operator": "gt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/greater-than/float-inexact",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aFloat > 0.1"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The widened float 0.100000001490116 is greater than 0.1, so a3 is returned."
+}

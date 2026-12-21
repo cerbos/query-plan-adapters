@@ -2235,6 +2235,474 @@ resourcePolicy:
       condition:
         match:
           expr: 'R.attr.tagNames.all(t, "x" in (R.attr.aNumber <= 1 ? ["a", "x"] : []))'
+    # column/equals/enum
+    - actions:
+        - column/equals/enum
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aStatus == "draft"
+    # column/not-equals/enum
+    - actions:
+        - column/not-equals/enum
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aStatus != "draft"
+    # column/in/enum
+    - actions:
+        - column/in/enum
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aStatus in ["draft", "archived"]
+    # column/in/enum-negated
+    - actions:
+        - column/in/enum-negated
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.aStatus in ["draft", "archived"])'
+    # column/not-equals/enum-value-outside-type
+    - actions:
+        - column/not-equals/enum-value-outside-type
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aStatus != "deleted"
+    # column/equals/enum-case
+    - actions:
+        - column/equals/enum-case
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aStatus == "DRAFT" || R.attr.aNumber < 0
+    # column/less-than/enum-declaration-order
+    - actions:
+        - column/less-than/enum-declaration-order
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aStatus < "draft"
+    # column/equals/uuid
+    - actions:
+        - column/equals/uuid
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aUuid == "0f8b3c1e-5a2d-4c3b-9e7f-1a2b3c4d5e6f"
+    # column/not-equals/uuid
+    - actions:
+        - column/not-equals/uuid
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aUuid != "0f8b3c1e-5a2d-4c3b-9e7f-1a2b3c4d5e6f"
+    # column/in/uuid-negated
+    - actions:
+        - column/in/uuid-negated
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.aUuid in ["0f8b3c1e-5a2d-4c3b-9e7f-1a2b3c4d5e6f", "b0c1d2e3-f405-4617-8829-3a4b5c6d7e8f"])'
+    # column/equals/uuid-upper-case
+    - actions:
+        - column/equals/uuid-upper-case
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aUuid == "0F8B3C1E-5A2D-4C3B-9E7F-1A2B3C4D5E6F" || R.attr.aNumber < 0
+    # column/less-than/uuid-upper-case
+    - actions:
+        - column/less-than/uuid-upper-case
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aUuid < "C0000000-0000-4000-8000-000000000000"
+    # column/not-equals/uuid-principal-id
+    - actions:
+        - column/not-equals/uuid-principal-id
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aUuid != P.id
+    # column/equals/object-id
+    - actions:
+        - column/equals/object-id
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.anObjectId == "5f1e2d3c4b5a69788796a5b4"
+    # column/not-equals/object-id
+    - actions:
+        - column/not-equals/object-id
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.anObjectId != "5f1e2d3c4b5a69788796a5b4"
+    # column/in/object-id-negated
+    - actions:
+        - column/in/object-id-negated
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.anObjectId in ["5f1e2d3c4b5a69788796a5b4", "64b7f0c2a1e3d4f5a6b7c8d9"])'
+    # column/equals/object-id-upper-case
+    - actions:
+        - column/equals/object-id-upper-case
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.anObjectId == "5F1E2D3C4B5A69788796A5B4" || R.attr.aNumber < 0
+    # column/not-equals/object-id-principal-id
+    - actions:
+        - column/not-equals/object-id-principal-id
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.anObjectId != P.id
+    # column/equals/object-id-field-to-string-field
+    - actions:
+        - column/equals/object-id-field-to-string-field
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.anObjectId == R.attr.aString
+    # column/not-equals/object-id-field-to-string-field
+    - actions:
+        - column/not-equals/object-id-field-to-string-field
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.anObjectId != R.attr.aString
+    # column/not-equals/object-id-in-ternary
+    - actions:
+        - column/not-equals/object-id-in-ternary
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '(R.attr.aBool ? R.attr.anObjectId : "none") != "5f1e2d3c4b5a69788796a5b4"'
+    # column/equals/float-exact
+    - actions:
+        - column/equals/float-exact
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aFloat == 0.5
+    # column/equals/float-inexact
+    - actions:
+        - column/equals/float-inexact
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aFloat == 0.1
+    # column/not-equals/float-inexact
+    - actions:
+        - column/not-equals/float-inexact
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aFloat != 0.1
+    # column/greater-than/float-inexact
+    - actions:
+        - column/greater-than/float-inexact
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aFloat > 0.1
+    # column/less-or-equal/float-inexact
+    - actions:
+        - column/less-or-equal/float-inexact
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aFloat <= 0.2
+    # column/in/float-inexact-negated
+    - actions:
+        - column/in/float-inexact-negated
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.aFloat in [0.1, 0.5])'
+    # column/not-equals/float-to-double-field
+    - actions:
+        - column/not-equals/float-to-double-field
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aFloat != R.attr.aDouble
+    # column/equals/char
+    - actions:
+        - column/equals/char
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aChar == "abcde"
+    # column/equals/char-case-sensitive
+    - actions:
+        - column/equals/char-case-sensitive
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aChar == "ABCDE"
+    # column/equals/char-without-padding
+    - actions:
+        - column/equals/char-without-padding
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aChar == "ab" || R.attr.aNumber < 0
+    # column/not-equals/char-without-padding
+    - actions:
+        - column/not-equals/char-without-padding
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aChar != "ab"
+    # column/equals/char-with-padding
+    - actions:
+        - column/equals/char-with-padding
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aChar == "ab   "
+    # column/size/char-padded
+    - actions:
+        - column/size/char-padded
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: size(R.attr.aChar) < 5 || R.attr.aNumber < 0
+    # column/ends-with/char-padded
+    - actions:
+        - column/ends-with/char-padded
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aChar.endsWith(" ")
+    # column/equals/letter
+    - actions:
+        - column/equals/letter
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aLetter == "a"
+    # column/not-equals/letter
+    - actions:
+        - column/not-equals/letter
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aLetter != "a"
+    # column/in/letter-negated
+    - actions:
+        - column/in/letter-negated
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.aLetter in ["a", "b"])'
+    # column/not-equals/letter-two-characters
+    - actions:
+        - column/not-equals/letter-two-characters
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aLetter != "ab"
+    # column/less-than/letter-code-point
+    - actions:
+        - column/less-than/letter-code-point
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aLetter < "a"
+    # column/equals/date
+    - actions:
+        - column/equals/date
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDate == "2024-01-05"
+    # column/less-than/date
+    - actions:
+        - column/less-than/date
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDate < "2024-01-10"
+    # column/equals/date-non-canonical
+    - actions:
+        - column/equals/date-non-canonical
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDate == "2024-1-5" || R.attr.aNumber < 0
+    # column/not-equals/date-non-canonical
+    - actions:
+        - column/not-equals/date-non-canonical
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDate != "2024-1-5"
+    # column/greater-than/date-non-canonical
+    - actions:
+        - column/greater-than/date-non-canonical
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDate > "2024-1-5"
+    # column/equals/date-as-timestamp
+    - actions:
+        - column/equals/date-as-timestamp
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDate == "2024-01-05T00:00:00Z" || R.attr.aNumber < 0
+    # column/starts-with/date
+    - actions:
+        - column/starts-with/date
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDate.startsWith("2024-01")
+    # column/equals/decimal
+    - actions:
+        - column/equals/decimal
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDecimal == 1.5
+    # column/greater-than/decimal
+    - actions:
+        - column/greater-than/decimal
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDecimal > 1.4
+    # column/in/decimal-negated
+    - actions:
+        - column/in/decimal-negated
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.aDecimal in [1.5, 0])'
+    # column/equals/decimal-against-string
+    - actions:
+        - column/equals/decimal-against-string
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDecimal == "1.5" || R.attr.aNumber < 0
+    # column/not-equals/decimal-against-string
+    - actions:
+        - column/not-equals/decimal-against-string
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aDecimal != "1.5"
     # comparison/equals/field-to-field
     - actions:
         - comparison/equals/field-to-field
@@ -3186,6 +3654,24 @@ resourcePolicy:
       condition:
         match:
           expr: '(!("inner" in R.attr.parent)) ? ((R.attr.aBoolList[0] != false) ? (R.attr.parent.aBool == R.attr.parent.aBool) : (int(R.attr.aNumber) % (int(R.attr.aNumber) - 5) == 1)) : ((R.attr.parent.inner.aBool == R.attr.parent.aBool) || (size(R.attr.mainCategory.subCategories) >= 1.5))'
+    # conditional/ternary/non-boolean-condition
+    - actions:
+        - conditional/ternary/non-boolean-condition
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '(R.attr.aNumber ? R.attr.aString : "x") == "x" || R.attr.aNumber < 0'
+    # conditional/ternary/non-boolean-condition-boolean-branches
+    - actions:
+        - conditional/ternary/non-boolean-condition-boolean-branches
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '(R.attr.aNumber ? R.attr.aBool : !R.attr.aBool) || R.attr.aNumber < 0'
     # conditional/ternary/on-both-sides
     - actions:
         - conditional/ternary/on-both-sides

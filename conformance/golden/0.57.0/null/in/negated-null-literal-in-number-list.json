@@ -54,7 +54,9 @@
     "n1",
     "o1",
     "o2",
-    "o3"
+    "o3",
+    "t1",
+    "t2"
   ],
   "degenerateReason": null,
   "id": "null/in/negated-null-literal-in-number-list",

@@ -1,0 +1,58 @@
+{
+  "allowed": [
+    "a2",
+    "a5"
+  ],
+  "degenerateReason": null,
+  "id": "column/in/enum-negated",
+  "intent": "An enum attribute not in a list of its members.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aStatus"
+                },
+                {
+                  "value": [
+                    "draft",
+                    "archived"
+                  ]
+                }
+              ],
+              "operator": "in"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/in/enum-negated",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(R.attr.aStatus in [\"draft\", \"archived\"])"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Dropping constants the translator judges incomparable leaves NOT IN () or NOT FALSE, which returns the draft and archived rows."
+}

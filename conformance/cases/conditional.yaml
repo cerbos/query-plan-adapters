@@ -192,6 +192,20 @@ cases:
   condition:
     match:
       expr: '(!("inner" in R.attr.parent)) ? ((R.attr.aBoolList[0] != false) ? (R.attr.parent.aBool == R.attr.parent.aBool) : (int(R.attr.aNumber) % (int(R.attr.aNumber) - 5) == 1)) : ((R.attr.parent.inner.aBool == R.attr.parent.aBool) || (size(R.attr.mainCategory.subCategories) >= 1.5))'
+- id: 'conditional/ternary/non-boolean-condition'
+  tier: adversarial
+  intent: 'A ternary whose condition is a number attribute, compared with its else branch, or a negative aNumber.'
+  trap: 'A number condition is a CEL type error that denies the row; lowering the error to FALSE takes the else arm, "x" == "x", and returns every row.'
+  condition:
+    match:
+      expr: '(R.attr.aNumber ? R.attr.aString : "x") == "x" || R.attr.aNumber < 0'
+- id: 'conditional/ternary/non-boolean-condition-boolean-branches'
+  tier: adversarial
+  intent: 'A boolean-valued ternary whose condition is a number attribute, or a negative aNumber.'
+  trap: 'Lowering the type error to FALSE takes the else arm, so every aBool=false row is returned.'
+  condition:
+    match:
+      expr: '(R.attr.aNumber ? R.attr.aBool : !R.attr.aBool) || R.attr.aNumber < 0'
 - id: 'conditional/ternary/on-both-sides'
   tier: extended
   intent: Ternaries on both sides of a comparison.

@@ -1,0 +1,48 @@
+{
+  "allowed": [
+    "a1",
+    "a4"
+  ],
+  "degenerateReason": null,
+  "id": "column/starts-with/date",
+  "intent": "A date attribute starting with a year and month.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aDate"
+          },
+          {
+            "value": "2024-01"
+          }
+        ],
+        "operator": "startsWith"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/starts-with/date",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aDate.startsWith(\"2024-01\")"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "extended",
+  "trap": "LIKE over the date cast to text depends on DateStyle; under SQL, DMY a1 reads 05/01/2024."
+}

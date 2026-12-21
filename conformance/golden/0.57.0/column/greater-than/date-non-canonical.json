@@ -1,0 +1,47 @@
+{
+  "allowed": [
+    "a5"
+  ],
+  "degenerateReason": null,
+  "id": "column/greater-than/date-non-canonical",
+  "intent": "A date attribute after \"2024-1-5\" in string order, which only 9999-12-31 is.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aDate"
+          },
+          {
+            "value": "2024-1-5"
+          }
+        ],
+        "operator": "gt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/greater-than/date-non-canonical",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aDate > \"2024-1-5\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A date column parses the constant as 5 January and returns a2 and a4."
+}

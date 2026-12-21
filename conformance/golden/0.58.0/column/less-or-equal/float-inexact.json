@@ -1,0 +1,50 @@
+{
+  "allowed": [
+    "a1",
+    "a3",
+    "a5",
+    "b1"
+  ],
+  "degenerateReason": null,
+  "id": "column/less-or-equal/float-inexact",
+  "intent": "A single-precision float attribute at most 0.2, which a float holds as 0.200000002980232.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aFloat"
+          },
+          {
+            "value": 0.2
+          }
+        ],
+        "operator": "le"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/less-or-equal/float-inexact",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aFloat <= 0.2"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The widened float is greater than 0.2, so a5 is lost."
+}

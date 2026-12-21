@@ -1,0 +1,51 @@
+{
+  "allowed": [
+    "a2",
+    "a3",
+    "a4",
+    "b1",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/not-equals/uuid",
+  "intent": "A uuid attribute not equal to a lower-case uuid.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aUuid"
+          },
+          {
+            "value": "0f8b3c1e-5a2d-4c3b-9e7f-1a2b3c4d5e6f"
+          }
+        ],
+        "operator": "ne"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/not-equals/uuid",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aUuid != \"0f8b3c1e-5a2d-4c3b-9e7f-1a2b3c4d5e6f\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "core",
+  "trap": "Treating a UUID field as a CEL type mismatch folds != to true, which returns the excluded row."
+}

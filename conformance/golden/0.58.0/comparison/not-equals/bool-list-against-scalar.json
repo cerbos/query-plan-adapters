@@ -57,7 +57,9 @@
     "o1",
     "o2",
     "o3",
-    "o4"
+    "o4",
+    "t1",
+    "t2"
   ],
   "degenerateReason": "A list, or an explicit null, is never equal to true, so CEL allows every seed. A store that matches an array by any element denies lists holding true.",
   "id": "comparison/not-equals/bool-list-against-scalar",

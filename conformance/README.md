@@ -62,6 +62,7 @@ collection/exists/negated
   - `relation` (the to-one `parent` and the `mainCategory` join chain)
   - `principal` (macros over `P.attr.*`), `identifier` (`R.id`)
   - `type-mismatch`, `composition` (several rules for one action)
+  - `column` (an attribute stored in a typed column; see "Typed columns")
 - **operator** is the defining CEL operator, spelled out: `equals`, `greater-or-equal`, `starts-with`,
   `exists-one`, `has-intersection`, and so on.
 - **variant** describes the shape: `value-first`, `negated`, `field-to-field`, `null-element`,
@@ -260,7 +261,7 @@ schedule. The seed and the PDP pins fix the run: the same seed gives the same ca
   code point either side, its padded, case and truncated variants, `_` and `%` in place of its first
   or last character, and on `aString` a NUL after it; for an int, one either side; for a double, a
   step in its fifteenth significant digit either side, 0.5 either side, and its negation; for a
-  timestamp, a millisecond and a second either side. Row `i` takes value `i` of each attribute's
+  timestamp, a millisecond and a second either side, inside years 1 to 9999. Row `i` takes value `i` of each attribute's
   list, so a value lands in a row when no attribute has more than N. Doubles stop at fifteen digits
   because Prisma writes no more (a finer value is stored rounded and reads as an over-grant), and
   timestamps at milliseconds for the reason in "Mapping hazards".
@@ -430,6 +431,39 @@ seed its store, fails closed: name the setting in that README and move on.
   Where a harness reads them, `ADAPTER_TEST_MYSQL_COLLATION` and `ADAPTER_TEST_POSTGRES_INITDB_ARGS`
   override a leg's store. The `string/*/case-sensitive`, soft-hyphen and
   `comparison/*/string-code-point-order` cases witness this.
+
+## Typed columns
+
+CEL sees a string or a number. The store sees an enum, a uuid, an ObjectId, a float or a char, and
+compares them by its own rules: a uuid column ignores case, a char column ignores trailing spaces,
+an enum orders by declaration, a float column widens to a double. A translation that is right for
+text and doubles can return rows the PDP denies on these, so eight attributes are stored in typed
+columns and the `column/*` cases read them. Each is optional on a seed (an absent one is a NULL
+column, a missing attribute) and none sits on the to-one relations.
+
+| Attribute | Column | Values | A store without the type |
+|---|---|---|---|
+| `aStatus` | a native enum declared in the order `published`, `draft`, `archived` (PostgreSQL `CREATE TYPE`, MySQL `ENUM`, `@Enumerated(STRING)`, an ORM enum whose member names differ from the values where the language has one) | `published`, `draft`, `archived` | text |
+| `aUuid` | `uuid` (SQL Server `uniqueidentifier`, H2 `UUID`, a language UUID type) | canonical lower-case | text, or `BINARY(16)` |
+| `anObjectId` | MongoDB `ObjectId` | 24 lower-case hex digits | text |
+| `aFloat` | single precision (`real`, MySQL `FLOAT`, Elasticsearch `float`, Java `Float`) | decimals of at most 7 digits | the nearest float type |
+| `aChar` | `char(5)` | five characters; `t2` holds `"ab   "` | text |
+| `aLetter` | `char(1)`, Java `Character`, .NET `char` | one character | text |
+| `aDate` | `date` (Elasticsearch `date`) | `YYYY-MM-DD` | text |
+| `aDecimal` | `numeric(12, 2)` (Java `BigDecimal`, .NET `decimal`, Decimal128) | at most two decimals | a double |
+
+The attribute is the value an application reading the column through a text protocol sends the
+PDP: a `real` holding `0.1f` is `0.1`, not `0.10000000149011612`, and a PostgreSQL `char(5)`
+holding `ab` is `"ab   "`. A translation that cannot compare a type exactly refuses it, as a
+translation refuses any other shape it cannot express: a float column compared with a constant
+that is not exactly a float, say, or a char column under a LIKE.
+
+- **`padded-char`.** MySQL strips a `char` value's trailing spaces when it reads it, so it cannot
+  hold `t2`. `t2` requires `padded-char`, and a MySQL leg lacks it with `"stores": ["mysql"]`.
+- **`t1`** spells its `anObjectId` in `aString`, so the two compare equal in CEL and a store holding
+  an `ObjectId` sees a string and an `ObjectId`.
+- A fuzz run's generated rows draw these attributes from the seeds' values, but its grammar does not
+  read them yet.
 
 ## Mapping hazards
 
