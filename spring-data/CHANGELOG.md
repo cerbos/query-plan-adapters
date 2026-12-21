@@ -4,6 +4,9 @@
 
 ### Changed
 
+- Through the jpa core, on MySQL `==` and `in` against string constants put `utf8mb4_0900_bin` on
+  the constant instead of the column, so an index on the column serves them.
+
 - Through the jpa core, `exists`, `all` and `exists_one` over a direct `Relation` whose body
   compares `@Basic(optional = false)` `String` attributes of the element with string constants
   are a plain `EXISTS`, `NOT EXISTS` or count, not an aggregate run once per outer row (#801).

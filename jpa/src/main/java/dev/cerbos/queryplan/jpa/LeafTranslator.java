@@ -164,10 +164,14 @@ final class LeafTranslator {
         Expression operand = (value instanceof Double) ? path.as(Double.class)
                 : outsideIntegerRange(path.getJavaType(), value) ? path.as(Long.class)
                 : path;
+        if ("eq".equals(op)) {
+            return ExactStrings.equal(cb, operand, value);
+        }
+        if ("ne".equals(op)) {
+            return cb.not(ExactStrings.equal(cb, operand, value));
+        }
         Expression raw = ExactStrings.forOperator(cb, op, operand);
         return switch (op) {
-            case "eq" -> cb.equal(raw, value);
-            case "ne" -> cb.notEqual(raw, value);
             case "lt" -> cb.lessThan(raw, (Comparable) value);
             case "gt" -> cb.greaterThan(raw, (Comparable) value);
             case "le" -> cb.lessThanOrEqualTo(raw, (Comparable) value);

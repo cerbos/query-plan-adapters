@@ -7,7 +7,9 @@ package dev.cerbos.queryplan.jpa;
 
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Predicate;
 
+import java.util.Collection;
 import java.util.Set;
 
 /**
@@ -37,6 +39,33 @@ final class ExactStrings {
             return wrap(cb, CODE_POINT_ORDER, e);
         }
         return exact(cb, e);
+    }
+
+    /**
+     * {@code e = value}. Against a string constant the exact collation goes on the constant, so
+     * MySQL still reads {@code e} through an index built under the column's own collation.
+     */
+    static Predicate equal(CriteriaBuilder cb, Expression<?> e, Object value) {
+        return value instanceof String text && exactConstantApplies(cb, e)
+                ? cb.equal(e, constant(cb, text))
+                : cb.equal(exact(cb, e), value);
+    }
+
+    /** {@code e IN (values)}, likewise. */
+    static Predicate in(CriteriaBuilder cb, Expression<?> e, Collection<?> values) {
+        if (!values.isEmpty() && values.stream().allMatch(String.class::isInstance)
+                && exactConstantApplies(cb, e)) {
+            return e.in(values.stream().map(v -> constant(cb, (String) v)).toArray(Expression[]::new));
+        }
+        return exact(cb, e).in(values);
+    }
+
+    private static boolean exactConstantApplies(CriteriaBuilder cb, Expression<?> e) {
+        return isString(e) && RegisteredFunctions.isRegistered(cb, EXACT);
+    }
+
+    private static Expression<String> constant(CriteriaBuilder cb, String value) {
+        return cb.function(EXACT, String.class, cb.literal(value));
     }
 
     private static boolean isString(Expression<?> e) {

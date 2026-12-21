@@ -118,9 +118,9 @@ final class HierarchyTranslator {
         List<Predicate> conditions = new ArrayList<>();
         // The field is an ancestor of the constant, equal to it, or a descendant of it.
         if (!strictPrefixes.isEmpty()) {
-            conditions.add(ExactStrings.exact(cb, field.path()).in(strictPrefixes));
+            conditions.add(ExactStrings.in(cb, field.path(), strictPrefixes));
         }
-        conditions.add(cb.equal(ExactStrings.exact(cb, field.path()), otherRaw));
+        conditions.add(ExactStrings.equal(cb, field.path(), otherRaw));
         conditions.add(startsWithLiteral(field.path(), otherRaw + delimiter));
 
         return cb.or(conditions.toArray(Predicate[]::new));
@@ -147,9 +147,9 @@ final class HierarchyTranslator {
                 return tri.baseUnlessUnknown(cb.disjunction(), () -> cb.isNull(a.path()));
             }
             if (prefixes.size() == 1) {
-                return cb.equal(ExactStrings.exact(cb, a.path()), prefixes.get(0));
+                return ExactStrings.equal(cb, a.path(), prefixes.get(0));
             }
-            return ExactStrings.exact(cb, a.path()).in(prefixes);
+            return ExactStrings.in(cb, a.path(), prefixes);
         }
         if (ancestor instanceof Hierarchy.Constant a && descendant instanceof Hierarchy.Constant d) {
             if (d.segments().size() > a.segments().size()
@@ -213,7 +213,7 @@ final class HierarchyTranslator {
         }
         Predicate ancestorOrEqual = prefixes.isEmpty()
                 ? tri.baseUnlessUnknown(cb.disjunction(), () -> cb.isNull(path))
-                : ExactStrings.exact(cb, path).in(prefixes);
+                : ExactStrings.in(cb, path, prefixes);
         if (strict) {
             return ancestorOrEqual;
         }

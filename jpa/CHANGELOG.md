@@ -4,6 +4,9 @@
 
 ### Changed
 
+- On MySQL, `==` and `in` against string constants put `utf8mb4_0900_bin` on the constant instead
+  of the column, so an index on the column serves them. The column side made MySQL read every row.
+
 - `exists`, `all` and `exists_one` over a direct `Relation` whose body cannot be UNKNOWN (`==`,
   `!=` and `in` between a `String` attribute of the element that is the id or declared
   `@Basic(optional = false)` and string constants, joined by `&&`, `||` and `!`) are a plain
