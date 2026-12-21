@@ -865,8 +865,16 @@ class Builder:
             if not exact or not o.is_value:
                 exact = False
                 break
-            values = o.value if n.operator == "in" and isinstance(o.value, list) else [o.value]
-            numbers = [v for v in values if isinstance(v, int | float) and not isinstance(v, bool)]
+            values = (
+                o.value
+                if n.operator == "in" and isinstance(o.value, list)
+                else [o.value]
+            )
+            numbers = [
+                v
+                for v in values
+                if isinstance(v, int | float) and not isinstance(v, bool)
+            ]
             if not all(_float32_exact(float(v)) for v in numbers):
                 exact = False
         if not exact or (n.operator == "in" and n.operands[1] in floats):
