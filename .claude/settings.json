@@ -22,6 +22,13 @@
       "Bash(*gh pr merge*)",
       "Bash(*gh release create*)",
       "Bash(*gh repo delete*)",
+      "Bash(*gh api*/merge*)",
+      "Bash(*npm publish*)",
+      "Bash(*gem push*)",
+      "Bash(*nuget push*)",
+      "Bash(*twine upload*)",
+      "Bash(*pdm publish*)",
+      "Bash(*uv publish*)",
       "Bash(*rm -rf /)",
       "Bash(*rm -rf ~)",
       "Bash(*rm -rf ~/)",
@@ -46,6 +53,12 @@
       "Edit(/conformance/pdp-versions.json)",
       "Edit(/.claude/settings.json)",
       "Edit(/.claude/hooks/**)"
+    ],
+    "ask": [
+      "Bash(*release.sh tag*)",
+      "Bash(*git push*refs/tags/*)",
+      "Bash(*git push*--tags*)",
+      "Bash(*git push*--force-with-lease*)"
     ]
   },
   "hooks": {

@@ -20,6 +20,7 @@ jobs:
   publish:
     needs: test
     runs-on: ubuntu-latest
+    environment: npm
     permissions:
       id-token: write # Required for npm trusted publishing
       contents: read

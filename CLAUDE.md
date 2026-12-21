@@ -44,6 +44,8 @@ may still pin.
 - A test that breaks under a behavior-preserving refactor is asserting implementation, not behavior.
   Do not add it.
 - Never delete or weaken a failing test to make the suite pass. Fix the code, or ask.
+- Before you report work as done, follow [.claude/skills/verify/SKILL.md](.claude/skills/verify/SKILL.md)
+  and quote its output: a cloud session loads no hook that runs it for you.
 
 ## Agent skills
 
