@@ -860,23 +860,19 @@ class Builder:
         if not floats:
             return
         others = [o for o in n.operands if not _is_float_column(m, o)]
-        exact = n.operator in _COMPARISON or n.operator == "in"
-        for o in others:
-            if not exact or not o.is_value:
-                exact = False
-                break
-            values = (
-                o.value
-                if n.operator == "in" and isinstance(o.value, list)
-                else [o.value]
-            )
-            numbers = [
-                v
-                for v in values
+        exact = (n.operator in _COMPARISON or n.operator == "in") and all(
+            o.is_value
+            and all(
+                _float32_exact(float(v))
+                for v in (
+                    o.value
+                    if n.operator == "in" and isinstance(o.value, list)
+                    else [o.value]
+                )
                 if isinstance(v, int | float) and not isinstance(v, bool)
-            ]
-            if not all(_float32_exact(float(v)) for v in numbers):
-                exact = False
+            )
+            for o in others
+        )
         if not exact or (n.operator == "in" and n.operands[1] in floats):
             raise Unsupported(
                 "a ValueType.FLOAT column is read as the shortest decimal of its single-precision "
