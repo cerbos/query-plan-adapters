@@ -4,6 +4,14 @@
 
 - **Breaking:** `queryPlanToPrisma` now throws `TypeError` for a call-level `nullAttributeRepresentation` other than `"omitted"` or `"explicit"`, even on unconditional plans.
 
+- Fixed: with `datamodel`, an enum field was left unmapped, so its filter named the attribute's path and Prisma rejected the query. It now maps to its column, and a literal outside the enum's members is settled as matching no row instead of bound. An enum column is translated only in `==`, `!=` and `in` against literals; anything else is refused with `UnsupportedQueryPlanError`.
+
+- Fixed: on a PostgreSQL `@db.Uuid` column, a literal that is not a UUID (a principal id such as `"svc-reports"`) failed the whole query, and an upper-case UUID matched rows the PDP denies. Any literal that is not a lower-case, hyphenated UUID is now settled as matching no row. A uuid column is translated only in `==`, `!=` and `in` against literals.
+
+- **Breaking:** with `datamodel`, a column whose type the adapter does not translate exactly is refused with `UnsupportedQueryPlanError` wherever a plan reads it: `Decimal`, `BigInt`, `Bytes` and `Json`, and any `@db` store type other than the defaults, `Text`, `VarChar`, the MySQL text types, `Uuid`, and millisecond timestamps. `@db.Char` padded strings, `@db.Citext` folded case, `@db.Real` single precision and `@db.Date` each returned rows the PDP denies; a `Decimal` compared with a string (`price == "1.5"`) matched. A datamodel written by an earlier `cerbos-prisma-datamodel` records no store types, so every column is refused until it is regenerated.
+
+- `MapperConfig` gains `enumValues` and `nativeType`, which state an enum's members and a column's `@db` store type without `datamodel` (or override it), with the same effect.
+
 ## v7.0.0
 
 - **Breaking:** the `@prisma/client` peer range is `^6.0.0 || ^7.0.0`; Prisma 5 is dropped. No CI job ran it, and on 5.0.0 a negated `startsWith` or `endsWith` through a to-one relation whose leaf is missing returns rows the PDP denies. CI now also runs 6.0.0 and 7.0.0, the lowest versions the range admits.

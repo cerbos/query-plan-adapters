@@ -14,6 +14,7 @@ import { rewriteFunctionCalls } from "./functions";
 import { rewriteSetFunctions } from "./set-functions";
 import { expandLiteralCollections } from "./literals";
 import { settleTypeMismatches } from "./types";
+import { settleColumnDomains } from "./domains";
 import { UnsupportedQueryPlanError } from "./errors";
 import type { PrismaFilter } from "./value";
 
@@ -37,6 +38,26 @@ export type MapperConfig = {
    * from the schema when `datamodel` is passed.
    */
   int32?: boolean;
+  /**
+   * The members of a Prisma `enum` column: the only strings it holds. A literal outside them is
+   * settled as matching no row instead of bound, which Prisma rejects, and the column is only
+   * compared for equality or membership with literals. Read from the schema when `datamodel` is
+   * passed.
+   */
+  enumValues?: readonly string[];
+  /**
+   * The column's store type, as the datamodel records it: `[name, arguments]` for an `@db`
+   * attribute (`["Uuid", []]`, `["Char", ["5"]]`), or `null` for the provider's default. Read from
+   * the schema when `datamodel` is passed; declaring it overrides the schema.
+   *
+   * A store type the adapter has not been checked against is refused wherever a plan reads the
+   * column, because comparing it as a plain string, number or timestamp can return rows the PDP
+   * denies: `Char` pads, `Citext` folds case, `Real` rounds to single precision, `Date` drops the
+   * time. A `Uuid` column is translated, with every literal that is not a lower-case UUID settled
+   * as matching no row instead of bound: PostgreSQL rejects a malformed one and fails the whole
+   * query, and matches an upper-case one that CEL compares unequal.
+   */
+  nativeType?: readonly [string, readonly string[]] | null;
   /**
    * Marks the mapped column as nullable in the database. Cerbos treats a missing attribute as
    * an evaluation error (deny), which matches SQL three-valued logic for simple predicates —
@@ -208,11 +229,14 @@ export function queryPlanToPrisma({
       assertPlannerOperators(queryPlan.condition);
 
       const settled = settleTypeMismatches(
-        hoistOuterScopeReferences(
-          expandLiteralCollections(
-            rewriteFunctionCalls(rewriteSetFunctions(queryPlan.condition), context)
+        settleColumnDomains(
+          hoistOuterScopeReferences(
+            expandLiteralCollections(
+              rewriteFunctionCalls(rewriteSetFunctions(queryPlan.condition), context)
+            ),
+            []
           ),
-          []
+          context
         ),
         context
       );

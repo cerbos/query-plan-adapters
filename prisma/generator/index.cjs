@@ -10,14 +10,19 @@ function prune(datamodel) {
   return {
     models: datamodel.models.map((model) => ({
       name: model.name,
-      fields: model.fields.map(({ name, kind, type, isList, isRequired, isId }) => ({
+      fields: model.fields.map(({ name, kind, type, isList, isRequired, isId, nativeType }) => ({
         name,
         kind,
         type,
         isList,
         isRequired,
         isId,
+        nativeType: nativeType ?? null,
       })),
+    })),
+    enums: datamodel.enums.map(({ name, values }) => ({
+      name,
+      values: values.map((value) => ({ name: value.name })),
     })),
   };
 }

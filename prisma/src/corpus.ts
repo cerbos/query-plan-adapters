@@ -429,7 +429,44 @@ const SHARED_ATTRIBUTES: ReadonlyArray<readonly [string, MapperConfig, MapperCon
     { valueType: "string", nullable: true },
   ],
   ["request.resource.attr.obj.inner", { field: "aString", ...OMITTED }, { valueType: "string", nullable: true }],
+  // The typed columns (conformance/README.md, "Typed columns"), with the store type each has on
+  // PostgreSQL. aUuid is text on MySQL and SQLite, which holds the same lower-case spellings.
+  [
+    "request.resource.attr.aStatus",
+    OMITTED,
+    { field: "aStatus", valueType: "string", nullable: true, enumValues: ["published", "draft", "archived"] },
+  ],
+  ["request.resource.attr.aUuid", OMITTED, { field: "aUuid", valueType: "string", nullable: true, nativeType: ["Uuid", []] }],
+  ["request.resource.attr.anObjectId", OMITTED, { field: "anObjectId", valueType: "string", nullable: true }],
+  ["request.resource.attr.aFloat", OMITTED, { field: "aFloat", valueType: "number", nullable: true, nativeType: ["Real", []] }],
+  ["request.resource.attr.aChar", OMITTED, { field: "aChar", valueType: "string", nullable: true, nativeType: ["Char", ["5"]] }],
+  ["request.resource.attr.aLetter", OMITTED, { field: "aLetter", valueType: "string", nullable: true, nativeType: ["Char", ["1"]] }],
+  ["request.resource.attr.aDate", OMITTED, { field: "aDate", valueType: "dateTime", nullable: true, nativeType: ["Date", []] }],
+  [
+    "request.resource.attr.aDecimal",
+    OMITTED,
+    { field: "aDecimal", valueType: "number", nullable: true, nativeType: ["Decimal", ["12", "2"]] },
+  ],
 ];
+
+/**
+ * The store types the corpus gives attributes that a store's own schema cannot record: SQLite has
+ * no uuid, single-precision, char or date type, and MySQL no uuid, so those columns are text, a
+ * double or a timestamp there and the datamodel records no store type for them. The application
+ * states the type the corpus gives each attribute, so every leg refuses the same cases.
+ */
+export const UNTYPED_STORE_TYPES: Record<"sqlite" | "mysql", ConformanceMapper> = {
+  sqlite: {
+    "request.resource.attr.aUuid": { ...OMITTED, nativeType: ["Uuid", []] },
+    "request.resource.attr.aFloat": { ...OMITTED, nativeType: ["Real", []] },
+    "request.resource.attr.aChar": { ...OMITTED, nativeType: ["Char", ["5"]] },
+    "request.resource.attr.aLetter": { ...OMITTED, nativeType: ["Char", ["1"]] },
+    "request.resource.attr.aDate": { ...OMITTED, nativeType: ["Date", []] },
+  },
+  mysql: {
+    "request.resource.attr.aUuid": { ...OMITTED, nativeType: ["Uuid", []] },
+  },
+};
 
 // Everything the Prisma schema already says is left to the `datamodel` option: an attribute named
 // like its column (`request.resource.id` is the `@id` field, so `identifier/*` needs nothing),

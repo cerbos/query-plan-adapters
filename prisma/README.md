@@ -103,7 +103,24 @@ With `datamodel` and `model`, an attribute resolves by name:
 - Every segment beneath a relation resolves on the related model by name, however deep:
   `R.attr.comments.exists(c, c.author.name == P.id)` joins through `comments` and `author`.
 - A scalar column's `valueType` comes from its type (`String`, `Int`, `Float`, `Boolean`,
-  `DateTime`) and `nullable` from `?`. Enum, `Decimal`, `BigInt` and `Json` columns are left untyped.
+  `DateTime`) and `nullable` from `?`. An enum column is a string limited to its members.
+- A column the adapter cannot compare exactly is refused wherever a plan reads it. See
+  [Column types](#column-types).
+
+### Column types
+
+A store compares some column types by its own rules, and a filter over them can return rows the
+PDP denies. The adapter reads each column's type and `@db` store type from the datamodel:
+
+| Column | Translated |
+| --- | --- |
+| `String`, `Int`, `Float`, `Boolean`, `DateTime` with the provider's default store type, `@db.Text`, `@db.VarChar`, MySQL's text types, `@db.Integer`, `@db.Int`, `@db.DoublePrecision`, `@db.Double`, `@db.Timestamp(3)`, `@db.Timestamptz(3)`, `@db.DateTime(3)` | yes |
+| an enum | in `==`, `!=` and `in` against literals. A literal that is not a member matches no row, as CEL decides, instead of failing the query. |
+| `String @db.Uuid` | in `==`, `!=` and `in` against literals. A literal that is not a lower-case, hyphenated UUID, such as a service account's principal id or an upper-case UUID, matches no row instead of failing the query or matching case-insensitively. |
+| anything else: `Decimal`, `BigInt`, `Bytes`, `Json`, `@db.Char`, `@db.Citext`, `@db.Real`, `@db.Date`, a timestamp finer than milliseconds | refused with `UnsupportedQueryPlanError` |
+
+Without `datamodel`, declare the same with `enumValues` and `nativeType` on the mapping. A column
+mapped with neither is compared as its `valueType` says.
 
 ### Getting the datamodel
 
@@ -189,6 +206,8 @@ relation; a key read beneath a prefix mapped to a scalar field throws `Unsupport
 | --- | --- |
 | `field` | Prisma field name. |
 | `valueType` | `"string"`, `"number"`, `"boolean"` or `"dateTime"`. Lets the adapter settle comparisons the type already decides before Prisma sees them: CEL answers `R.attr.aNumber == "5"` false for every row and `R.attr.aNumber.contains("2")` with an error, so neither literal is bound for the store to coerce. Required (`"dateTime"`) for `timestamp()` comparisons. Read from the schema when `datamodel` is passed; otherwise undeclared keeps the untyped behaviour. |
+| `enumValues` | The members of an enum column. See [Column types](#column-types). Read from the schema when `datamodel` is passed. |
+| `nativeType` | The column's `@db` store type as the datamodel records it, such as `["Uuid", []]` or `["Char", ["5"]]`, or `null` for the provider's default. See [Column types](#column-types). Read from the schema when `datamodel` is passed; a declared one overrides it. |
 | `nullable` | `false` declares the column cannot be NULL, which drops the NULL guards on [relation elements](#relation-element-nullability) and hierarchy segments. |
 | `nullAttributeRepresentation` | Per-attribute NULL convention. See [Declare the convention per attribute](#declare-the-convention-per-attribute). |
 | `relation.name` | Prisma relation field name. |
@@ -513,9 +532,9 @@ current PDP, 0.58.0, identical on all six combinations, out of every golden case
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 89 / 121 |
-| adversarial | 446 / 715 |
+| core | 39 / 45 |
+| extended | 89 / 124 |
+| adversarial | 458 / 753 |
 
 Every case that does not pass is refused with `UnsupportedQueryPlanError`; none returns wrong rows
 on 0.58.0. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its reason.

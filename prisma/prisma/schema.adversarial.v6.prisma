@@ -25,6 +25,15 @@ model AdversarialResource {
   scope           String?
   createdAt       DateTime?
   updatedAt       DateTime?
+  // The typed columns (conformance/README.md, "Typed columns"), each in its store's own type.
+  aStatus         AdversarialStatus?
+  aUuid           String?
+  anObjectId      String?
+  aFloat          Float?
+  aChar           String?
+  aLetter         String?
+  aDate           DateTime?
+  aDecimal        Decimal?
   tags            AdversarialTag[]
   categories      AdversarialCategory[]
   parent          AdversarialParent?             @relation("Parent")
@@ -115,4 +124,11 @@ model AdversarialBoolListElement {
   value      Boolean?
   resource   AdversarialResource @relation(fields: [resourceId], references: [id])
   resourceId String
+}
+
+// Declared in the order the corpus fixes: published, draft, archived.
+enum AdversarialStatus {
+  published
+  draft
+  archived
 }
