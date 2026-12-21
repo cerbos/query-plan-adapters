@@ -9,7 +9,8 @@
   the row, and an upper-case UUID matches nothing. Equality with a canonical UUID or date constant
   still reads the column's own type, so it can use the index.
 - Fixed an over-grant: `code == "ab"` matched a `char(5)` holding `"ab   "`, since PostgreSQL's
-  char comparison ignores trailing spaces. Declare such columns `ValueChar`.
+  char comparison ignores trailing spaces. Declare such columns `ValueChar`. Equality and `in`
+  against string constants first compare the column as `bpchar`, so its index still serves them.
 - `ValueFloat` declares a `real` column. PostgreSQL widens `0.1f` to `0.10000000149011612` where
   the application sends `0.1`, so it is compared only with a constant a float holds exactly, or
   another `ValueFloat` column; arithmetic and `string()` over it are refused.

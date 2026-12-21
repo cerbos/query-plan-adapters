@@ -13,7 +13,8 @@
   `ValueNumber`. A UUID field compared on PostgreSQL failed the query (`operator does not exist:
   uuid = text`), as did a native PostgreSQL enum and a principal id that is not a UUID.
 - Fixed an over-grant on PostgreSQL: `code == "ab"` matched a `char(5)` holding `"ab   "`. A
-  `ValueChar` column is compared with its padding.
+  `ValueChar` column is compared with its padding. Equality and `in` against string constants
+  first compare it as `bpchar`, so its index still serves them.
 - Added `ValueDate` for a date column the application sends as `YYYY-MM-DD`. On SQLite it reads the
   stored text's first ten characters.
 - **Breaking:** a `float32` field is inferred as `ValueFloat`, which compares only with a constant a

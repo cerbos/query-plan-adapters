@@ -57,3 +57,34 @@ func PostgresNativeEquality(l, r Expr) (Column, []any, string, bool) {
 	}
 	return PostgresNative(l, []Expr{r})
 }
+
+// PostgresCharPrefilter reports the constants a char(n) column x can be compared with natively, as
+// bpchar, before it is compared with vs as padded text: every row the text comparison keeps also
+// passes, since bpchar equality ignores trailing spaces, and the column's index serves it.
+func PostgresCharPrefilter(x Expr, vs []Expr) (Column, []any, bool) {
+	col, ok := x.(Column)
+	if !ok || col.Type != ValueChar || len(vs) == 0 {
+		return Column{}, nil, false
+	}
+	constants := make([]any, len(vs))
+	for i, v := range vs {
+		lit, ok := v.(Lit)
+		if !ok {
+			return Column{}, nil, false
+		}
+		s, ok := lit.V.(string)
+		if !ok {
+			return Column{}, nil, false
+		}
+		constants[i] = s
+	}
+	return col, constants, true
+}
+
+// PostgresCharPrefilterEquality is PostgresCharPrefilter for l = r, with the constant on either side.
+func PostgresCharPrefilterEquality(l, r Expr) (Column, []any, bool) {
+	if _, ok := l.(Lit); ok {
+		l, r = r, l
+	}
+	return PostgresCharPrefilter(l, []Expr{r})
+}

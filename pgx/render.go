@@ -184,6 +184,18 @@ func (r *renderer) writeNative(col queryplan.Column, op string, constants []any,
 	})
 }
 
+// writePrefiltered writes exact after the same membership test on a char(n) column as bpchar,
+// which its index serves, as queryplan.PostgresCharPrefilter found.
+func (r *renderer) writePrefiltered(col queryplan.Column, constants []any, exact func() error) error {
+	return r.paren(func() error {
+		if err := r.writeNative(col, "IN", constants, "bpchar"); err != nil {
+			return err
+		}
+		r.str(" AND ")
+		return exact()
+	})
+}
+
 // write emits one expression node. A single type switch over the tree is clearer here than
 // dispatching through a visitor, and each arm is only a few lines.
 //
@@ -225,6 +237,11 @@ func (r *renderer) write(e queryplan.Expr) error {
 		if t.Op == queryplan.OpEq || t.Op == queryplan.OpNe {
 			if col, constants, typ, ok := queryplan.PostgresNativeEquality(t.L, t.R); ok {
 				return r.writeNative(col, op, constants, typ)
+			}
+		}
+		if t.Op == queryplan.OpEq {
+			if col, constants, ok := queryplan.PostgresCharPrefilterEquality(t.L, t.R); ok {
+				return r.writePrefiltered(col, constants, func() error { return r.writeBinary(op, t.L, t.R) })
 			}
 		}
 		if t.Op != queryplan.OpEq && t.Op != queryplan.OpNe && (isText(t.L) || isText(t.R)) {
@@ -302,13 +319,19 @@ func (r *renderer) write(e queryplan.Expr) error {
 		if col, constants, typ, ok := queryplan.PostgresNative(t.X, t.Vs); ok {
 			return r.writeNative(col, "IN", constants, typ)
 		}
-		return r.paren(func() error {
-			if err := r.write(t.X); err != nil {
-				return err
-			}
-			r.str(" IN ")
-			return r.paren(func() error { return r.list(t.Vs, ", ") })
-		})
+		in := func() error {
+			return r.paren(func() error {
+				if err := r.write(t.X); err != nil {
+					return err
+				}
+				r.str(" IN ")
+				return r.paren(func() error { return r.list(t.Vs, ", ") })
+			})
+		}
+		if col, constants, ok := queryplan.PostgresCharPrefilter(t.X, t.Vs); ok {
+			return r.writePrefiltered(col, constants, in)
+		}
+		return in()
 
 	case queryplan.Case:
 		return r.writeCase(t)

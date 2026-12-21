@@ -159,6 +159,13 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 				return nil
 			}
 		}
+		if b.Dialect() == dialect.Postgres && t.Op == queryplan.OpEq {
+			if col, constants, ok := queryplan.PostgresCharPrefilterEquality(t.L, t.R); ok {
+				return writePrefiltered(b, col, constants, func(b *sql.Builder) error {
+					return writeBinary(b, op, t.L, t.R)
+				})
+			}
+		}
 		if b.Dialect() == dialect.Postgres && t.Op != queryplan.OpEq && t.Op != queryplan.OpNe &&
 			(isText(t.L) || isText(t.R)) {
 			return wrap(b, func(b *sql.Builder) error {
@@ -247,6 +254,9 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		}
 		if b.Dialect() == dialect.MySQL {
 			return writeMySQLInList(b, t)
+		}
+		if col, constants, ok := queryplan.PostgresCharPrefilter(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
+			return writePrefiltered(b, col, constants, func(b *sql.Builder) error { return writeInList(b, t) })
 		}
 		return writeInList(b, t)
 
@@ -402,6 +412,16 @@ func writeNative(b *sql.Builder, col queryplan.Column, op string, constants []an
 		if op == "IN" {
 			b.WriteString(")")
 		}
+	})
+}
+
+// writePrefiltered writes exact after the same membership test on a char(n) column as bpchar,
+// which its index serves, as queryplan.PostgresCharPrefilter found.
+func writePrefiltered(b *sql.Builder, col queryplan.Column, constants []any, exact func(*sql.Builder) error) error {
+	return wrap(b, func(b *sql.Builder) error {
+		writeNative(b, col, "IN", constants, "bpchar")
+		b.WriteString(" AND ")
+		return exact(b)
 	})
 }
 
