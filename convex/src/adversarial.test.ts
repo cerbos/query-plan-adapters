@@ -66,6 +66,14 @@ interface Seed {
    */
   aNumberList: (number | null)[] | null;
   aBoolList: (boolean | null)[];
+  aStatus?: "published" | "draft" | "archived";
+  aUuid?: string;
+  anObjectId?: string;
+  aFloat?: number;
+  aChar?: string;
+  aLetter?: string;
+  aDate?: string;
+  aDecimal?: number;
 }
 
 interface DerivedEntry {
@@ -76,6 +84,8 @@ interface DerivedEntry {
   scope: string | null;
   labels: (string | null)[];
 }
+
+const TYPED = ["aStatus", "aUuid", "anObjectId", "aFloat", "aChar", "aLetter", "aDate", "aDecimal"] as const;
 
 const SEEDS = (readCorpusJson<{ seeds: Seed[] }>("seeds.json")).seeds;
 
@@ -210,6 +220,10 @@ function storedDocument(seed: Seed): StoredDocument {
   if (derived.updatedAt !== null) document.updatedAt = derived.updatedAt;
 
   if (derived.scope !== null) document.scope = derived.scope;
+
+  for (const key of TYPED) {
+    if (seed[key] !== undefined) Object.assign(document, { [key]: seed[key] });
+  }
 
   if (seed.subCategoryNames.length > 0) {
     document.mainCategory = {

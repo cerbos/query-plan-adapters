@@ -46,6 +46,14 @@ export const MAPPER: ConformanceMapper = {
   "request.resource.attr.createdAt": { field: "createdAt", nullable: true },
   "request.resource.attr.updatedAt": { field: "updatedAt", nullable: true },
   "request.resource.attr.scope": { field: "scope", nullable: true },
+  "request.resource.attr.aStatus": { field: "aStatus", nullable: true },
+  "request.resource.attr.aUuid": { field: "aUuid", nullable: true },
+  "request.resource.attr.anObjectId": { field: "anObjectId", nullable: true },
+  "request.resource.attr.aFloat": { field: "aFloat", nullable: true },
+  "request.resource.attr.aChar": { field: "aChar", nullable: true },
+  "request.resource.attr.aLetter": { field: "aLetter", nullable: true },
+  "request.resource.attr.aDate": { field: "aDate", nullable: true },
+  "request.resource.attr.aDecimal": { field: "aDecimal", nullable: true },
   // `owner` and `coOwner` alias `aOptionalString` and `scope` under the explicit-null convention:
   // the key is always present and a NULL column is stored as a null VALUE, so neither is
   // `nullable` and Convex's engine answers their comparisons with its own `q.eq(field, null)`.

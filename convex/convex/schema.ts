@@ -19,6 +19,18 @@ export const adversarialDocument = {
   createdAt: v.optional(v.string()),
   updatedAt: v.optional(v.string()),
   scope: v.optional(v.string()),
+  // Convex has no enum, uuid, single-precision, fixed-width, date or decimal type: each typed
+  // attribute is the string or double the PDP reads.
+  aStatus: v.optional(
+    v.union(v.literal("published"), v.literal("draft"), v.literal("archived")),
+  ),
+  aUuid: v.optional(v.string()),
+  anObjectId: v.optional(v.string()),
+  aFloat: v.optional(v.number()),
+  aChar: v.optional(v.string()),
+  aLetter: v.optional(v.string()),
+  aDate: v.optional(v.string()),
+  aDecimal: v.optional(v.number()),
   owner: v.union(v.string(), v.null()),
   coOwner: v.union(v.string(), v.null()),
   tagNames: v.array(v.union(v.string(), v.null())),
