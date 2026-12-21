@@ -31,8 +31,6 @@ internal sealed partial class Translator
     private readonly ParameterExpression _root;
     private readonly IReadOnlyDictionary<string, Mapping> _rootMap;
     private readonly CelTimestamp _now;
-    private readonly HashSet<Operand> _singleAdmitted = new(ReferenceEqualityComparer.Instance);
-    private bool _readingAdmitted;
     private readonly Microsoft.EntityFrameworkCore.Metadata.IModel _model;
 
     public Translator(DatabaseProvider provider, Microsoft.EntityFrameworkCore.Metadata.IModel model, NullConvention defaultNulls, ParameterExpression root, IReadOnlyDictionary<string, Mapping> rootMap, DateTimeOffset now)
@@ -48,10 +46,10 @@ internal sealed partial class Translator
     public Expression TranslateCondition(Operand condition) =>
         AsBool(Translate(condition, ImmutableDictionary<string, Term>.Empty)).True;
 
-    private Term Translate(Operand operand, ImmutableDictionary<string, Term> scope) => operand.NodeCase switch
+    private Term Translate(Operand operand, ImmutableDictionary<string, Term> scope, bool singleAdmitted = false) => operand.NodeCase switch
     {
         Operand.NodeOneofCase.Value => new ConstTerm(Cel.FromProto(operand.Value)),
-        Operand.NodeOneofCase.Variable => ResolveOperand(operand, scope),
+        Operand.NodeOneofCase.Variable => Resolve(operand.Variable, scope, singleAdmitted),
         Operand.NodeOneofCase.Expression => TranslateExpression(operand.Expression, scope),
         _ => throw new QueryPlanRefusedException($"The plan holds an empty operand ({operand.NodeCase})."),
     };
@@ -76,6 +74,14 @@ internal sealed partial class Translator
         {
             Arity(2);
             return Over(Arg(0), Arg(1), f);
+        }
+        Term Comparison(Func<Term, Term, Term> f, bool symmetric)
+        {
+            Arity(2);
+            return Over(
+                Translate(ops[0], scope, SingleAdmitted(ops[0], ops[1])),
+                Translate(ops[1], scope, symmetric && SingleAdmitted(ops[1], ops[0])),
+                f);
         }
         // size() is a CEL int, which % requires.
         Term SizeAsInt(int i)
@@ -108,11 +114,9 @@ internal sealed partial class Translator
                 Arity(3);
                 return Ternary(AsBool(Arg(0)), Arg(1), Arg(2));
             case "eq" or "ne" or "lt" or "le" or "gt" or "ge":
-                AdmitSingle(ops, both: true);
-                return Binary((a, b) => Compare(e.Operator, a, b));
+                return Comparison((a, b) => Compare(e.Operator, a, b), symmetric: true);
             case "in":
-                AdmitSingle(ops, both: false);
-                return Binary(In);
+                return Comparison(In, symmetric: false);
             case "startsWith" or "endsWith" or "contains":
                 return Binary((a, b) => StringMatch(e.Operator, a, b));
             case "matches":
@@ -248,38 +252,14 @@ internal sealed partial class Translator
 
     // -- variables ------------------------------------------------------------------------------
 
-    private Term ResolveOperand(Operand operand, ImmutableDictionary<string, Term> scope)
-    {
-        var outer = _readingAdmitted;
-        _readingAdmitted = _singleAdmitted.Contains(operand);
-        try
-        {
-            return Resolve(operand.Variable, scope);
-        }
-        finally
-        {
-            _readingAdmitted = outer;
-        }
-    }
-
     /// <summary>
     /// CEL reads a single-precision column as the double its shortest spelling names (0.1f is 0.1), where
     /// the store widens it (0.100000001490116). The two agree only against a constant a float holds
     /// exactly and spells as that same double.
     /// </summary>
-    private void AdmitSingle(IList<Operand> ops, bool both)
-    {
-        if (ops.Count != 2) return;
-        for (var i = 0; i < 2; i++)
-        {
-            if (!both && i == 1) break;
-            if (ops[i].NodeCase == Operand.NodeOneofCase.Variable && ops[1 - i].NodeCase == Operand.NodeOneofCase.Value
-                && SingleExact(Cel.FromProto(ops[1 - i].Value)))
-            {
-                _singleAdmitted.Add(ops[i]);
-            }
-        }
-    }
+    private static bool SingleAdmitted(Operand variable, Operand value) =>
+        variable.NodeCase == Operand.NodeOneofCase.Variable && value.NodeCase == Operand.NodeOneofCase.Value
+        && SingleExact(Cel.FromProto(value.Value));
 
     private static bool SingleExact(object value) => value switch
     {
@@ -326,7 +306,7 @@ internal sealed partial class Translator
     private static QueryPlanRefusedException SingleRefusal(string name) => new UnmappedAttributeException(
         $"'{name}' is a single-precision column, which CEL reads as the double its shortest spelling names (0.1f is 0.1) and the database widens (0.100000001490116). It is compared only with ==, !=, an ordering or in against constants a float holds exactly, such as 0.5; map it onto a double column for anything else.");
 
-    private Term Resolve(string name, ImmutableDictionary<string, Term> scope)
+    private Term Resolve(string name, ImmutableDictionary<string, Term> scope, bool singleAdmitted = false)
     {
         if (!name.StartsWith("request.", StringComparison.Ordinal))
         {
@@ -337,13 +317,13 @@ internal sealed partial class Translator
             }
             foreach (var part in parts.Skip(1))
             {
-                bound = Over(bound, t => Member(t, part, name));
+                bound = Over(bound, t => Member(t, part, name, singleAdmitted));
             }
             return bound;
         }
         if (_rootMap.TryGetValue(name, out var mapping))
         {
-            return FromMapping(mapping, _root, name);
+            return FromMapping(mapping, _root, name, singleAdmitted);
         }
         throw new UnmappedAttributeException($"The plan reads '{name}', which the attribute map does not map.");
     }
@@ -359,16 +339,16 @@ internal sealed partial class Translator
         return _rootMap.ContainsKey(name) ? Resolve(name, scope) : null;
     }
 
-    private Term Member(Term target, string field, string variable) => target switch
+    private Term Member(Term target, string field, string variable, bool singleAdmitted = false) => target switch
     {
-        ObjectTerm o when o.Fields.TryGetValue(field, out var m) => FromMapping(m, o.Target, variable),
+        ObjectTerm o when o.Fields.TryGetValue(field, out var m) => FromMapping(m, o.Target, variable, singleAdmitted),
         ObjectTerm => throw new UnmappedAttributeException($"The plan reads '{variable}', and the element mapping has no field '{field}'."),
         ConstTerm { Value: Dictionary<string, object> map } => map.TryGetValue(field, out var v) ? new ConstTerm(v) : ErrorTerm.Instance,
         ConstTerm or ErrorTerm => ErrorTerm.Instance,
         _ => throw new UnmappedAttributeException($"The plan reads '{variable}', a field of a value that is not an object."),
     };
 
-    private Term FromMapping(Mapping mapping, Expression target, string name)
+    private Term FromMapping(Mapping mapping, Expression target, string name, bool singleAdmitted)
     {
         var body = Ex.Rebind(mapping.Path, target);
         var hops = Ex.HopsPresent(body);
@@ -377,7 +357,7 @@ internal sealed partial class Translator
             case FieldMapping f:
                 {
                     RefuseStoreType(f.Path, name);
-                    if (IsSingle(f.Path) && !_readingAdmitted) throw SingleRefusal(name);
+                    if (IsSingle(f.Path) && !singleAdmitted) throw SingleRefusal(name);
                     var value = Ex.Normalise(body, f.Kind);
                     var nulls = f.Nulls ?? _defaultNulls;
                     return nulls == NullConvention.Omitted
