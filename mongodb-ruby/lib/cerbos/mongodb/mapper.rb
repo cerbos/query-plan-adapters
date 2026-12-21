@@ -175,7 +175,12 @@ module Cerbos
       def opaque?(reference)
         return false if object_ids?(reference)
 
-        !(lookup(reference)&.value_parser || relation_field_config(reference)&.value_parser).nil?
+        !value_parser_for(reference).nil?
+      end
+
+      # Unlike resolve_config, a reference's own entry does not shadow its relation's parser.
+      def value_parser_for(reference)
+        lookup(reference)&.value_parser || relation_field_config(reference)&.value_parser
       end
 
       # The constant as the field stores it. An ObjectId field takes only an ObjectId's
@@ -183,8 +188,7 @@ module Cerbos
       # which equals no stored ObjectId, as in CEL. A parser that turns an upper-case spelling into
       # that ObjectId is not applied either: the application sends CEL the lower-case +to_s+.
       def apply_value_parser(reference, value)
-        # Unlike resolve_config, a reference's own entry does not shadow its relation's parser.
-        parser = lookup(reference)&.value_parser || relation_field_config(reference)&.value_parser
+        parser = value_parser_for(reference)
         if object_ids?(reference)
           return value unless value.is_a?(String) && OBJECT_ID_HEX.match?(value)
 
