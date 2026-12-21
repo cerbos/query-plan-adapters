@@ -16,7 +16,8 @@
 ### Fixed
 
 - Through the jpa core, a plan reading an enum, `UUID`, `Character`, `Float` or other column type
-  the adapter cannot compare throws `UnmappedAttributeException`. `status != "DRAFT"` and
+  the adapter cannot compare, or a `String` declared as `char(n)`, throws
+  `UnmappedAttributeException`. `status != "DRAFT"` and
   `!(status in [...])` on an `@Enumerated` field returned every row, drafts included. A date-time
   column `in` a list of strings, or compared with a string on an `EXPLICIT` attribute, throws
   `UnsupportedPlanShapeException` instead of granting rows the PDP denies.

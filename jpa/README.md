@@ -189,9 +189,16 @@ private Status status;
 private String statusName;
 ```
 
-A date-time column compared with a string, bare or inside `in`, throws
-`UnsupportedPlanShapeException`: CEL compares the strings the PDP received, the database compares
-instants. Use `timestamp()`.
+A `String` attribute declared as a fixed-width `char(n)` column, through
+`@Column(columnDefinition = "char(5)")` or `@JdbcTypeCode(SqlTypes.CHAR)`, also throws
+`UnmappedAttributeException`: the database compares and measures the value without its padding,
+while the PDP received it padded, so `code == "ab"` matched `"ab   "`. The adapter cannot see a
+column that only the schema makes `char(n)`; map `varchar` columns, or trim the attribute the
+application sends to match what your database compares.
+
+A date-time column compared with a string, bare, inside `in`, or matched with `startsWith`,
+`endsWith` or `contains`, throws `UnsupportedPlanShapeException`: CEL compares the string the PDP
+received, the database compares dates. Use `timestamp()`.
 
 ### Map-valued attributes
 
@@ -475,9 +482,9 @@ total but not as passed:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 113 / 121 |
-| adversarial | 596 / 715 |
+| core | 35 / 45 |
+| extended | 114 / 124 |
+| adversarial | 607 / 753 |
 
 Every case that does not pass is listed with its reason in
 [`conformance-ledger.json`](conformance-ledger.json): 21 are `unsupported`, where the adapter

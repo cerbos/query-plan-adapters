@@ -155,6 +155,162 @@
       "status": "unsupported",
       "reason": "Cerbos's intersect() keeps duplicates from whichever list is shorter, so its size depends on comparing the two lengths row by row; the adapter translates intersect() only compared with an empty list (as hasIntersection) and refuses size(intersect(...))."
     },
+    "column/ends-with/char-padded": {
+      "status": "unsupported",
+      "reason": "A column declared char(n) is refused: the database compares and measures it without its padding, the PDP received it padded."
+    },
+    "column/equals/char": {
+      "status": "unsupported",
+      "reason": "A column declared char(n) is refused: the database compares and measures it without its padding, the PDP received it padded."
+    },
+    "column/equals/char-case-sensitive": {
+      "status": "unsupported",
+      "reason": "A column declared char(n) is refused: the database compares and measures it without its padding, the PDP received it padded."
+    },
+    "column/equals/char-with-padding": {
+      "status": "unsupported",
+      "reason": "A column declared char(n) is refused: the database compares and measures it without its padding, the PDP received it padded."
+    },
+    "column/equals/char-without-padding": {
+      "status": "unsupported",
+      "reason": "A column declared char(n) is refused: the database compares and measures it without its padding, the PDP received it padded."
+    },
+    "column/equals/date": {
+      "status": "unsupported",
+      "reason": "A date-time column compared or matched with a string is refused: CEL compares the string the PDP received, the database compares dates."
+    },
+    "column/equals/date-as-timestamp": {
+      "status": "unsupported",
+      "reason": "A date-time column compared or matched with a string is refused: CEL compares the string the PDP received, the database compares dates."
+    },
+    "column/equals/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A date-time column compared or matched with a string is refused: CEL compares the string the PDP received, the database compares dates."
+    },
+    "column/equals/enum": {
+      "status": "unsupported",
+      "reason": "An @Enumerated column is refused: the plan does not say how the application turned the enum into the string the PDP saw."
+    },
+    "column/equals/enum-case": {
+      "status": "unsupported",
+      "reason": "An @Enumerated column is refused: the plan does not say how the application turned the enum into the string the PDP saw."
+    },
+    "column/equals/float-exact": {
+      "status": "unsupported",
+      "reason": "A Float column is refused: the PDP read the single-precision value rounded (0.1), the database compares it widened (0.10000000149)."
+    },
+    "column/equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "A Float column is refused: the PDP read the single-precision value rounded (0.1), the database compares it widened (0.10000000149)."
+    },
+    "column/equals/letter": {
+      "status": "unsupported",
+      "reason": "A Character column is refused: CEL compares the string the PDP saw, which a char(1) column cannot hold in general (two characters, padding)."
+    },
+    "column/equals/uuid": {
+      "status": "unsupported",
+      "reason": "A java.util.UUID column is refused: the plan does not say how the application turned the UUID into the string the PDP saw (case, format)."
+    },
+    "column/equals/uuid-upper-case": {
+      "status": "unsupported",
+      "reason": "A java.util.UUID column is refused: the plan does not say how the application turned the UUID into the string the PDP saw (case, format)."
+    },
+    "column/greater-than/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A date-time column compared or matched with a string is refused: CEL compares the string the PDP received, the database compares dates."
+    },
+    "column/greater-than/float-inexact": {
+      "status": "unsupported",
+      "reason": "A Float column is refused: the PDP read the single-precision value rounded (0.1), the database compares it widened (0.10000000149)."
+    },
+    "column/in/enum": {
+      "status": "unsupported",
+      "reason": "An @Enumerated column is refused: the plan does not say how the application turned the enum into the string the PDP saw."
+    },
+    "column/in/enum-negated": {
+      "status": "unsupported",
+      "reason": "An @Enumerated column is refused: the plan does not say how the application turned the enum into the string the PDP saw."
+    },
+    "column/in/float-inexact-negated": {
+      "status": "unsupported",
+      "reason": "A Float column is refused: the PDP read the single-precision value rounded (0.1), the database compares it widened (0.10000000149)."
+    },
+    "column/in/letter-negated": {
+      "status": "unsupported",
+      "reason": "A Character column is refused: CEL compares the string the PDP saw, which a char(1) column cannot hold in general (two characters, padding)."
+    },
+    "column/in/uuid-negated": {
+      "status": "unsupported",
+      "reason": "A java.util.UUID column is refused: the plan does not say how the application turned the UUID into the string the PDP saw (case, format)."
+    },
+    "column/less-or-equal/float-inexact": {
+      "status": "unsupported",
+      "reason": "A Float column is refused: the PDP read the single-precision value rounded (0.1), the database compares it widened (0.10000000149)."
+    },
+    "column/less-than/date": {
+      "status": "unsupported",
+      "reason": "A date-time column compared or matched with a string is refused: CEL compares the string the PDP received, the database compares dates."
+    },
+    "column/less-than/enum-declaration-order": {
+      "status": "unsupported",
+      "reason": "An @Enumerated column is refused: the plan does not say how the application turned the enum into the string the PDP saw."
+    },
+    "column/less-than/letter-code-point": {
+      "status": "unsupported",
+      "reason": "A Character column is refused: CEL compares the string the PDP saw, which a char(1) column cannot hold in general (two characters, padding)."
+    },
+    "column/less-than/uuid-upper-case": {
+      "status": "unsupported",
+      "reason": "A java.util.UUID column is refused: the plan does not say how the application turned the UUID into the string the PDP saw (case, format)."
+    },
+    "column/not-equals/char-without-padding": {
+      "status": "unsupported",
+      "reason": "A column declared char(n) is refused: the database compares and measures it without its padding, the PDP received it padded."
+    },
+    "column/not-equals/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A date-time column compared or matched with a string is refused: CEL compares the string the PDP received, the database compares dates."
+    },
+    "column/not-equals/enum": {
+      "status": "unsupported",
+      "reason": "An @Enumerated column is refused: the plan does not say how the application turned the enum into the string the PDP saw."
+    },
+    "column/not-equals/enum-value-outside-type": {
+      "status": "unsupported",
+      "reason": "An @Enumerated column is refused: the plan does not say how the application turned the enum into the string the PDP saw."
+    },
+    "column/not-equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "A Float column is refused: the PDP read the single-precision value rounded (0.1), the database compares it widened (0.10000000149)."
+    },
+    "column/not-equals/float-to-double-field": {
+      "status": "unsupported",
+      "reason": "A Float column is refused: the PDP read the single-precision value rounded (0.1), the database compares it widened (0.10000000149)."
+    },
+    "column/not-equals/letter": {
+      "status": "unsupported",
+      "reason": "A Character column is refused: CEL compares the string the PDP saw, which a char(1) column cannot hold in general (two characters, padding)."
+    },
+    "column/not-equals/letter-two-characters": {
+      "status": "unsupported",
+      "reason": "A Character column is refused: CEL compares the string the PDP saw, which a char(1) column cannot hold in general (two characters, padding)."
+    },
+    "column/not-equals/uuid": {
+      "status": "unsupported",
+      "reason": "A java.util.UUID column is refused: the plan does not say how the application turned the UUID into the string the PDP saw (case, format)."
+    },
+    "column/not-equals/uuid-principal-id": {
+      "status": "unsupported",
+      "reason": "A java.util.UUID column is refused: the plan does not say how the application turned the UUID into the string the PDP saw (case, format)."
+    },
+    "column/size/char-padded": {
+      "status": "unsupported",
+      "reason": "A column declared char(n) is refused: the database compares and measures it without its padding, the PDP received it padded."
+    },
+    "column/starts-with/date": {
+      "status": "unsupported",
+      "reason": "A date-time column compared or matched with a string is refused: CEL compares the string the PDP received, the database compares dates."
+    },
     "comparison/equals/bool-equals-equality-result": {
       "status": "unsupported",
       "reason": "Unexpected eq() expression in leaf operand of eq."

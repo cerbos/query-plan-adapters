@@ -11,6 +11,8 @@ import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
@@ -23,7 +25,10 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.UUID;
 import java.util.List;
 
 @Entity
@@ -69,6 +74,34 @@ public class ResourceEntity {
 
     @Column(name = "scope")
     private String scope;
+
+    /** Declared in the corpus order: published, draft, archived. */
+    public enum Status { published, draft, archived }
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "a_status")
+    private Status aStatus;
+
+    @Column(name = "a_uuid")
+    private UUID aUuid;
+
+    @Column(name = "an_object_id")
+    private String anObjectId;
+
+    @Column(name = "a_float")
+    private Float aFloat;
+
+    @Column(name = "a_char", columnDefinition = "char(5)")
+    private String aChar;
+
+    @Column(name = "a_letter")
+    private Character aLetter;
+
+    @Column(name = "a_date")
+    private LocalDate aDate;
+
+    @Column(name = "a_decimal", precision = 12, scale = 2)
+    private BigDecimal aDecimal;
 
     @ElementCollection
     @CollectionTable(name = "resource_owned_by", joinColumns = @JoinColumn(name = "resource_id"))
@@ -122,6 +155,14 @@ public class ResourceEntity {
         this.id = id;
     }
 
+    public void setaStatus(Status aStatus) { this.aStatus = aStatus; }
+    public void setaUuid(UUID aUuid) { this.aUuid = aUuid; }
+    public void setAnObjectId(String anObjectId) { this.anObjectId = anObjectId; }
+    public void setaFloat(Float aFloat) { this.aFloat = aFloat; }
+    public void setaChar(String aChar) { this.aChar = aChar; }
+    public void setaLetter(Character aLetter) { this.aLetter = aLetter; }
+    public void setaDate(LocalDate aDate) { this.aDate = aDate; }
+    public void setaDecimal(BigDecimal aDecimal) { this.aDecimal = aDecimal; }
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
     public String getOid() { return oid; }

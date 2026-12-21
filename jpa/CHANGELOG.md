@@ -24,6 +24,11 @@
   `@Enumerated` field returned every row, drafts included, and `==` returned none. A `Float`
   column compared its widened value with a constant the PDP may have read rounded. Map a
   read-only `String` view of an enum column instead (README, "Column types").
+- A `String` attribute declared as a `char(n)` column (`columnDefinition` or
+  `@JdbcTypeCode(SqlTypes.CHAR)`) throws `UnmappedAttributeException`. The database ignores the
+  padding the PDP saw, so `code == "ab"` matched `"ab   "`.
+- `startsWith`, `endsWith` and `contains` on a date-time column throw
+  `UnsupportedPlanShapeException` instead of matching nothing.
 - A date-time column `in` a list of strings, compared with a string on an attribute declared
   `EXPLICIT`, or a `java.util.Date` column compared with a string column, throws
   `UnsupportedPlanShapeException`. Each was decided as a type mismatch, so

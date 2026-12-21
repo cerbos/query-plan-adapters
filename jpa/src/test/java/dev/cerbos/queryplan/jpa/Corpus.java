@@ -204,6 +204,14 @@ final class Corpus {
             Map.entry("request.resource.attr.aNumber", omitted("aNumber")),
             Map.entry("request.resource.attr.aDouble", omitted("aDouble")),
             Map.entry("request.resource.attr.aOptionalString", omitted("aOptionalString")),
+            Map.entry("request.resource.attr.aStatus", omitted("aStatus")),
+            Map.entry("request.resource.attr.aUuid", omitted("aUuid")),
+            Map.entry("request.resource.attr.anObjectId", omitted("anObjectId")),
+            Map.entry("request.resource.attr.aFloat", omitted("aFloat")),
+            Map.entry("request.resource.attr.aChar", omitted("aChar")),
+            Map.entry("request.resource.attr.aLetter", omitted("aLetter")),
+            Map.entry("request.resource.attr.aDate", omitted("aDate")),
+            Map.entry("request.resource.attr.aDecimal", omitted("aDecimal")),
             // An ISO-date string column.
             Map.entry("request.resource.attr.createdBy", AttributeMapping.field("createdBy")),
             // A delimited hierarchy path.

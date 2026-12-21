@@ -126,6 +126,10 @@ final class LeafTranslator {
     Predicate defaultLeaf(String op, Path<?> path, Object value) {
         StringMatch match = StringMatch.of(op);
         if (match != null) {
+            if (PlanValues.isTemporal(path.getJavaType()) && value instanceof String) {
+                throw Refusals.unsupported(op + "() on a date-time column is not supported: CEL"
+                        + " matches the string the PDP received, whose format the adapter cannot know");
+            }
             if (!String.class.equals(path.getJavaType()) || !(value instanceof String needle)) {
                 return tri.unknown();
             }
