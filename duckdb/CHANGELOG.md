@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `ValueType.FLOAT` declares a single-precision column. It is compared only with constants a float
+  holds exactly, and refused elsewhere: `NUMBER` on such a column over-grants `> 0.1` and `!= 0.1`
+  for an application that sends the PDP the value it reads as text.
+- **Breaking:** fixed over-grants on a `TIMESTAMP` attribute: `matches()` read the epoch digits, and a negated
+  `in` over a list of strings excluded nothing. A string match, `matches()`, `hierarchy()` or `in` a
+  list of strings over one is now refused, as `==` already was.
+- `size()` of a `DATE`, `UUID` or `ENUM` column declared `STRING` no longer fails the query.
 - First release: `translate()` turns a `PlanResources` response from either Cerbos SDK client into a
   DuckDB `WHERE` fragment and its `?` parameters. Collections are `LIST` columns, to-one relations
   are `Join`s, and every shape DuckDB cannot be asked exactly raises `UnsupportedPlanError`.

@@ -66,8 +66,8 @@ Entry(column, value_type=ValueType.DEFAULT, null_convention=NullConvention.UNSET
 ```
 
 - `column` names a column, or a `STRUCT` field path as a tuple: `Entry(("address", "country"))`.
-- `value_type` declares what the column holds: `STRING`, `NUMBER`, `BOOL` or `TIMESTAMP`. Every
-  scalar attribute a policy reads needs one. DuckDB casts between types implicitly (`'5' = 5` is
+- `value_type` declares what the column holds: `STRING`, `NUMBER`, `FLOAT`, `BOOL` or
+  `TIMESTAMP`. Every scalar attribute a policy reads needs one. DuckDB casts between types implicitly (`'5' = 5` is
   true, an integer is truthy) where CEL compares them unequal or raises, and the plan carries no
   types, so an attribute without a `value_type` is refused. Only an `Entry` that maps a `LIST` or a
   joined row leaves it out.
@@ -183,8 +183,17 @@ reproduce, so `R.attr.createdAt == "…"` without `timestamp()` is refused.
 ### Numbers
 
 CEL computes every attribute number as a double. The filter casts the operands of `+`, `-`, `*` and
-`/` to `DOUBLE`, so a `FLOAT` column does not overflow to infinity and an `INTEGER` product does not
-raise. A `DOUBLE` column holding NaN is outside the contract: the PDP cannot receive NaN, and DuckDB
+`/` to `DOUBLE`, so an `INTEGER` product does not raise.
+
+Declare a single-precision `FLOAT` (`REAL`) column as `ValueType.FLOAT`, never `NUMBER`. An
+application that reads it as text sends the PDP the shortest decimal (`0.1`), while DuckDB compares
+the widened double (`0.10000000149011612`), so `> 0.1` and `!= 0.1` would return a row the PDP
+denies. A `FLOAT` attribute is translated only in a comparison or `in` against constants a float
+holds exactly and spells the same way (`0.5`, `2.25`, small integers), where both readings agree.
+Anything else that reads it (arithmetic, `string()`, a comparison with another column) is refused.
+
+A `DECIMAL` column, an `ENUM`, a `UUID` or a `DATE` declared `STRING` compares as the text your
+application reads back from it: the filter casts such a column to `VARCHAR`. A `DOUBLE` column holding NaN is outside the contract: the PDP cannot receive NaN, and DuckDB
 orders it above every number (see "A value the PDP cannot receive" in the conformance README's
 mapping hazards).
 
@@ -208,9 +217,9 @@ in that tier:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 111 / 121 |
-| adversarial | 605 / 715 |
+| core | 45 / 45 |
+| extended | 114 / 124 |
+| adversarial | 637 / 753 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` (105 cases) or is skipped
 because its golden file records a planner divergence (3 extended and 11 adversarial cases), which no

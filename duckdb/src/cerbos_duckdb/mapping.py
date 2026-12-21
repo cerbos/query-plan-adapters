@@ -17,6 +17,7 @@ class ValueType(enum.Enum):
     BOOL = "bool"
     STRING = "string"
     NUMBER = "number"
+    FLOAT = "float"
 
 
 class NullConvention(enum.Enum):
