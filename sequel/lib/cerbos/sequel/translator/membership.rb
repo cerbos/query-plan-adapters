@@ -250,7 +250,7 @@ module Cerbos
           field = scope.mapping&.member_field
           return nil if field.nil? || scope.model.nil?
 
-          kind_of_column_type(scope.model.db_schema.dig(field.to_sym, :type))
+          kind_of_column_type(ColumnTypes.type(scope.model, field))
         end
 
         # A constant whose CEL kind differs from the elements' can never equal one of them.

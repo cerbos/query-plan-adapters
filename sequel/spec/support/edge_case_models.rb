@@ -20,6 +20,9 @@ module EdgeCaseModels
     # An exact decimal, whose attribute is only the double nearest it, so int() over it stays
     # refused where int() over `score` is translated.
     BigDecimal :amount, size: [30, 20]
+    Integer :state
+    String :meta
+    File :digest
   end
 
   DB.create_table!(:edge_authors, **Database::TABLE_OPTIONS) do
@@ -163,4 +166,12 @@ class EdgeDocument < Sequel::Model(Database::DB[:edge_documents])
     join_table: :edge_document_keywords, left_key: :document_id, right_key: :keyword_id
   one_through_one :first_keyword, class: :EdgeKeyword,
     join_table: :edge_document_keywords, left_key: :document_id, right_key: :keyword_id
+end
+
+# The enum and serialization plugins hand the application a name and a decoded value where the
+# column holds an integer and encoded text.
+class EdgePluginDocument < Sequel::Model(Database::DB[:edge_documents])
+  plugin :enum
+  enum :state, draft: 0, archived: 1
+  plugin :serialization, :json, :meta
 end

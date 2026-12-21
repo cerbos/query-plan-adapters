@@ -55,9 +55,9 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 105 / 121 |
-| adversarial | 581 / 715 |
+| core | 44 / 45 |
+| extended | 108 / 124 |
+| adversarial | 611 / 753 |
 
 Every other case is refused with a `Cerbos::Sequel::Error`, which the harness asserts.
 [`conformance-ledger.json`](conformance-ledger.json) gives the reason for each. None is a known
@@ -360,6 +360,22 @@ A path with dots goes through to-one associations, and each hop must be to-one. 
 makes a **correlated scalar subquery** for it, so the path cannot increase the number of rows
 in the result. A hop that does not exist gives NULL, the comparison is UNKNOWN, and the row
 stays out of the result — as it does in Cerbos, which denies a missing path.
+
+The column must hold the value the application sends to Cerbos, in a type the adapter compares
+as CEL does. Mapping anything else raises `UnmappedAttributeError` when a plan reads it:
+
+- a column the table does not have;
+- a column under the `enum` plugin, which stores an integer where the application sends the name,
+  or under `serialization` (and so `column_encryption`), which stores the encoded form;
+- a single-precision float: PostgreSQL `real`, a MySQL `FLOAT`, or a declared `float(p)` up to 24
+  on SQLite. The database compares its binary value, which a constant such as `0.1` does not
+  match where the application reads `0.1`. Use a double or a decimal;
+- any type outside string, integer, float, decimal, boolean, date, time and timestamp, PostgreSQL
+  `uuid`, enum and `char(n)`, and a MySQL `ENUM`.
+
+A PostgreSQL `uuid`, enum, `char(n)` or any `date` column is compared as the text the application
+sends: a lower-case uuid, the enum's label, the value with its padding, `YYYY-MM-DD`. Equality
+with a canonical uuid or date still compares the column itself, so its index serves the query.
 
 The primary key is its own plan variable, so map it by name if a policy reads `R.id`:
 

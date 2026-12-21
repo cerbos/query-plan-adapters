@@ -143,7 +143,7 @@ module Cerbos
           *associations, column = mapping.segments
           node, model =
             if associations.empty?
-              [owner_table[column], owner_model]
+              [ColumnTypes.read(owner_model, owner_table[column], column), owner_model]
             else
               scope = Relations.build_path(
                 owner_model: owner_model,

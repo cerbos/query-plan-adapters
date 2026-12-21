@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "column_types"
 require_relative "sql_support"
 require_relative "errors"
 
@@ -70,7 +71,7 @@ module Cerbos
               "Association #{mapping&.association.inspect} is used as a collection of bare values " \
               "but declares no member_field"
           end
-          table[field.to_sym]
+          ColumnTypes.read(model, table[field.to_sym], field)
         end
 
         # Makes +EXISTS (SELECT 1 FROM ... WHERE <correlation> [AND <conditions>])+.
@@ -88,7 +89,7 @@ module Cerbos
         # path with dots through to-one associations uses this. A scalar subquery cannot
         # increase the number of rows in the result. A JOIN can do that.
         def scalar(column_name)
-          subquery(hops, table[column_name.to_sym], [])
+          subquery(hops, ColumnTypes.read(model, table[column_name.to_sym], column_name), [])
         end
 
         # Makes +CASE WHEN EXISTS (<the hops before the collection>) THEN <expression> END+.

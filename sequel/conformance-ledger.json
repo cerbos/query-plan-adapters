@@ -1,6 +1,7 @@
 {
   "adapter": "sequel",
   "lacks": {
+    "padded-char": {"reason": "MySQL strips a CHAR value's trailing spaces on read, so it cannot hold t2's \"ab   \".", "stores": ["mysql"]},
     "null-list": {"reason": "The harness stores aNumberList as adversarial_number_list_elements rows, one per element, so a null list and [] are both zero rows: a row sent to the PDP as null cannot be stored."},
     "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored.", "stores": ["postgres"]}
   },
@@ -275,6 +276,34 @@
       "status": "unsupported",
       "reason": "`in` between columns under mixed null conventions (an :omitted needle, :explicit members) cannot keep both NULL meanings, so the adapter refuses."
     },
+    "column/equals/float-exact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column."
+    },
+    "column/equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column."
+    },
+    "column/greater-than/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column."
+    },
+    "column/in/float-inexact-negated": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column."
+    },
+    "column/less-or-equal/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column."
+    },
+    "column/not-equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column."
+    },
+    "column/not-equals/float-to-double-field": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column."
+    },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",
       "reason": "`==` between lists holding a computed element (`aDouble / 0.0`, NaN where aDouble is 0) is refused: the comparison would fold in Ruby, whose equality calls NaN equal to itself where CEL's does not."
@@ -330,6 +359,14 @@
     "conditional/ternary/nested-over-parent-fields": {
       "status": "unsupported",
       "reason": "Same to-one parent read as a map as membership/in/map-attribute-keys, under negation."
+    },
+    "conditional/ternary/non-boolean-condition": {
+      "status": "unsupported",
+      "reason": "A ternary over a CEL type error (a number as the condition) cannot keep the error once its branches are folded into a CASE, so the adapter refuses it."
+    },
+    "conditional/ternary/non-boolean-condition-boolean-branches": {
+      "status": "unsupported",
+      "reason": "A ternary over a CEL type error (a number as the condition) cannot keep the error once its branches are folded into a CASE, so the adapter refuses it."
     },
     "hierarchy/ancestor-of/delimiter-from-field": {
       "status": "unsupported",
