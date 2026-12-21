@@ -538,6 +538,14 @@
       "status": "unsupported",
       "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped."
     },
+    "column/equals/float-widened-constant": {
+      "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped.",
+      "status": "unsupported"
+    },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped.",
+      "status": "unsupported"
+    },
     "column/greater-than/float-inexact": {
       "status": "unsupported",
       "reason": "aFloat is a single-precision column (Float(precision=24)): SQL compares the stored binary value, while the application reads back its shortest decimal, so the adapter refuses the column when it is mapped."

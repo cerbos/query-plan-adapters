@@ -157,6 +157,20 @@ cases:
   condition:
     match:
       expr: 'R.attr.aFloat == 0.5'
+- id: 'column/equals/float-widened-constant'
+  tier: adversarial
+  intent: 'A single-precision float attribute equal to 0.10000000149011612, the double a float holding 0.1 widens to.'
+  trap: 'The constant is exactly a float, but the application reads a3 as 0.1, so a translator that only checks the constant fits a float returns a3.'
+  condition:
+    match:
+      expr: 'R.attr.aFloat == 0.10000000149011612 || R.attr.aNumber < 0'
+- id: 'column/greater-or-equal/float-widened-constant'
+  tier: adversarial
+  intent: 'A single-precision float attribute at least 0.10000000149011612.'
+  trap: 'The widened a3 equals the constant, but the application reads it as 0.1, which is less, so returning a3 over-grants.'
+  condition:
+    match:
+      expr: 'R.attr.aFloat >= 0.10000000149011612'
 - id: 'column/equals/float-inexact'
   tier: adversarial
   intent: 'A single-precision float attribute equal to 0.1, which a float holds as 0.100000001490116.'

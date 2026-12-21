@@ -2433,6 +2433,24 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.aFloat == 0.5
+    # column/equals/float-widened-constant
+    - actions:
+        - column/equals/float-widened-constant
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aFloat == 0.10000000149011612 || R.attr.aNumber < 0
+    # column/greater-or-equal/float-widened-constant
+    - actions:
+        - column/greater-or-equal/float-widened-constant
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aFloat >= 0.10000000149011612
     # column/equals/float-inexact
     - actions:
         - column/equals/float-inexact

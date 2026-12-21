@@ -540,9 +540,17 @@
       "status": "unsupported",
       "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused."
     },
+    "column/equals/float-widened-constant": {
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused.",
+      "status": "unsupported"
+    },
     "column/equals/letter": {
       "status": "unsupported",
       "reason": "aLetter is a char(1) column (`@db.Char(1)`, declared on SQLite), refused like any char column: the store's padding rules differ from CEL's string comparison."
+    },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused.",
+      "status": "unsupported"
     },
     "column/greater-than/date-non-canonical": {
       "status": "unsupported",

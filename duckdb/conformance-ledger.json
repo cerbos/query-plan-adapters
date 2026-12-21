@@ -261,6 +261,14 @@
       "status": "unsupported",
       "reason": "A ValueType.FLOAT column is read as the shortest decimal of its single-precision value, so it is compared only with constants a float holds exactly; 0.1, 0.2 and the double column it is compared with are not."
     },
+    "column/equals/float-widened-constant": {
+      "reason": "A ValueType.FLOAT column is read as the shortest decimal of its single-precision value, so it is compared only with constants a float holds exactly; 0.1, 0.2 and the double column it is compared with are not.",
+      "status": "unsupported"
+    },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "A ValueType.FLOAT column is read as the shortest decimal of its single-precision value, so it is compared only with constants a float holds exactly; 0.1, 0.2 and the double column it is compared with are not.",
+      "status": "unsupported"
+    },
     "column/greater-than/float-inexact": {
       "status": "unsupported",
       "reason": "A ValueType.FLOAT column is read as the shortest decimal of its single-precision value, so it is compared only with constants a float holds exactly; 0.1, 0.2 and the double column it is compared with are not."

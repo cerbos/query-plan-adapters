@@ -1,0 +1,50 @@
+{
+  "allowed": [
+    "a2",
+    "a4",
+    "a5",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/greater-or-equal/float-widened-constant",
+  "intent": "A single-precision float attribute at least 0.10000000149011612.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aFloat"
+          },
+          {
+            "value": 0.10000000149011612
+          }
+        ],
+        "operator": "ge"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/greater-or-equal/float-widened-constant",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aFloat >= 0.10000000149011612"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The widened a3 equals the constant, but the application reads it as 0.1, which is less, so returning a3 over-grants."
+}

@@ -161,6 +161,14 @@
       "status": "unsupported",
       "reason": "A Float32 column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double (0.10000000149011612), so it is compared only with constants a float holds exactly; 0.1, 0.2 and a Float64 column are not."
     },
+    "column/equals/float-widened-constant": {
+      "reason": "A Float32 column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double (0.10000000149011612), so it is compared only with constants a float holds exactly; 0.1, 0.2 and a Float64 column are not.",
+      "status": "unsupported"
+    },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "A Float32 column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double (0.10000000149011612), so it is compared only with constants a float holds exactly; 0.1, 0.2 and a Float64 column are not.",
+      "status": "unsupported"
+    },
     "column/greater-than/float-inexact": {
       "status": "unsupported",
       "reason": "A Float32 column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double (0.10000000149011612), so it is compared only with constants a float holds exactly; 0.1, 0.2 and a Float64 column are not."

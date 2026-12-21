@@ -456,7 +456,9 @@ The attribute is the value an application reading the column through a text prot
 PDP: a `real` holding `0.1f` is `0.1`, not `0.10000000149011612`, and a PostgreSQL `char(5)`
 holding `ab` is `"ab   "`. A translation that cannot compare a type exactly refuses it, as a
 translation refuses any other shape it cannot express: a float column compared with a constant
-that is not exactly a float, say, or a char column under a LIKE.
+that is not exactly a float, or with one whose shortest float decimal is another number
+(`0.10000000149011612` is exactly `0.1f`, which the application reads as `0.1`), say, or a char
+column under a LIKE.
 
 - **`padded-char`.** MySQL strips a `char` value's trailing spaces when it reads it, so it cannot
   hold `t2`. `t2` requires `padded-char`, and a MySQL leg lacks it with `"stores": ["mysql"]`.

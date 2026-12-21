@@ -157,6 +157,14 @@
       "status": "unsupported",
       "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column."
     },
+    "column/equals/float-widened-constant": {
+      "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column.",
+      "status": "unsupported"
+    },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column.",
+      "status": "unsupported"
+    },
     "column/greater-than/float-inexact": {
       "status": "unsupported",
       "reason": "aFloat is a single-precision column: the database compares its binary value, widened to a double, but the application reads the shortest decimal that rounds to it, so the adapter refuses the column."

@@ -534,7 +534,7 @@ current PDP, 0.58.0, identical on all six combinations, out of every golden case
 | --- | --- |
 | core | 39 / 45 |
 | extended | 89 / 124 |
-| adversarial | 458 / 753 |
+| adversarial | 458 / 755 |
 
 Every case that does not pass is refused with `UnsupportedQueryPlanError`; none returns wrong rows
 on 0.58.0. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its reason.

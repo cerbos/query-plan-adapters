@@ -285,7 +285,7 @@ total is every golden case in that tier:
 | --- | --- |
 | core | 45 / 45 |
 | extended | 119 / 124 |
-| adversarial | 715 / 753 |
+| adversarial | 717 / 755 |
 
 The [harness](src/adversarial.test.ts) prints the number of skipped planner divergences and
 a breakdown of passing cases by execution path for each PDP. A planner divergence counts

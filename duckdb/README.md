@@ -219,7 +219,7 @@ in that tier:
 | --- | --- |
 | core | 45 / 45 |
 | extended | 114 / 124 |
-| adversarial | 637 / 753 |
+| adversarial | 637 / 755 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` (105 cases) or is skipped
 because its golden file records a planner divergence (3 extended and 11 adversarial cases), which no

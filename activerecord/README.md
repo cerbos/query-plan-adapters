@@ -466,7 +466,7 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 | --- | --- |
 | core | 44 / 45 |
 | extended | 117 / 124 |
-| adversarial | 654 / 753 |
+| adversarial | 654 / 755 |
 
 Every other case is either refused with a `Cerbos::ActiveRecord::Error`, which the harness
 asserts, or listed as a known wrong result. [`conformance-ledger.json`](conformance-ledger.json)

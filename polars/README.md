@@ -201,7 +201,7 @@ recorded in that tier:
 | --- | --- |
 | core | 45 / 45 |
 | extended | 113 / 124 |
-| adversarial | 667 / 753 |
+| adversarial | 667 / 755 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` or skipped because its
 golden file records a planner divergence, which no adapter can pass.

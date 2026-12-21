@@ -527,7 +527,7 @@ the current PDP (0.58.0), where the total is every golden case in the tier:
 | --- | --- |
 | core | 43 / 45 |
 | extended | 55 / 124 |
-| adversarial | 282 / 753 |
+| adversarial | 284 / 755 |
 
 The adapter refuses 528 of the 922 cases on 0.58.0, 57%, most of them shapes the Query DSL
 cannot express without scripts (field-to-field comparison, arithmetic, string length). Every case
