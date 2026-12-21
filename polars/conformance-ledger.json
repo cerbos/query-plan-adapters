@@ -157,6 +157,30 @@
       "status": "unsupported",
       "reason": "A list indexed by a double is not translated: CEL accepts only an integral value there, which the column type cannot promise."
     },
+    "column/equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "A Float32 column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double (0.10000000149011612), so it is compared only with constants a float holds exactly; 0.1, 0.2 and a Float64 column are not."
+    },
+    "column/greater-than/float-inexact": {
+      "status": "unsupported",
+      "reason": "A Float32 column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double (0.10000000149011612), so it is compared only with constants a float holds exactly; 0.1, 0.2 and a Float64 column are not."
+    },
+    "column/in/float-inexact-negated": {
+      "status": "unsupported",
+      "reason": "A Float32 column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double (0.10000000149011612), so it is compared only with constants a float holds exactly; 0.1, 0.2 and a Float64 column are not."
+    },
+    "column/less-or-equal/float-inexact": {
+      "status": "unsupported",
+      "reason": "A Float32 column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double (0.10000000149011612), so it is compared only with constants a float holds exactly; 0.1, 0.2 and a Float64 column are not."
+    },
+    "column/not-equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "A Float32 column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double (0.10000000149011612), so it is compared only with constants a float holds exactly; 0.1, 0.2 and a Float64 column are not."
+    },
+    "column/not-equals/float-to-double-field": {
+      "status": "unsupported",
+      "reason": "A Float32 column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double (0.10000000149011612), so it is compared only with constants a float holds exactly; 0.1, 0.2 and a Float64 column are not."
+    },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",
       "reason": "Division by a literal zero: the plan's JSON writes -0.0 as -0, which the HTTP SDK reads as the integer 0, so the infinity's sign cannot be known."

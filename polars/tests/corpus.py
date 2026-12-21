@@ -391,7 +391,27 @@ SCHEMA = pl.Schema(
         "stepParent": _LEVEL,
         "aNumberList": pl.List(pl.Float64),
         "aBoolList": pl.List(pl.Boolean),
+        "aStatus": pl.Enum(["published", "draft", "archived"]),
+        "aUuid": pl.String,
+        "anObjectId": pl.String,
+        "aFloat": pl.Float32,
+        "aChar": pl.String,
+        "aLetter": pl.String,
+        "aDate": pl.Date,
+        "aDecimal": pl.Decimal(12, 2),
     }
+)
+
+#: The corpus attributes stored in typed columns: conformance/README.md, "Typed columns".
+TYPED = (
+    "aStatus",
+    "aUuid",
+    "anObjectId",
+    "aFloat",
+    "aChar",
+    "aLetter",
+    "aDate",
+    "aDecimal",
 )
 
 
@@ -468,15 +488,28 @@ def build_frame(
                 "stepParent": level(seed.get("stepParentSeedId")),
                 "aNumberList": seed["aNumberList"],
                 "aBoolList": seed["aBoolList"],
+                **{name: seed.get(name) for name in TYPED},
             }
         )
+    as_text = ("aStatus", "aDate", "aDecimal")
     raw = {
-        name: pl.Int64 if name in ("createdAt", "updatedAt") else dtype
+        name: pl.Int64
+        if name in ("createdAt", "updatedAt")
+        else pl.String
+        if name in as_text
+        else dtype
         for name, dtype in SCHEMA.items()
     }
+    for row in rows:
+        if row["aDecimal"] is not None:
+            row["aDecimal"] = repr(row["aDecimal"])
     frame = pl.DataFrame(rows, schema=raw, strict=False)
     return frame.with_columns(
-        pl.col("createdAt").cast(_TIMESTAMP), pl.col("updatedAt").cast(_TIMESTAMP_US)
+        pl.col("createdAt").cast(_TIMESTAMP),
+        pl.col("updatedAt").cast(_TIMESTAMP_US),
+        pl.col("aStatus").cast(SCHEMA["aStatus"]),
+        pl.col("aDate").str.to_date("%Y-%m-%d"),
+        pl.col("aDecimal").str.to_decimal(scale=2),
     )
 
 

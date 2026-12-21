@@ -20,6 +20,12 @@
 
 ### Fixed
 
+- A `Float32` column compared with a constant a float does not hold exactly, such as
+  `R.attr.score > 0.1`, raises `UnsupportedPlanError`: an application reading the column as text
+  sends the PDP `0.1`, which the filter's widened `0.10000000149011612` exceeds. Arithmetic and
+  `string()` over one raise too.
+- A `Date` column is read as its `YYYY-MM-DD` string, and a column of a type with no CEL reading
+  (`Object`, `Binary`, `Time`, `Duration`) raises `UnsupportedPlanError` as soon as a plan reads it.
 - A lambda body testing a resource column against a literal list, such as
   `R.attr.tags.all(t, R.attr.aString in ["a", "b"])`, no longer fails the query with a Polars
   `ShapeError` on a row whose list is empty.

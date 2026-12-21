@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+import struct
 import time
 from collections.abc import Callable, Container
 from dataclasses import dataclass, field, replace
@@ -77,6 +78,51 @@ class Op:
 
 def _refuse(message: str) -> UnsupportedPlanError:
     return UnsupportedPlanError(message)
+
+
+_SINGLE_REFUSAL = (
+    "A Float32 column reaches the PDP as the shortest decimal of its value or as the widened "
+    "double, which differ, so it is compared only with constants a float holds exactly"
+)
+_ORDERED = frozenset({"eq", "ne", "lt", "le", "gt", "ge"})
+
+
+def _single(op: Op) -> bool:
+    return op.dtype == pl.Float32 and not op.is_const
+
+
+def _float32_exact(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return True
+    v = float(value)
+    if not math.isfinite(v) or abs(v) > 3.4e38:
+        return False
+    single = struct.unpack("f", struct.pack("f", v))[0]
+    if single != v:
+        return False
+    for digits in range(1, 10):
+        text = f"{single:.{digits}g}"
+        if struct.unpack("f", struct.pack("f", float(text)))[0] == single:
+            return float(text) == v
+    return False
+
+
+def _admit_single(operator: str, ops: list[Op]) -> None:
+    if operator in _ORDERED:
+        others = [op for op in ops if not _single(op)]
+        if all(op.is_const and _float32_exact(op.const) for op in others):
+            return
+    elif operator == "in" and _single(ops[0]) and not _single(ops[1]):
+        haystack = ops[1]
+        if haystack.items is not None:
+            values = [i.const if i.is_const else math.nan for i in haystack.items]
+        elif haystack.is_const and isinstance(haystack.const, list):
+            values = haystack.const
+        else:
+            values = [math.nan]
+        if all(map(_float32_exact, values)):
+            return
+    raise _refuse(_SINGLE_REFUSAL)
 
 
 _BOOL_NULL = pl.lit(None, dtype=pl.Boolean)
@@ -293,11 +339,16 @@ class Translator:
     def _typed(
         self, expr: pl.Expr, dtype: DType, err: pl.Expr | None, depth: int
     ) -> Op:
-        if isinstance(dtype, (pl.Categorical, pl.Enum)):
+        if isinstance(dtype, (pl.Categorical, pl.Enum)) or dtype == pl.Date:
             expr, dtype = expr.cast(pl.String), pl.String()
         elif isinstance(dtype, pl.Array):
             expr, dtype = expr.arr.to_list(), pl.List(dtype.inner)
         kind = _kind_of(dtype)
+        if kind == "unknown":
+            raise _refuse(
+                f"A column of type {dtype} has no CEL reading this adapter reproduces: map it to "
+                "an expression of a supported type"
+            )
         elem = None
         if isinstance(dtype, pl.List):
             elem = self._typed(pl.element(), dtype.inner, pl.lit(False), depth + 1)
@@ -395,6 +446,8 @@ class Translator:
                 f"{node.operator} takes {count} operands, got {len(node.operands)}"
             )
         ops = [self.translate(child, env, depth) for child in node.operands]
+        if any(map(_single, ops)):
+            _admit_single(node.operator, ops)
         for op in ops:
             if 0 < op.depth < depth:
                 raise _refuse(
@@ -1285,10 +1338,14 @@ class Translator:
                     "A map literal with a key that is not a literal string is not translated"
                 )
             fields[key.value] = self.translate(value, env, depth)
+        if any(map(_single, fields.values())):
+            raise _refuse(_SINGLE_REFUSAL)
         return Op(None, "map", None, fields=fields, depth=_depth(*fields.values()))
 
     def _op_list(self, node: Expr, env, depth) -> Op:
         items = tuple(self.translate(child, env, depth) for child in node.operands)
+        if any(map(_single, items)):
+            raise _refuse(_SINGLE_REFUSAL)
         return Op(None, "list", None, items=items, depth=_depth(*items))
 
     def _op_get_field(self, node: Expr, env, depth) -> Op:
