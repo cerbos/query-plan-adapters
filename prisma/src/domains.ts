@@ -73,11 +73,12 @@ export function settleColumnDomains(
   const { operator, operands } = expr;
 
   if ((operator === "eq" || operator === "ne") && operands.length === 2) {
-    const index = operands.findIndex((operand) => referenceDomain(operand, context) !== undefined);
+    const domains = operands.map((operand) => referenceDomain(operand, context));
+    const index = domains.findIndex((domain) => domain !== undefined);
     const other = operands[1 - index];
+    const domain = domains[index];
 
-    if (index !== -1 && other !== undefined && isValueOperand(other)) {
-      const domain = referenceDomain(operands[index]!, context)!;
+    if (domain !== undefined && other !== undefined && isValueOperand(other)) {
 
       if (!isString(other.value) || domain.holds(other.value)) return expr;
 

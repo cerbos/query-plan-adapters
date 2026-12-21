@@ -426,20 +426,19 @@ export function enterLambdaScope(
       const projection = relations?.[relations.length - 1]?.field;
 
       if (projection) {
+        const mapping = lookupMapping(fullMapper, collectionPath);
+        const element = lookupElementFields(fullMapper, collectionPath)?.[projection];
+
         return {
           field: projection,
-          valueType:
-            lookupMapping(fullMapper, collectionPath)?.valueType ??
-            lookupElementFields(fullMapper, collectionPath)?.[projection]?.valueType,
-          int32:
-            lookupMapping(fullMapper, collectionPath)?.int32 ??
-            lookupElementFields(fullMapper, collectionPath)?.[projection]?.int32,
-          enumValues: lookupElementFields(fullMapper, collectionPath)?.[projection]?.enumValues,
-          uuid: lookupElementFields(fullMapper, collectionPath)?.[projection]?.uuid,
-          unsupportedType: lookupElementFields(fullMapper, collectionPath)?.[projection]?.unsupportedType,
+          valueType: mapping?.valueType ?? element?.valueType,
+          int32: mapping?.int32 ?? element?.int32,
+          enumValues: element?.enumValues,
+          uuid: element?.uuid,
+          unsupportedType: element?.unsupportedType,
           // A projected list carries null values, unlike missing fields on object elements.
           nullAttributeRepresentation: "explicit",
-          nullable: lookupElementFields(fullMapper, collectionPath)?.[projection]?.nullable,
+          nullable: element?.nullable,
         };
       }
     }
