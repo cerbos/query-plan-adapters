@@ -296,9 +296,7 @@ internal sealed partial class Translator
     /// <summary>The store types of the column a mapped path reads, from every entity type its declaring CLR type maps to.</summary>
     private IEnumerable<string> StoreTypes(LambdaExpression path)
     {
-        var body = path.Body;
-        while (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } u) body = u.Operand;
-        if (body is not MemberExpression { Expression: { } owner } member) return [];
+        if (Ex.Unwrap(path.Body) is not MemberExpression { Expression: { } owner } member) return [];
         return _model.GetEntityTypes()
             .Where(et => et.ClrType == owner.Type)
             .Select(et => et.FindProperty(member.Member.Name))

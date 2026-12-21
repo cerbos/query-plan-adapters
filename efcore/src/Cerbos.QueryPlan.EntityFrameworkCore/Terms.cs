@@ -240,7 +240,7 @@ internal static class Ex
         return And(HopsPresent(inner), present);
     }
 
-    private static Expression Unwrap(Expression e) =>
+    public static Expression Unwrap(Expression e) =>
         e is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } u ? Unwrap(u.Operand) : e;
 
     /// <summary>Normalises a column to the nullable type its kind compares in.</summary>
