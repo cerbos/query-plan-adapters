@@ -23,19 +23,28 @@ module Cerbos
       # a char(n) with its padding, a date as `YYYY-MM-DD`. A literal that is the column's own
       # text form compares equal to the column natively, which keeps its index.
       class TextForm < Arel::Nodes::NamedFunction
-        def initialize(attribute, kind, name, args)
+        def initialize(attribute, kind, name, args, width: nil)
           super(name, args)
           @attribute = attribute
           @kind = kind
+          @width = width
         end
 
-        attr_reader :attribute, :kind
+        attr_reader :attribute, :kind, :width
+
+        # Two columns whose text forms are equal exactly when the columns are: a char(n) only
+        # with another of the same n.
+        def same_form?(other)
+          other.is_a?(TextForm) && other.kind == kind && other.width == width
+        end
 
         def native_literal?(value)
           return false unless value.is_a?(::String)
 
           case kind
           when :uuid then value.match?(CANONICAL_UUID) && value == value.downcase
+          # RPAD returns exactly n characters, and bpchar equality ignores trailing spaces.
+          when :padded then value.length == width
           when :date
             parts = CANONICAL_DATE.match(value)
             !parts.nil? && parts[1].to_i.positive? && ::Date.valid_date?(*parts.captures.map(&:to_i))
@@ -73,7 +82,9 @@ module Cerbos
         cast = [Arel::Nodes::As.new(attribute, Arel.sql("TEXT"))]
         case kind
         # A cast drops a char(n) value's padding, which the application reads.
-        when :padded then TextForm.new(attribute, kind, "RPAD", [Arel::Nodes::NamedFunction.new("CAST", cast), quoted.call(column.limit || 1)])
+        when :padded
+          width = column.limit || 1
+          TextForm.new(attribute, kind, "RPAD", [Arel::Nodes::NamedFunction.new("CAST", cast), quoted.call(width)], width: width)
         when :date
           if adapter(model) == :postgres
             TextForm.new(attribute, kind, "TO_CHAR", [attribute, quoted.call("YYYY-MM-DD")])

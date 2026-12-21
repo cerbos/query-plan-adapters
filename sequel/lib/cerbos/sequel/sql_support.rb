@@ -108,14 +108,14 @@ module Cerbos
       # text form, compared natively instead, so its index serves the test.
       def native_text_form(left, right)
         native = ->(side) { side.is_a?(ColumnTypes::TextForm) && NATIVE_KINDS.include?(side.kind) }
-        return [left.column, right.column] if native.call(left) && native.call(right) && left.kind == right.kind
+        return [left.column, right.column] if native.call(left) && left.same_form?(right)
         return [left.column, right] if native.call(left) && left.native_literal?(right)
         return [left, right.column] if native.call(right) && right.native_literal?(left)
 
         [left, right]
       end
 
-      NATIVE_KINDS = %i[uuid date].freeze
+      NATIVE_KINDS = %i[uuid date padded].freeze
 
       # A Ruby value about to go into SQL, refused if Sequel would literalize it as another
       # value. A Time keeps six fractional digits there. See {Timestamps.assert_bindable}. A

@@ -248,7 +248,7 @@ module Cerbos
         return node unless column.is_a?(ColumnTypes::TextForm) && NATIVE_KINDS.include?(column.kind)
 
         literals = literal.is_a?(Array) ? literal : [literal]
-        if literals.all? { |value| value.is_a?(ColumnTypes::TextForm) && value.kind == column.kind }
+        if literals.all? { |value| column.same_form?(value) }
           return node.class.new(column.attribute, literal.is_a?(Array) ? literals.map(&:attribute) : literal.attribute)
         end
         return node unless literals.all? { |value| literal_string?(value) && column.native_literal?(value.value) }
@@ -256,7 +256,7 @@ module Cerbos
         node.class.new(column.attribute, literal)
       end
 
-      NATIVE_KINDS = %i[uuid date].freeze
+      NATIVE_KINDS = %i[uuid date padded].freeze
 
       def literal_string?(node)
         (node.is_a?(Arel::Nodes::Quoted) || node.is_a?(Arel::Nodes::Casted)) && node.value.is_a?(::String)

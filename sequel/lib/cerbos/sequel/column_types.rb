@@ -23,14 +23,21 @@ module Cerbos
       # a char(n) with its padding, a date as +YYYY-MM-DD+. A literal that is the column's own
       # text form compares equal to the column natively, which keeps its index.
       class TextForm < ::Sequel::SQL::GenericExpression
-        def initialize(column, kind, expression)
+        def initialize(column, kind, expression, width: nil)
           @column = column
           @kind = kind
           @expression = expression
+          @width = width
           super()
         end
 
-        attr_reader :column, :kind
+        attr_reader :column, :kind, :width
+
+        # Two columns whose text forms are equal exactly when the columns are: a char(n) only
+        # with another of the same n.
+        def same_form?(other)
+          other.is_a?(TextForm) && other.kind == kind && other.width == width
+        end
 
         def to_s_append(dataset, sql)
           dataset.literal_append(sql, @expression)
@@ -41,6 +48,8 @@ module Cerbos
 
           case kind
           when :uuid then value.match?(CANONICAL_UUID)
+          # rpad returns exactly n characters, and bpchar equality ignores trailing spaces.
+          when :padded then value.length == width
           when :date
             parts = CANONICAL_DATE.match(value)
             !parts.nil? && parts[1].to_i.positive? && ::Date.valid_date?(*parts.captures.map(&:to_i))
@@ -79,15 +88,16 @@ module Cerbos
         return node if kind.nil? || (kind == :date && database == :sqlite)
 
         text = ::Sequel.cast(node, :text)
+        width = (kind == :padded) ? column[:max_length] || 1 : nil
         expression =
           case kind
           # A cast drops a char(n) value's padding, which the application reads.
-          when :padded then ::Sequel.function(:rpad, text, column[:max_length] || 1)
+          when :padded then ::Sequel.function(:rpad, text, width)
           when :date
             (database == :postgres) ? ::Sequel.function(:to_char, node, "YYYY-MM-DD") : ::Sequel.function(:date_format, node, "%Y-%m-%d")
           else text
           end
-        TextForm.new(node, kind, expression)
+        TextForm.new(node, kind, expression, width: width)
       end
 
       def refusal(model, name)

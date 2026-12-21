@@ -22,7 +22,8 @@
   `YYYY-MM-DD`). An upper-case uuid constant matched the column, `aDate == "2024-1-5"` matched
   5 January, `code == "ab"` matched `"ab   "`, and an enum ordered by declaration. A principal id
   that is not a uuid, or a label outside the enum, no longer fails the whole query on PostgreSQL.
-  Equality with a canonical uuid or date still compares the column, so its index serves it.
+  Equality with a canonical uuid or date, or with a `char(n)` constant of exactly n characters,
+  still compares the column, so its index serves it.
 - String concatenation with a to-one association column (`R.attr.parent.aString + "x"`) wrote the
   association's subquery as the text of a Ruby object, so a negated comparison over-granted.
 - Int `+`, `-`, `*` and `/ -1` that overflow int64 are UNKNOWN, as CEL's overflow error denies the
