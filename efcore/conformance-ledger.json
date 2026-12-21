@@ -1,8 +1,16 @@
 {
   "adapter": "efcore",
   "lacks": {
-    "null-list": {"reason": "The harness stores aNumberList as NumberElement rows, a one-to-many navigation, so a null list and [] are both zero rows: a row sent to the PDP as null cannot be stored."},
-    "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored. SQLite holds it, but its length(), substr() and replace() read a string as C text up to the first NUL, and EF Core translates to no SQLite function that sees past one: size() and every string match would answer for the prefix alone.", "stores": ["postgres", "sqlite"]}
+    "null-list": {
+      "reason": "The harness stores aNumberList as NumberElement rows, a one-to-many navigation, so a null list and [] are both zero rows: a row sent to the PDP as null cannot be stored."
+    },
+    "nul-in-string": {
+      "reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored. SQLite holds it, but its length(), substr() and replace() read a string as C text up to the first NUL, and EF Core translates to no SQLite function that sees past one: size() and every string match would answer for the prefix alone.",
+      "stores": [
+        "postgres",
+        "sqlite"
+      ]
+    }
   },
   "cases": {
     "arithmetic/add/int-of-string-plus-constant": {
@@ -155,6 +163,158 @@
     "collection/index/positional-read-of-joined-list-inside-list-index": {
       "status": "unsupported",
       "reason": "Indexing a list read from the store needs its position column: declare one in the attribute map, since a related table has no row order to read a position from."
+    },
+    "column/ends-with/char-padded": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/equals/char": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/equals/char-case-sensitive": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/equals/char-with-padding": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/equals/char-without-padding": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/equals/date": {
+      "status": "unsupported",
+      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
+    },
+    "column/equals/date-as-timestamp": {
+      "status": "unsupported",
+      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
+    },
+    "column/equals/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
+    },
+    "column/equals/enum": {
+      "status": "unsupported",
+      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
+    },
+    "column/equals/enum-case": {
+      "status": "unsupported",
+      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
+    },
+    "column/equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116."
+    },
+    "column/equals/letter": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/equals/uuid": {
+      "status": "unsupported",
+      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
+    },
+    "column/equals/uuid-upper-case": {
+      "status": "unsupported",
+      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
+    },
+    "column/greater-than/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
+    },
+    "column/greater-than/float-inexact": {
+      "status": "unsupported",
+      "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116."
+    },
+    "column/in/enum": {
+      "status": "unsupported",
+      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
+    },
+    "column/in/enum-negated": {
+      "status": "unsupported",
+      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
+    },
+    "column/in/float-inexact-negated": {
+      "status": "unsupported",
+      "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116."
+    },
+    "column/in/letter-negated": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/in/uuid-negated": {
+      "status": "unsupported",
+      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
+    },
+    "column/less-or-equal/float-inexact": {
+      "status": "unsupported",
+      "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116."
+    },
+    "column/less-than/date": {
+      "status": "unsupported",
+      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
+    },
+    "column/less-than/enum-declaration-order": {
+      "status": "unsupported",
+      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
+    },
+    "column/less-than/letter-code-point": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/less-than/uuid-upper-case": {
+      "status": "unsupported",
+      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
+    },
+    "column/not-equals/char-without-padding": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/not-equals/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
+    },
+    "column/not-equals/enum": {
+      "status": "unsupported",
+      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
+    },
+    "column/not-equals/enum-value-outside-type": {
+      "status": "unsupported",
+      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
+    },
+    "column/not-equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116."
+    },
+    "column/not-equals/float-to-double-field": {
+      "status": "unsupported",
+      "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116."
+    },
+    "column/not-equals/letter": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/not-equals/letter-two-characters": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/not-equals/uuid": {
+      "status": "unsupported",
+      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
+    },
+    "column/not-equals/uuid-principal-id": {
+      "status": "unsupported",
+      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
+    },
+    "column/size/char-padded": {
+      "status": "unsupported",
+      "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
+    },
+    "column/starts-with/date": {
+      "status": "unsupported",
+      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
     },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",

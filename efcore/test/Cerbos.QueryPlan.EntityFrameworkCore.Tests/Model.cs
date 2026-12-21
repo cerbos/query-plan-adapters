@@ -17,6 +17,14 @@ public class Resource
     public string? Scope { get; set; }
     public DateTime? CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
+    public Status? AStatus { get; set; }
+    public Guid? AUuid { get; set; }
+    public string? AnObjectId { get; set; }
+    public float? AFloat { get; set; }
+    public string? AChar { get; set; }
+    public string? ALetter { get; set; }
+    public DateOnly? ADate { get; set; }
+    public decimal? ADecimal { get; set; }
     public List<Tag> Tags { get; set; } = [];
     public List<NumberElement> NumberList { get; set; } = [];
     public List<BoolElement> BoolList { get; set; } = [];
@@ -28,6 +36,13 @@ public class Resource
     public Parent? StepParent { get; set; }
     public string? PeerId { get; set; }
     public Resource? Peer { get; set; }
+}
+
+public enum Status
+{
+    Published,
+    Draft,
+    Archived,
 }
 
 public class Tag
@@ -130,6 +145,10 @@ public class CorpusContext(DbContextOptions<CorpusContext> options, string? coll
             r.HasOne(x => x.Parent).WithOne().HasForeignKey<Parent>(p => p.ResourceId);
             r.HasOne(x => x.StepParent).WithMany().HasForeignKey(x => x.StepParentId).OnDelete(DeleteBehavior.NoAction);
             r.HasOne(x => x.Peer).WithMany().HasForeignKey(x => x.PeerId).OnDelete(DeleteBehavior.NoAction);
+            r.Property(x => x.AnObjectId).HasMaxLength(24);
+            r.Property(x => x.AChar).HasColumnType("char(5)");
+            r.Property(x => x.ALetter).HasColumnType("char(1)");
+            r.Property(x => x.ADecimal).HasPrecision(12, 2);
         });
         modelBuilder.Entity<Category>().HasMany(c => c.SubCategories).WithOne().HasForeignKey(s => s.CategoryId);
         modelBuilder.Entity<SubCategory>().HasMany(s => s.Labels).WithOne().HasForeignKey(l => l.SubCategoryId);

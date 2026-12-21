@@ -45,7 +45,7 @@ var attributes = new AttributeMap<Document>()
     .Field("request.resource.attr.ownerId", d => d.OwnerId)
     .Field("request.resource.attr.public", d => d.IsPublic);
 
-var filter = QueryPlanAdapter.ToFilter(plan, new QueryPlanOptions<Document>(DatabaseProvider.SqlServer, attributes));
+var filter = QueryPlanAdapter.ToFilter(plan, new QueryPlanOptions<Document>(DatabaseProvider.SqlServer, db.Model, attributes));
 
 var documents = await db.Documents
     .Where(filter.Predicate)
@@ -81,7 +81,9 @@ var attributes = new AttributeMap<Document>()
 
 - **`Field`** maps a scalar to a column: a string, a number, a boolean, a `DateTime` or a
   `DateTimeOffset`. A path may pass through to-one navigations, and a null navigation is a missing
-  attribute, as it is to Cerbos.
+  attribute, as it is to Cerbos. Any other CLR type (an enum, `Guid`, `DateOnly`, `char`) throws
+  `ArgumentException`: CEL reads the text your application sends, and the database compares
+  something else. Map the text into a string column instead.
 - **`List(name, path, element, position)`** maps a list of scalars stored one per related row.
   `element` is the column holding the value.
 - **`List(name, path, fields, position)`** maps a list of objects stored one per related row.
@@ -113,6 +115,21 @@ every operator but equality treats a null as the CEL error it is, and the error 
 
 The predicate means the same with or without `UseRelationalNulls`: it never applies SQL `NOT` to a
 value that can be NULL.
+
+### Column types the model names
+
+`QueryPlanOptions` takes the context's model (`db.Model`), so a translation sees each mapped
+column's store type as well as its CLR type:
+
+- **Single precision.** A `float` property, or one stored as `real` on PostgreSQL or SQL Server,
+  holds a different number from the double the plan carries: CEL reads `0.1f` as `0.1` and the
+  database as `0.100000001490116`. It is compared only with `==`, `!=`, an ordering or `in`
+  against constants a float holds exactly with the same shortest spelling (`0.5`, `0.25`, `3`).
+  Any other use is refused with `UnmappedAttributeException`.
+- **PostgreSQL `character(n)` and `citext`.** `character(n)` ignores its padding when it compares,
+  measures or casts, where CEL reads `"ab   "`, and `citext` ignores case. Either is refused with
+  `UnmappedAttributeException`; store the attribute as `text` or `varchar`. SQL Server's `char(n)`
+  translates, under the trailing-space handling below.
 
 ## Database requirements
 
@@ -199,9 +216,9 @@ passed:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 113 / 121 |
-| adversarial | 627 / 715 |
+| core | 36 / 45 |
+| extended | 114 / 124 |
+| adversarial | 638 / 753 |
 
 Every case that does not pass is listed with its reason in
 [`conformance-ledger.json`](conformance-ledger.json). Every entry is `unsupported`: the adapter throws

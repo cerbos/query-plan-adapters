@@ -11,7 +11,7 @@ using PlanExpression = Cerbos.Api.V1.Engine.PlanResourcesFilter.Types.Expression
 
 namespace Cerbos.QueryPlan.EntityFrameworkCore;
 
-internal sealed class Translator
+internal sealed partial class Translator
 {
     private const int MaxUnrolledElements = 64;
 
@@ -31,10 +31,14 @@ internal sealed class Translator
     private readonly ParameterExpression _root;
     private readonly IReadOnlyDictionary<string, Mapping> _rootMap;
     private readonly CelTimestamp _now;
+    private readonly HashSet<Operand> _singleAdmitted = new(ReferenceEqualityComparer.Instance);
+    private bool _readingAdmitted;
+    private readonly Microsoft.EntityFrameworkCore.Metadata.IModel _model;
 
-    public Translator(DatabaseProvider provider, NullConvention defaultNulls, ParameterExpression root, IReadOnlyDictionary<string, Mapping> rootMap, DateTimeOffset now)
+    public Translator(DatabaseProvider provider, Microsoft.EntityFrameworkCore.Metadata.IModel model, NullConvention defaultNulls, ParameterExpression root, IReadOnlyDictionary<string, Mapping> rootMap, DateTimeOffset now)
     {
         _provider = provider;
+        _model = model;
         _defaultNulls = defaultNulls;
         _root = root;
         _rootMap = rootMap;
@@ -47,7 +51,7 @@ internal sealed class Translator
     private Term Translate(Operand operand, ImmutableDictionary<string, Term> scope) => operand.NodeCase switch
     {
         Operand.NodeOneofCase.Value => new ConstTerm(Cel.FromProto(operand.Value)),
-        Operand.NodeOneofCase.Variable => Resolve(operand.Variable, scope),
+        Operand.NodeOneofCase.Variable => ResolveOperand(operand, scope),
         Operand.NodeOneofCase.Expression => TranslateExpression(operand.Expression, scope),
         _ => throw new QueryPlanRefusedException($"The plan holds an empty operand ({operand.NodeCase})."),
     };
@@ -104,8 +108,10 @@ internal sealed class Translator
                 Arity(3);
                 return Ternary(AsBool(Arg(0)), Arg(1), Arg(2));
             case "eq" or "ne" or "lt" or "le" or "gt" or "ge":
+                AdmitSingle(ops, both: true);
                 return Binary((a, b) => Compare(e.Operator, a, b));
             case "in":
+                AdmitSingle(ops, both: false);
                 return Binary(In);
             case "startsWith" or "endsWith" or "contains":
                 return Binary((a, b) => StringMatch(e.Operator, a, b));
@@ -242,6 +248,86 @@ internal sealed class Translator
 
     // -- variables ------------------------------------------------------------------------------
 
+    private Term ResolveOperand(Operand operand, ImmutableDictionary<string, Term> scope)
+    {
+        var outer = _readingAdmitted;
+        _readingAdmitted = _singleAdmitted.Contains(operand);
+        try
+        {
+            return Resolve(operand.Variable, scope);
+        }
+        finally
+        {
+            _readingAdmitted = outer;
+        }
+    }
+
+    /// <summary>
+    /// CEL reads a single-precision column as the double its shortest spelling names (0.1f is 0.1), where
+    /// the store widens it (0.100000001490116). The two agree only against a constant a float holds
+    /// exactly and spells as that same double.
+    /// </summary>
+    private void AdmitSingle(IList<Operand> ops, bool both)
+    {
+        if (ops.Count != 2) return;
+        for (var i = 0; i < 2; i++)
+        {
+            if (!both && i == 1) break;
+            if (ops[i].NodeCase == Operand.NodeOneofCase.Variable && ops[1 - i].NodeCase == Operand.NodeOneofCase.Value
+                && SingleExact(Cel.FromProto(ops[1 - i].Value)))
+            {
+                _singleAdmitted.Add(ops[i]);
+            }
+        }
+    }
+
+    private static bool SingleExact(object value) => value switch
+    {
+        double d => !double.IsFinite(d) || ((double)(float)d == d && double.Parse(((float)d).ToString(System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture) == d),
+        List<object> items => items.All(SingleExact),
+        Dictionary<string, object> => false,
+        _ => true,
+    };
+
+    private bool IsSingle(LambdaExpression path) =>
+        (Nullable.GetUnderlyingType(path.Body.Type) ?? path.Body.Type) == typeof(float)
+        || (_provider != DatabaseProvider.Sqlite && StoreTypes(path).Any(t => SingleStoreType().IsMatch(t)));
+
+    /// <summary>The store types of the column a mapped path reads, from every entity type its declaring CLR type maps to.</summary>
+    private IEnumerable<string> StoreTypes(LambdaExpression path)
+    {
+        var body = path.Body;
+        while (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } u) body = u.Operand;
+        if (body is not MemberExpression { Expression: { } owner } member) return [];
+        return _model.GetEntityTypes()
+            .Where(et => et.ClrType == owner.Type)
+            .Select(et => et.FindProperty(member.Member.Name))
+            .OfType<Microsoft.EntityFrameworkCore.Metadata.IProperty>()
+            .Select(p => Microsoft.EntityFrameworkCore.RelationalPropertyExtensions.GetColumnType(p).Trim().ToLowerInvariant());
+    }
+
+    /// <summary>
+    /// PostgreSQL ignores a <c>character(n)</c> value's padding when it compares, measures or casts it,
+    /// and <c>citext</c> ignores case, where CEL reads the padded, cased text the application does.
+    /// </summary>
+    private void RefuseStoreType(LambdaExpression path, string name)
+    {
+        if (_provider != DatabaseProvider.PostgreSql) return;
+        if (StoreTypes(path).FirstOrDefault(t => PostgresInexactText().IsMatch(t)) is { } type)
+        {
+            throw new UnmappedAttributeException($"'{name}' is a PostgreSQL {type} column, which compares differently from the text CEL reads: character(n) ignores its padding and citext ignores case. Map it onto a text or varchar column.");
+        }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(real|float4|float\s*\(\s*([1-9]|1\d|2[0-4])\s*\))$")]
+    private static partial System.Text.RegularExpressions.Regex SingleStoreType();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(character|char|bpchar)(\s*\(\s*\d+\s*\))?$|^citext$")]
+    private static partial System.Text.RegularExpressions.Regex PostgresInexactText();
+
+    private static QueryPlanRefusedException SingleRefusal(string name) => new UnmappedAttributeException(
+        $"'{name}' is a single-precision column, which CEL reads as the double its shortest spelling names (0.1f is 0.1) and the database widens (0.100000001490116). It is compared only with ==, !=, an ordering or in against constants a float holds exactly, such as 0.5; map it onto a double column for anything else.");
+
     private Term Resolve(string name, ImmutableDictionary<string, Term> scope)
     {
         if (!name.StartsWith("request.", StringComparison.Ordinal))
@@ -292,6 +378,8 @@ internal sealed class Translator
         {
             case FieldMapping f:
                 {
+                    RefuseStoreType(f.Path, name);
+                    if (IsSingle(f.Path) && !_readingAdmitted) throw SingleRefusal(name);
                     var value = Ex.Normalise(body, f.Kind);
                     var nulls = f.Nulls ?? _defaultNulls;
                     return nulls == NullConvention.Omitted
@@ -299,6 +387,11 @@ internal sealed class Translator
                         : new ScalarTerm(value, hops, f.Kind, Ex.CanBeNull(value.Type));
                 }
             case ListMapping l:
+                if (l.Element is ScalarElement e)
+                {
+                    if (IsSingle(e.Value)) throw SingleRefusal(name);
+                    RefuseStoreType(e.Value, name);
+                }
                 return new ListTerm(body, l.ElementType, ElementFactory(l.Element), hops, l.Position);
             default:
                 throw new InvalidOperationException($"Unknown mapping for '{name}'.");
@@ -311,7 +404,8 @@ internal sealed class Translator
         {
             var value = Ex.Normalise(Ex.Rebind(s.Value, e), s.Kind);
             return new ScalarTerm(value, Ex.True, s.Kind, Ex.CanBeNull(value.Type));
-        },
+        }
+        ,
         ObjectElement o => e => new ObjectTerm(e, o.Fields),
         _ => throw new InvalidOperationException("Unknown element mapping."),
     };

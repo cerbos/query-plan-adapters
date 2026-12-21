@@ -35,7 +35,7 @@ public static class QueryPlanAdapter
                 {
                     throw new QueryPlanRefusedException("A conditional plan carries no condition.");
                 }
-                var translator = new Translator(options.Provider, options.Nulls, root, options.Attributes.Entries, options.Now ?? DateTimeOffset.UtcNow);
+                var translator = new Translator(options.Provider, options.Model, options.Nulls, root, options.Attributes.Entries, options.Now ?? DateTimeOffset.UtcNow);
                 var body = translator.TranslateCondition(SetFunctions.Rewrite(filter.Condition));
                 if (options.Provider == DatabaseProvider.PostgreSql && NulFinder.Holds(body))
                 {
