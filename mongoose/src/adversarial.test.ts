@@ -4,7 +4,7 @@ import * as path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "@jest/globals";
 import type { PlanResourcesResponse } from "@cerbos/core";
-import mongoose, { model, Schema } from "mongoose";
+import mongoose, { model, Schema, Types } from "mongoose";
 
 import { PlanKind, queryPlanToMongoose, UnsupportedQueryPlanError } from ".";
 import {
@@ -60,6 +60,15 @@ interface Seed {
   /** Homogeneous scalar lists. A null ELEMENT is a value, not an absent attribute. */
   aNumberList: (number | null)[];
   aBoolList: (boolean | null)[];
+  /** The typed columns (conformance/README.md, "Typed columns"); absent is a missing attribute. */
+  aStatus?: string;
+  aUuid?: string;
+  anObjectId?: string;
+  aFloat?: number;
+  aChar?: string;
+  aLetter?: string;
+  aDate?: string;
+  aDecimal?: number;
 }
 
 interface DerivedEntry {
@@ -135,6 +144,14 @@ interface AdversarialResourceDocument {
   stepParent: AdversarialRelationLevel | null;
   aNumberList: (number | null)[];
   aBoolList: (boolean | null)[];
+  aStatus: string | null;
+  aUuid: string | null;
+  anObjectId: Types.ObjectId | null;
+  aFloat: number | null;
+  aChar: string | null;
+  aLetter: string | null;
+  aDate: string | null;
+  aDecimal: number | null;
 }
 
 const tagSchema = new Schema<Tag>(
@@ -219,6 +236,16 @@ const resourceSchema = new Schema<AdversarialResourceDocument>(
     // null.
     aNumberList: { type: [Number], default: [] },
     aBoolList: { type: [Boolean], default: [] },
+    // The typed columns. MongoDB has a type of its own only for the ObjectId; the rest are held in
+    // the nearest type it has, text or a double.
+    aStatus: { type: String, default: null },
+    aUuid: { type: String, default: null },
+    anObjectId: { type: Schema.Types.ObjectId, default: null },
+    aFloat: { type: Number, default: null },
+    aChar: { type: String, default: null },
+    aLetter: { type: String, default: null },
+    aDate: { type: String, default: null },
+    aDecimal: { type: Number, default: null },
   },
   { id: false },
 );
@@ -324,6 +351,14 @@ function toDocument(seed: Seed): AdversarialResourceDocument {
     stepParent: storedLevel(seed.stepParentSeedId),
     aNumberList: seed.aNumberList,
     aBoolList: seed.aBoolList,
+    aStatus: seed.aStatus ?? null,
+    aUuid: seed.aUuid ?? null,
+    anObjectId: seed.anObjectId === undefined ? null : new Types.ObjectId(seed.anObjectId),
+    aFloat: seed.aFloat ?? null,
+    aChar: seed.aChar ?? null,
+    aLetter: seed.aLetter ?? null,
+    aDate: seed.aDate ?? null,
+    aDecimal: seed.aDecimal ?? null,
   };
 }
 

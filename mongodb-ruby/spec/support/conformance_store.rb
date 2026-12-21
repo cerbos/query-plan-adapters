@@ -53,7 +53,17 @@ module ConformanceStore
       "stepParent" => seed["stepParentSeedId"] && relation_level(ConformanceCorpus::SEEDS_BY_ID.fetch(seed["stepParentSeedId"])),
       # Verbatim, null elements included: a null element is a value CEL compares.
       "aNumberList" => seed.fetch("aNumberList"),
-      "aBoolList" => seed.fetch("aBoolList")
+      "aBoolList" => seed.fetch("aBoolList"),
+      # The typed columns (conformance/README.md, "Typed columns"). MongoDB has a type of its own
+      # only for the ObjectId; the rest are held in the nearest type it has, text or a double.
+      "aStatus" => seed["aStatus"],
+      "aUuid" => seed["aUuid"],
+      "anObjectId" => seed["anObjectId"] && BSON::ObjectId.from_string(seed["anObjectId"]),
+      "aFloat" => seed["aFloat"]&.to_f,
+      "aChar" => seed["aChar"],
+      "aLetter" => seed["aLetter"],
+      "aDate" => seed["aDate"],
+      "aDecimal" => seed["aDecimal"]&.to_f
     }
   end
 
