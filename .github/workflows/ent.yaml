@@ -49,7 +49,7 @@ jobs:
           cache-dependency-path: ent/go.sum
 
       - name: Lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           working-directory: ent
           args: --config=.golangci.yaml
@@ -133,7 +133,7 @@ jobs:
       # nothing there is linted by it. Held to the adapter's own configuration rather than a
       # weaker one of its own: an example a consumer reads is the code most likely to be copied.
       - name: Lint the example
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           working-directory: ent/example
           args: --config=../.golangci.yaml
