@@ -261,6 +261,10 @@
       "status": "unsupported",
       "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not."
     },
+    "column/equals/float-widened-constant": {
+      "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not.",
+      "status": "unsupported"
+    },
     "column/equals/uuid": {
       "status": "unsupported",
       "reason": "A UUID column has no CEL reading this adapter translates: the store parses a string constant and ignores its case where CEL compares the canonical lower-case string, so a comparison over one is refused."
@@ -268,6 +272,10 @@
     "column/equals/uuid-upper-case": {
       "status": "unsupported",
       "reason": "A UUID column has no CEL reading this adapter translates: the store parses a string constant and ignores its case where CEL compares the canonical lower-case string, so a comparison over one is refused."
+    },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not.",
+      "status": "unsupported"
     },
     "column/greater-than/date-non-canonical": {
       "status": "unsupported",

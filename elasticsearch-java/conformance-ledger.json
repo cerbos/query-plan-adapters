@@ -912,6 +912,10 @@
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts."
     },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "No float reads as 0.10000000149011612, and Elasticsearch rounds an ordering constant to the nearest float (0.1f), where CEL compares it unrounded, so the range is refused.",
+      "status": "unsupported"
+    },
     "column/greater-than/date-non-canonical": {
       "status": "unsupported",
       "reason": "A date field compares instants, where CEL compares the YYYY-MM-DD text; only timestamp() on both sides translates, and these cases compare the bare field."

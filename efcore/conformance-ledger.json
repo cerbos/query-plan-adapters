@@ -208,6 +208,10 @@
       "status": "unsupported",
       "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116."
     },
+    "column/equals/float-widened-constant": {
+      "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116.",
+      "status": "unsupported"
+    },
     "column/equals/letter": {
       "status": "unsupported",
       "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
@@ -219,6 +223,10 @@
     "column/equals/uuid-upper-case": {
       "status": "unsupported",
       "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
+    },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116.",
+      "status": "unsupported"
     },
     "column/greater-than/date-non-canonical": {
       "status": "unsupported",

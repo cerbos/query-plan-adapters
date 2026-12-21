@@ -527,9 +527,9 @@ the current PDP (0.58.0), where the total is every golden case in the tier:
 | --- | --- |
 | core | 43 / 45 |
 | extended | 55 / 124 |
-| adversarial | 284 / 755 |
+| adversarial | 283 / 755 |
 
-The adapter refuses 528 of the 922 cases on 0.58.0, 57%, most of them shapes the Query DSL
+The adapter refuses 529 of the 924 cases on 0.58.0, 57%, most of them shapes the Query DSL
 cannot express without scripts (field-to-field comparison, arithmetic, string length). Every case
 that does not pass is either refused with `UnsupportedPlanShapeException`, never answered with a
 wrong filter, or skipped as a planner divergence. The refused shapes are those in

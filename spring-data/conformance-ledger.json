@@ -203,6 +203,10 @@
       "status": "unsupported",
       "reason": "A Float column is refused: the PDP read the single-precision value rounded (0.1), the database compares it widened (0.10000000149)."
     },
+    "column/equals/float-widened-constant": {
+      "reason": "A Float column is refused: the PDP read the single-precision value rounded (0.1), the database compares it widened (0.10000000149).",
+      "status": "unsupported"
+    },
     "column/equals/letter": {
       "status": "unsupported",
       "reason": "A Character column is refused: CEL compares the string the PDP saw, which a char(1) column cannot hold in general (two characters, padding)."
@@ -214,6 +218,10 @@
     "column/equals/uuid-upper-case": {
       "status": "unsupported",
       "reason": "A java.util.UUID column is refused: the plan does not say how the application turned the UUID into the string the PDP saw (case, format)."
+    },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "A Float column is refused: the PDP read the single-precision value rounded (0.1), the database compares it widened (0.10000000149).",
+      "status": "unsupported"
     },
     "column/greater-than/date-non-canonical": {
       "status": "unsupported",

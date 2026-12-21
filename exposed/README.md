@@ -612,7 +612,7 @@ total but not as passed:
 | --- | --- |
 | core | 38 / 45 |
 | extended | 114 / 124 |
-| adversarial | 619 / 755 |
+| adversarial | 617 / 755 |
 
 The same cases pass on all four stores, and under both MySQL prepared-statement modes. Every case
 that does not pass is listed with its reason in [`conformance-ledger.json`](conformance-ledger.json):
