@@ -14,7 +14,7 @@ import {
   isRelationValue,
   mappingNullRepresentation,
 } from "./mapper";
-import { exactOrdering, exactString } from "./collation";
+import { exactEquals, exactIn, exactNotEquals, exactOrdering, exactString } from "./collation";
 import { isValueOperand } from "./operands";
 import type {
   BaseMapperEntry,
@@ -471,9 +471,11 @@ const buildColumnMembership = (
       : sql`(case when ${column} is null then null else ${FALSE_CONDITION} end)`;
   }
 
-  const membership = sql`${exactString(column)} in ${nonNullValues.map((candidate) =>
-    bindAgainstColumn(candidate, column),
-  )}`;
+  const membership = exactIn(
+    column,
+    nonNullValues,
+    nonNullValues.map((candidate) => bindAgainstColumn(candidate, column)),
+  );
 
   if (!hasNullElement) {
     // No null element, so nothing has made the predicate definite yet: `NOT (col IN (…))`
@@ -523,9 +525,9 @@ const applyColumnComparison = (
 
   switch (operator) {
     case "eq":
-      return value === null ? isNull(column) : sql`${exactString(column)} = ${bound}`;
+      return value === null ? isNull(column) : exactEquals(column, value, bound);
     case "ne":
-      return value === null ? not(isNull(column)) : sql`${exactString(column)} <> ${bound}`;
+      return value === null ? not(isNull(column)) : exactNotEquals(column, bound);
     case "in":
       return buildColumnMembership(column, value, explicitNull);
     case "contains":

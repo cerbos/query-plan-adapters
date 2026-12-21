@@ -55,7 +55,7 @@ const tokenize = (chunk: SQLChunk, tokens: Token[]): Token[] => {
 
 /**
  * Whether `condition` is proven never to be SQL NULL: comparisons and `in` over NOT NULL columns
- * and bound non-null constants, `is [not] null`, and `and` / `or` / `not` of those. A conjunct
+ * and bound non-null constants (collated or converted), `is [not] null`, and `and` / `or` / `not` of those. A conjunct
  * after `column is not null` may read that column. Anything else proves nothing.
  */
 export const neverNull = (condition: SQL): boolean => {
@@ -89,6 +89,12 @@ export const neverNull = (condition: SQL): boolean => {
       at++;
 
       return token.notNull || guarded.has(token.key);
+    }
+
+    if (take("convert")) {
+      if (!take("(") || !operand(guarded) || !take("using")) return false;
+
+      return tokens[at++]?.kind === "symbol" && take(")");
     }
 
     if (!take("(") || !operand(guarded) || !take("collate")) return false;
