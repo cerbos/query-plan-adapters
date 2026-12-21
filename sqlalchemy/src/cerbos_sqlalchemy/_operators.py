@@ -1136,23 +1136,7 @@ def _comparison(operator: str) -> Callable[[Any, Any], Any]:
     return lambda left, right: _compare(operator, left, right)
 
 
-def _in(c: Any, values: Any) -> Any:
-    """CEL membership, including explicit-null list elements.
-
-    A map haystack is its keys. A list or map member never equals a scalar column.
-    """
-    if isinstance(values, dict):
-        values = list(values)
-    members = values if isinstance(values, list) else [values]
-    non_nulls = [member for member in members if member is not None]
-    if is_uuid(c):
-        comparable = uuid_members(c, non_nulls)
-        predicates = [c.in_(comparable)] if comparable else []
-        if non_nulls and not comparable:
-            predicates.append(case((is_not_null(c), false())))
-        if len(non_nulls) != len(members):
-            predicates.append(is_null(c))
-        return or_(*predicates) if predicates else false()
+def _comparable_members(c: Any, non_nulls: list[Any]) -> list[Any]:
     # `5 in ["5"]` is false in CEL. Drop members of another type rather than let
     # the store coerce '5' to 5.
     column_kind = scalar_kind(c)
@@ -1164,12 +1148,27 @@ def _in(c: Any, values: Any) -> Any:
             "the needle's type is unknown, and such a member cannot be bound as one "
             "SQL value"
         )
-    comparable = [
+    return [
         member
         for member in non_nulls
         if not isinstance(member, (list, dict))
         and (not column_kind or scalar_kind(member) in ("", column_kind))
     ]
+
+
+def _in(c: Any, values: Any) -> Any:
+    """CEL membership, including explicit-null list elements.
+
+    A map haystack is its keys. A list or map member never equals a scalar column.
+    """
+    if isinstance(values, dict):
+        values = list(values)
+    members = values if isinstance(values, list) else [values]
+    non_nulls = [member for member in members if member is not None]
+    if is_uuid(c):
+        comparable = uuid_members(c, non_nulls)
+    else:
+        comparable = _comparable_members(c, non_nulls)
     predicates = []
     if comparable:
         if any(isinstance(member, str) for member in comparable) and not isinstance(
