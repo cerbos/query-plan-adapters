@@ -16,13 +16,8 @@ const PG_AS_TEXT = new Set(["PgUUID", "PgEnumColumn", "PgEnumObjectColumn", "PgD
 const PG_TEXT = new Set(["PgVarchar", "PgChar", "PgText", ...PG_AS_TEXT]);
 
 /**
- * A column read as the value the driver hands the application, which is what `check()` sees.
- * The store would otherwise compare in the column's own type: a `uuid`, enum or `date` reads a text
- * constant as one of its own, matching upper-case hex or `"2024-1-5"` and failing the query on a
- * string it cannot parse, and an enum orders by declaration; a PostgreSQL `char(n)` ignores its
- * padding, which the driver returns; a single-precision float compares its stored value, which
- * the driver reads back as the shortest decimal that round-trips, as a cast to text prints it; a
- * decimal in number mode keeps digits a double drops.
+ * A column read as the value the driver hands the application, which is what `check()` sees,
+ * rather than compared in the column's own type.
  */
 const driverValue = (column: AnyColumn, expr: SQL): SQL => {
   if (PG_AS_TEXT.has(column.columnType)) return sql`(${expr})::text`;

@@ -270,6 +270,9 @@ const resolveMapping = (
   throw unmappedReference(reference, `No mapping found for reference: ${reference}`);
 };
 
+export const columnOfMapping = (mapping: BaseMapperEntry): AnyColumn | undefined =>
+  isMappingConfig(mapping) ? mapping.column : isColumn(mapping) ? mapping : undefined;
+
 export const resolveFieldReference = (
   reference: string,
   mapper: ResolvedMapper,
@@ -277,11 +280,7 @@ export const resolveFieldReference = (
   const resolved = resolveMapping(reference, mapper);
   const { mapping } = resolved;
 
-  const column = isColumn(mapping)
-    ? mapping
-    : isMappingConfig(mapping) && !mapping.transform
-      ? mapping.column
-      : undefined;
+  const column = isMappingConfig(mapping) && mapping.transform ? undefined : columnOfMapping(mapping);
 
   if (column !== undefined) assertRecognisedColumnType(column, reference);
 
