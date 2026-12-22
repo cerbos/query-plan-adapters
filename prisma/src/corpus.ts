@@ -457,6 +457,7 @@ const SHARED_ATTRIBUTES: ReadonlyArray<readonly [string, MapperConfig, MapperCon
  */
 export const UNTYPED_STORE_TYPES: Record<"sqlite" | "mysql", ConformanceMapper> = {
   sqlite: {
+    "request.resource.attr.aStatus": { ...OMITTED, enumValues: ["published", "draft", "archived"] },
     "request.resource.attr.aUuid": { ...OMITTED, nativeType: ["Uuid", []] },
     "request.resource.attr.aFloat": { ...OMITTED, nativeType: ["Real", []] },
     "request.resource.attr.aChar": { ...OMITTED, nativeType: ["Char", ["5"]] },

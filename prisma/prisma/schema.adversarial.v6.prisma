@@ -26,7 +26,8 @@ model AdversarialResource {
   createdAt       DateTime?
   updatedAt       DateTime?
   // The typed columns (conformance/README.md, "Typed columns"), each in its store's own type.
-  aStatus         AdversarialStatus?
+  // String, not an enum: Prisma 6 supports SQLite enums only from 6.2.0, above the 6.0.0 floor.
+  aStatus         String?
   aUuid           String?
   anObjectId      String?
   aFloat          Float?
@@ -124,11 +125,4 @@ model AdversarialBoolListElement {
   value      Boolean?
   resource   AdversarialResource @relation(fields: [resourceId], references: [id])
   resourceId String
-}
-
-// Declared in the order the corpus fixes: published, draft, archived.
-enum AdversarialStatus {
-  published
-  draft
-  archived
 }

@@ -291,7 +291,8 @@ const STORE_BANNERS: Record<StoreName, { query: string; engine: string }> = {
 /**
  * The six adversarial schemas — (Prisma 6, Prisma 7) x (SQLite, PostgreSQL, MySQL) — must hold one
  * data model between them: a column that drifts in one would seed a different row shape on that leg
- * while every assertion here stayed identical. Only a typed column's `@db` store type differs.
+ * while every assertion here stayed identical. Only a typed column's `@db` store type differs, and
+ * the Prisma 6 SQLite schema holds aStatus as a String (SQLite enums need Prisma 6.2).
  */
 const ADVERSARIAL_SCHEMAS = [
   "schema.adversarial.prisma",
@@ -313,6 +314,8 @@ function modelBlocks(schema: string): string {
 
   return models
     .join("\n")
+    .replace(/^enum\s[^}]*\}/gm, "")
+    .replace(/\bAdversarialStatus\b/g, "String")
     .replace(/@db\.\w+(\([^)]*\))?/g, "")
     .replace(/[ \t]+/g, " ")
     .replace(/ +\n/g, "\n")
