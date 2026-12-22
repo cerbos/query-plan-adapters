@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v6.0.0
+
 - Added `valueType: "objectId"`, read from the schema for `ObjectId` paths and arrays of them. A constant that is not an ObjectId's lower-case hex equals no stored id, and an expression reads the field as its hex string.
 
 - Fixed over-grants on `ObjectId` fields: `!(P.id in R.attr.members)` returned every document without a `valueParser`, a field compared with a string field (`R.attr.owner != R.attr.ownerName`) or inside a ternary returned documents even with one, and an upper-case hex constant matched the stored id. A principal id that is not an ObjectId no longer fails the whole query with a `CastError`.

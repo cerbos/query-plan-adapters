@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.6.0
+
 - **Breaking:** `Schema.Mapper` no longer infers a column whose type the adapter cannot compare
   exactly: bytes, JSON, `field.Other`, and a field whose `SchemaType` changes what the column
   holds (a `time.Time` stored as `date`, a float stored as `real`, a string stored as `citext`).

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.9.0
+
 ### Fixed
 
 - **Breaking:** a column whose SQL comparison can disagree with the value the application sends is read as the application reads it, or refused with `UnsupportedPlanError`. See "Column types" in the README.
