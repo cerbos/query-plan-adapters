@@ -4,6 +4,9 @@
 
 ### Changed
 
+- On MySQL, `==` and `in` against string constants put `utf8mb4_0900_bin` on the constant instead
+  of the column, so an index on the column serves them. The column side made MySQL read every row.
+
 - `exists`, `all` and `exists_one` over a direct `Relation` whose body cannot be UNKNOWN (`==`,
   `!=` and `in` between a `String` attribute of the element that is the id or declared
   `@Basic(optional = false)` and string constants, joined by `&&`, `||` and `!`) are a plain
@@ -17,6 +20,22 @@
   lowers. A shape that rewrites to one the adapter refuses is refused the same way.
 
 ### Fixed
+
+- A plan reading a column whose Java type is not `String`, `Boolean`, an integral type, `Double`,
+  `BigDecimal` or a date-time throws `UnmappedAttributeException`. An enum, `UUID` or `Character`
+  column was compared as a type mismatch, so `status != "DRAFT"` and `!(status in [...])` on an
+  `@Enumerated` field returned every row, drafts included, and `==` returned none. A `Float`
+  column compared its widened value with a constant the PDP may have read rounded. Map a
+  read-only `String` view of an enum column instead (README, "Column types").
+- A `String` attribute declared as a `char(n)` column (`columnDefinition` or
+  `@JdbcTypeCode(SqlTypes.CHAR)`) throws `UnmappedAttributeException`. The database ignores the
+  padding the PDP saw, so `code == "ab"` matched `"ab   "`.
+- `startsWith`, `endsWith` and `contains` on a date-time column throw
+  `UnsupportedPlanShapeException` instead of matching nothing.
+- A date-time column `in` a list of strings, compared with a string on an attribute declared
+  `EXPLICIT`, or a `java.util.Date` column compared with a string column, throws
+  `UnsupportedPlanShapeException`. Each was decided as a type mismatch, so
+  `!(R.attr.createdAt in ["2024-01-05T00:00:00Z"])` granted the row the PDP denies.
 
 - `x in coll.map(t, ...)` is UNKNOWN when `x` errors, such as a field read through a missing to-one parent. It lowered to a count that is 0 over an empty collection, so `!(R.attr.parent.inner.aString in R.attr.tags.map(t, t.id))` granted rows CEL denies.
 - `x in []` left by a ternary arm (`!(R.attr.s in (c ? [] : ["x"]))`) is UNKNOWN for a missing `x`, as CEL's error is, instead of false, which the negation granted.

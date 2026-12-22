@@ -4,11 +4,21 @@
 
 ### Fixed
 
+- **Breaking:** a column whose SQL comparison can disagree with the value the application sends is read as the application reads it, or refused with `UnsupportedPlanError`. See "Column types" in the README.
+  - `Enum(PyEnum)` whose member names and values differ is refused: `!=` and negated `in` with the value granted every row stored by name. Map `cast(column, String)` if the application sends the stored label. Any other `Enum` compares its label as text, so a literal outside a PostgreSQL enum no longer fails the query and ordering is by code point, not declaration.
+  - A single-precision float (`Float(p)` with `p <= 24`, and `Float()` or `REAL` on MySQL) is refused: `score > 0.1` and `score != 0.1` granted a stored `0.1`.
+  - A UUID column compares only the lower-case hyphenated string: an upper-case UUID matched it on PostgreSQL. A string that is not a UUID, such as a service account's principal id, no longer fails the query, and `==` with psycopg 3 no longer fails with `operator does not exist: uuid = character varying`. On SQLite and MySQL `==` now matches, where it matched nothing. Ordering and string functions on it are refused.
+  - `CHAR(n)` on PostgreSQL compares with its padding: `code == "ab"` granted a stored `"ab   "`.
+  - `Date` compares as `YYYY-MM-DD` text: `day == "2024-1-5"` granted `2024-01-05` on PostgreSQL and MySQL, and failed the query under psycopg 3.
+  - A `TypeDecorator` that converts values, and any other column type, such as `Time`, `Interval` or `LargeBinary`, is refused.
+- With psycopg 3, `x in [1, 2.5]` over an `INTEGER` column granted `x == 2`: the driver cast `2.5` to the column's type. A number compared with a column is now bound as its own type, which also stops `x < 3000000000` failing with `integer out of range`.
+
 - **Breaking:** `get_query` raises `TypeError` when a mapped expression adds an unjoined table to the outer query. A matching row in that table could admit every resource. Join the same table or alias via `table_mapping`, or use a correlated scalar subquery.
 - **Breaking:** `get_query` raises `UnsupportedPlanError` for an unknown plan kind even when the plan carries a valid condition.
 
 ### Changed
 
+- Queries keep the database's index on the compared column. `in` over a column is a plain `IN`, without a `CASE WHEN column IS NOT NULL` wrapper that hid the index on every store. On MySQL, `==` and `in` against string literals put the byte-exact collation on the literal instead of the column. `==` and `in` against a `CHAR(n)` (PostgreSQL) or `Date` (PostgreSQL, MySQL) column first compare the column in its own type. On 1M rows a 3-id `in` went from 66 ms to 0.2 ms on PostgreSQL.
 - **Breaking:** requires Python 3.11 or newer. Python 3.10 reached end of life in October 2026.
 
 ## v0.8.1

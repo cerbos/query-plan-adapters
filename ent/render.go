@@ -153,6 +153,19 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		if err != nil {
 			return err
 		}
+		if b.Dialect() == dialect.Postgres && (t.Op == queryplan.OpEq || t.Op == queryplan.OpNe) {
+			if col, constants, typ, ok := queryplan.PostgresNativeEquality(t.L, t.R); ok {
+				writeNative(b, col, op, constants, typ)
+				return nil
+			}
+		}
+		if b.Dialect() == dialect.Postgres && t.Op == queryplan.OpEq {
+			if col, constants, ok := queryplan.PostgresCharPrefilterEquality(t.L, t.R); ok {
+				return writePrefiltered(b, col, constants, func(b *sql.Builder) error {
+					return writeBinary(b, op, t.L, t.R)
+				})
+			}
+		}
 		if b.Dialect() == dialect.Postgres && t.Op != queryplan.OpEq && t.Op != queryplan.OpNe &&
 			(isText(t.L) || isText(t.R)) {
 			return wrap(b, func(b *sql.Builder) error {
@@ -235,8 +248,15 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		})
 
 	case queryplan.InList:
+		if col, constants, typ, ok := queryplan.PostgresNative(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
+			writeNative(b, col, "IN", constants, typ)
+			return nil
+		}
 		if b.Dialect() == dialect.MySQL {
 			return writeMySQLInList(b, t)
+		}
+		if col, constants, ok := queryplan.PostgresCharPrefilter(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
+			return writePrefiltered(b, col, constants, func(b *sql.Builder) error { return writeInList(b, t) })
 		}
 		return writeInList(b, t)
 
@@ -323,17 +343,86 @@ func fitsBigint(v any) bool {
 const mysqlExactCollation = "utf8mb4_0900_bin"
 
 func writeColumn(b *sql.Builder, c queryplan.Column) {
-	collate := c.Type == queryplan.ValueString && b.Dialect() == dialect.MySQL
-	if collate {
+	switch b.Dialect() {
+	case dialect.MySQL:
+		if !c.Type.IsString() {
+			writeColumnName(b, c)
+			return
+		}
 		b.WriteString("(")
+		if c.Type == queryplan.ValueDate {
+			b.WriteString("CONVERT(DATE_FORMAT(")
+			writeColumnName(b, c)
+			b.WriteString(", '%Y-%m-%d') USING utf8mb4)")
+		} else {
+			writeColumnName(b, c)
+		}
+		b.WriteString(" COLLATE " + mysqlExactCollation + ")")
+	case dialect.Postgres:
+		switch c.Type {
+		case queryplan.ValueUUID, queryplan.ValueEnum:
+			writeColumnName(b, c)
+			b.WriteString("::text")
+		case queryplan.ValueChar:
+			// A cast to text drops char(n)'s padding; the output function keeps it, as the driver does.
+			b.WriteString("textin(bpcharout(")
+			writeColumnName(b, c)
+			b.WriteString("))")
+		case queryplan.ValueDate:
+			b.WriteString("to_char(")
+			writeColumnName(b, c)
+			b.WriteString(", 'YYYY-MM-DD')")
+		default:
+			writeColumnName(b, c)
+		}
+	default:
+		if c.Type == queryplan.ValueDate {
+			// SQLite has no date type: ent writes a time as text whose first ten characters are its date.
+			b.WriteString("substr(")
+			writeColumnName(b, c)
+			b.WriteString(", 1, 10)")
+			return
+		}
+		writeColumnName(b, c)
 	}
+}
+
+func writeColumnName(b *sql.Builder, c queryplan.Column) {
 	if c.Qualifier != "" {
 		b.Ident(c.Qualifier).WriteByte('.')
 	}
 	b.Ident(c.Name)
-	if collate {
-		b.WriteString(" COLLATE " + mysqlExactCollation + ")")
-	}
+}
+
+// writeNative writes col op constants in the column's own type, as queryplan.PostgresNative found.
+func writeNative(b *sql.Builder, col queryplan.Column, op string, constants []any, typ string) {
+	b.Wrap(func(b *sql.Builder) {
+		writeColumnName(b, col)
+		b.WriteString(" " + op + " ")
+		if op == "IN" {
+			b.WriteString("(")
+		}
+		for i, v := range constants {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.Arg(v)
+			b.WriteString("::" + typ)
+		}
+		if op == "IN" {
+			b.WriteString(")")
+		}
+	})
+}
+
+// writePrefiltered writes exact after the same membership test on a char(n) column as bpchar,
+// which its index serves, as queryplan.PostgresCharPrefilter found.
+func writePrefiltered(b *sql.Builder, col queryplan.Column, constants []any, exact func(*sql.Builder) error) error {
+	return wrap(b, func(b *sql.Builder) error {
+		writeNative(b, col, "IN", constants, "bpchar")
+		b.WriteString(" AND ")
+		return exact(b)
+	})
 }
 
 // errPostgresNUL refuses a string literal holding NUL on every dialect, for one behaviour across
@@ -367,7 +456,7 @@ func isText(e queryplan.Expr) bool {
 		_, ok := t.V.(string)
 		return ok
 	case queryplan.Column:
-		return t.Type == queryplan.ValueString
+		return t.Type.IsString()
 	case queryplan.Subquery:
 		return t.Kind == queryplan.SubqueryScalar && isText(t.Select)
 	case queryplan.Concat:

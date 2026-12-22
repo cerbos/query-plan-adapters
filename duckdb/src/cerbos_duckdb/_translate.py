@@ -6,6 +6,7 @@
 import functools
 import math
 import re
+import struct
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -75,6 +76,7 @@ from cerbos_duckdb._values import (
     omitted_null_comparison,
     parse_duration,
     parse_timestamp,
+    refuse_bare_timestamp,
     scalar_kind,
     strict_count,
     strictly_one,
@@ -212,8 +214,30 @@ def _require_value_type(reference: str, e: Entry) -> None:
         )
 
 
+def _is_float_column(m: _Mapper, n: Node) -> bool:
+    if not n.is_variable:
+        return False
+    entry = m.resolve(n.variable)
+    return entry is not None and entry.value_type == ValueType.FLOAT
+
+
+def _float32_exact(v: float) -> bool:
+    if not math.isfinite(v) or abs(v) > 3.4e38:
+        return False
+    single = struct.unpack("f", struct.pack("f", v))[0]
+    if single != v:
+        return False
+    for digits in range(1, 10):
+        text = f"{single:.{digits}g}"
+        if struct.unpack("f", struct.pack("f", float(text)))[0] == single:
+            return float(text) == v
+    return False
+
+
 def _element_col(alias: str, e: Entry) -> Col:
     _require_value_type("a list element", e)
+    if e.value_type == ValueType.FLOAT:
+        raise Unsupported("a list of ValueType.FLOAT elements has no exact translation")
     return Col(
         alias,
         ("v", *e.path),
@@ -264,6 +288,7 @@ class Builder:
         self.table = table
         self.null_representation = null_representation
         self._aliases = 0
+        self._admitted_floats: set[int] = set()
 
     def new_alias(self) -> str:
         self._aliases += 1
@@ -463,6 +488,7 @@ class Builder:
 
         if any(map(_yields_int, n.operands)):
             _refuse_inexact_int_literal(n)
+        self._admit_float_comparison(n, m)
         lifted = _lift_list_ternary(n)
         if lifted is not None:
             return self.ternary_predicate(lifted, m, negated)
@@ -813,6 +839,7 @@ class Builder:
             raise Unsupported("'matches' requires exactly two operands")
         receiver = self.value(n.operands[0], m)
         pattern = self.value(n.operands[1], m)
+        refuse_bare_timestamp("matches()", receiver, pattern)
         if known_non_string(receiver) or known_non_string(pattern):
             return negate(when(BoolConst(False), BoolConst(True)), negated)
         if not isinstance(pattern, str):
@@ -828,10 +855,41 @@ class Builder:
 
     # -- values --------------------------------------------------------------------------------
 
+    def _admit_float_comparison(self, n: Node, m: _Mapper) -> None:
+        floats = [o for o in n.operands if _is_float_column(m, o)]
+        if not floats:
+            return
+        others = [o for o in n.operands if not _is_float_column(m, o)]
+        exact = (n.operator in _COMPARISON or n.operator == "in") and all(
+            o.is_value
+            and all(
+                _float32_exact(float(v))
+                for v in (
+                    o.value
+                    if n.operator == "in" and isinstance(o.value, list)
+                    else [o.value]
+                )
+                if isinstance(v, int | float) and not isinstance(v, bool)
+            )
+            for o in others
+        )
+        if not exact or (n.operator == "in" and n.operands[1] in floats):
+            raise Unsupported(
+                "a ValueType.FLOAT column is read as the shortest decimal of its single-precision "
+                "value, so it is compared only with constants a float holds exactly"
+            )
+        self._admitted_floats.update(id(o) for o in floats)
+
     def value(self, n: Node, m: _Mapper) -> Any:
         if n.is_value:
             return n.value
         if n.is_variable:
+            if _is_float_column(m, n) and id(n) not in self._admitted_floats:
+                raise Unsupported(
+                    "a ValueType.FLOAT column is read as the shortest decimal of its "
+                    "single-precision value, which only a comparison with a constant a float holds "
+                    "exactly reproduces"
+                )
             return self.resolve_variable(n.variable, m)
         op = n.operator
         if op in ("and", "or", "not"):
@@ -843,6 +901,7 @@ class Builder:
                 raise Unsupported("'hierarchy' requires one or two operands")
             target = self.value(n.operands[0], m)
             delimiter = self.value(n.operands[1], m) if len(n.operands) == 2 else None
+            refuse_bare_timestamp("hierarchy()", target, delimiter)
             return new_hierarchy(target, delimiter)
         if op == "size":
             return self.size(n, m)
@@ -1026,7 +1085,7 @@ class Builder:
             )
         if known_non_string(v):
             return Lit(None)
-        return Call("length", (e,))
+        return Call("length", (Cast(e, "VARCHAR") if isinstance(e, Col) else e,))
 
     def arithmetic(self, n: Node, m: _Mapper) -> Any:
         if len(n.operands) != 2:

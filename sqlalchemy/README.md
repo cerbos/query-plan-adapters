@@ -12,7 +12,7 @@ pip install cerbos-sqlalchemy
 
 - Python >= 3.11
 - SQLAlchemy >= 1.4 (1.4 and 2.x are both tested)
-- Cerbos Python SDK (`cerbos`) >= 0.10.4; Cerbos PDP > v0.16
+- Cerbos Python SDK (`cerbos`) >= 0.16.1; Cerbos PDP > v0.16
 - Either SDK client: the HTTP `CerbosClient` or the gRPC client (see [Transports](#transports))
 
 ## Quick start
@@ -512,6 +512,32 @@ def _case_sensitive_like(dbapi_connection, _connection_record):
 
 For an async engine, listen on `async_engine.sync_engine`.
 
+### Column types
+
+The PDP compares the value the application read from a column and sent. A column type whose SQL
+comparison can disagree with that value is read the way the application reads it, or refused with
+`UnsupportedPlanError` when the plan reads it:
+
+| Column type | Translated as |
+|---|---|
+| `String`, `Text`, `Integer`, `Numeric`, `Boolean`, `DateTime`, `JSON`, `ARRAY` | Itself |
+| Double-precision `Float` (`Float()` on PostgreSQL and SQLite, `Float(53)`, `Double`) | Itself |
+| Single-precision `Float` (`Float(p)` with `p <= 24`, MySQL's `FLOAT`, `Float()` and `REAL` on MySQL) | Refused: SQL compares the stored binary value, while the driver reads back its shortest decimal, so `score > 0.1` holds for a stored `0.1`. `Float()` and `REAL` are refused when the query is compiled for MySQL |
+| `Enum` without an enum class, or whose members' names equal their values | Its label as text, so a literal outside the type and an ordering compare as CEL compares strings |
+| `Enum(PyEnum)` whose member names and values differ | Refused: the stored label need not be what the application sends. Map `cast(Model.column, String)` if it sends the stored label |
+| `Uuid`, PostgreSQL `UUID` | `==`, `!=` and `in` only, against the lower-case hyphenated string. Any other spelling, such as an upper-case UUID or a service account's id, never matches. Ordering and string functions are refused |
+| `CHAR(n)` | Padded to `n` on PostgreSQL, which returns the padding but ignores it in comparisons |
+| `Date` | Its `YYYY-MM-DD` text, the ISO 8601 string the application sends, so `"2024-1-5"` does not match `2024-01-05` |
+| A `TypeDecorator` that converts values (`process_bind_param`, `bind_expression`, ...) | Refused: the stored value is not the one the application sends |
+| Anything else (`Time`, `Interval`, `LargeBinary`, ...) | Refused |
+
+A type a `TypeDecorator` wraps without converting values, such as a `with_variant()` type, is read
+as its implementation. To state how the application sends an unsupported type, map an expression of a
+supported one, such as `cast(Model.column, String)`.
+
+Numbers compared with a column are bound as their own type, so psycopg 3 does not cast `2.5` to
+the column's `INTEGER` and match `2`.
+
 ### Timestamps
 
 Timestamp literals must be strict RFC 3339, within CEL's year 0001–9999 range, and exactly
@@ -576,9 +602,9 @@ recorded in that tier:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 95 / 121 |
-| adversarial | 499 / 715 |
+| core | 44 / 45 |
+| extended | 98 / 124 |
+| adversarial | 530 / 755 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` (227 cases) or is
 skipped because its golden file records a planner divergence, which no adapter can pass and the

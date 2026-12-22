@@ -61,6 +61,9 @@ func (in *fuzzInputs) generateRows(seed uint64, n int, edges map[string][]any, n
 		for _, k := range []string{"aBool", "aString", "aNumber", "aOptionalString", "aNumberList", "aBoolList", "subCategoryNames"} {
 			pal.add(k, row[k])
 		}
+		for _, k := range typedKeys {
+			pal.add(k, row[k])
+		}
 		for _, el := range listOf(row["aNumberList"]) {
 			pal.add("listElement", el)
 		}
@@ -144,9 +147,17 @@ func (in *fuzzInputs) generateRows(seed uint64, n int, edges map[string][]any, n
 				}
 			}
 		}
+		for _, k := range typedKeys {
+			if v := pick(k); v != nil {
+				row[k] = v
+			}
+		}
 		var requires []any
 		if s, _ := row["aString"].(string); strings.ContainsRune(s, 0) {
 			requires = append(requires, "nul-in-string")
+		}
+		if c, _ := row["aChar"].(string); strings.HasSuffix(c, " ") {
+			requires = append(requires, "padded-char")
 		}
 		if row["aNumberList"] == nil {
 			requires = append(requires, "null-list")

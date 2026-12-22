@@ -1,0 +1,47 @@
+{
+  "allowed": [
+    "a3"
+  ],
+  "degenerateReason": null,
+  "id": "column/less-than/letter-code-point",
+  "intent": "A single-character attribute ordered before \"a\", which upper-case letters are by code point.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aLetter"
+          },
+          {
+            "value": "a"
+          }
+        ],
+        "operator": "lt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/less-than/letter-code-point",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aLetter < \"a\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A case-folding collation sorts \"Z\" after \"a\", so a3 is lost."
+}

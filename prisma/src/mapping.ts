@@ -19,6 +19,10 @@ export type LambdaScope = {
 
 export type PreparedMapperConfig = Omit<MapperConfig, "relation"> & {
   relation?: PreparedRelation;
+  /** A PostgreSQL uuid column, which holds only lower-case, hyphenated UUIDs. */
+  uuid?: boolean;
+  /** Why a plan that reads this column is refused: its type is one the adapter does not translate. */
+  unsupportedType?: string;
 };
 
 export type PreparedRelation = Omit<NonNullable<MapperConfig["relation"]>, "type" | "fields"> & {
@@ -57,6 +61,8 @@ export type ResolvedFieldReference = {
   relations?: RelationConfig[];
   valueType?: MapperConfig["valueType"];
   int32?: boolean;
+  enumValues?: readonly string[];
+  uuid?: boolean;
   nullAttributeRepresentation?: NullAttributeRepresentation;
 };
 
@@ -223,10 +229,14 @@ export function resolveFieldReference(
   }
 
   if (!activeConfig?.relation) {
+    assertSupportedColumn(reference, activeConfig);
+
     return {
       path: [activeConfig?.field || reference],
-      valueType: activeConfig?.valueType,
+      valueType: activeConfig?.valueType ?? stringDomain(activeConfig),
       int32: activeConfig?.int32,
+      enumValues: activeConfig?.enumValues,
+      uuid: activeConfig?.uuid,
       nullable: activeConfig?.nullable,
       nullAttributeRepresentation: activeConfig?.nullAttributeRepresentation,
     };
@@ -319,15 +329,34 @@ export function resolveFieldReference(
     }
   }
 
+  // The column the reference compares: its own entry, or the one a projection names.
+  const column = leafConfig ?? tailConfig;
+  assertSupportedColumn(reference, column);
+
   return {
     path: field ? [field] : remainingParts,
     relations,
+    enumValues: activeConfig.enumValues ?? column?.enumValues,
+    uuid: activeConfig.uuid ?? column?.uuid,
     // A column reached through a relation is typed by its own entry in `relation.fields`.
-    valueType: leafConfig?.valueType ?? activeConfig.valueType,
+    valueType: leafConfig?.valueType ?? activeConfig.valueType ?? stringDomain(column),
     int32: leafConfig ? leafConfig.int32 : activeConfig.int32,
     nullable: leafConfig ? leafConfig.nullable : (tailConfig?.nullable ?? activeConfig.nullable),
     nullAttributeRepresentation: activeConfig.nullAttributeRepresentation,
   };
+}
+
+/** An enum or uuid column holds strings, whether or not its `valueType` says so. */
+function stringDomain(config: PreparedMapperConfig | undefined): "string" | undefined {
+  return config?.enumValues !== undefined || config?.uuid ? "string" : undefined;
+}
+
+function assertSupportedColumn(reference: string, config: PreparedMapperConfig | undefined): void {
+  if (config?.unsupportedType !== undefined) {
+    throw new UnsupportedQueryPlanError(
+      `"${reference}" reads ${config.unsupportedType}, which the adapter does not translate`
+    );
+  }
 }
 
 /**
@@ -397,17 +426,19 @@ export function enterLambdaScope(
       const projection = relations?.[relations.length - 1]?.field;
 
       if (projection) {
+        const mapping = lookupMapping(fullMapper, collectionPath);
+        const element = lookupElementFields(fullMapper, collectionPath)?.[projection];
+
         return {
           field: projection,
-          valueType:
-            lookupMapping(fullMapper, collectionPath)?.valueType ??
-            lookupElementFields(fullMapper, collectionPath)?.[projection]?.valueType,
-          int32:
-            lookupMapping(fullMapper, collectionPath)?.int32 ??
-            lookupElementFields(fullMapper, collectionPath)?.[projection]?.int32,
+          valueType: mapping?.valueType ?? element?.valueType,
+          int32: mapping?.int32 ?? element?.int32,
+          enumValues: element?.enumValues,
+          uuid: element?.uuid,
+          unsupportedType: element?.unsupportedType,
           // A projected list carries null values, unlike missing fields on object elements.
           nullAttributeRepresentation: "explicit",
-          nullable: lookupElementFields(fullMapper, collectionPath)?.[projection]?.nullable,
+          nullable: element?.nullable,
         };
       }
     }

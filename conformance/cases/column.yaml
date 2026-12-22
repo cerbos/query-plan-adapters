@@ -1,0 +1,383 @@
+# Conformance cases. The generator builds the policy, dataset and golden files from these;
+# see conformance/README.md. Edit here, then run: go -C conformance/generator run .
+area: column
+description: 'Attributes a harness stores in a typed column (enum, uuid, ObjectId, single-precision float, char, date, decimal): the column type, not the condition, is what a translation gets wrong. See README.md, "Typed columns".'
+cases:
+- id: 'column/equals/enum'
+  tier: core
+  intent: 'An enum attribute equal to one of its members.'
+  trap: 'A translator that binds the constant as the wrong type, or skips an enum-typed field, returns nothing or errors.'
+  condition:
+    match:
+      expr: 'R.attr.aStatus == "draft"'
+- id: 'column/not-equals/enum'
+  tier: core
+  intent: 'An enum attribute not equal to one of its members.'
+  trap: 'Treating every non-string field type as a CEL type mismatch folds != to true, which returns the draft rows too.'
+  condition:
+    match:
+      expr: 'R.attr.aStatus != "draft"'
+- id: 'column/in/enum'
+  tier: core
+  intent: 'An enum attribute in a list of its members.'
+  trap: 'A membership translation that drops constants it judges incomparable with the field returns nothing.'
+  condition:
+    match:
+      expr: 'R.attr.aStatus in ["draft", "archived"]'
+- id: 'column/in/enum-negated'
+  tier: adversarial
+  intent: 'An enum attribute not in a list of its members.'
+  trap: 'Dropping constants the translator judges incomparable leaves NOT IN () or NOT FALSE, which returns the draft and archived rows.'
+  condition:
+    match:
+      expr: '!(R.attr.aStatus in ["draft", "archived"])'
+- id: 'column/not-equals/enum-value-outside-type'
+  tier: adversarial
+  intent: 'An enum attribute compared with a string no member spells.'
+  trap: 'A native enum column rejects the constant (PostgreSQL: invalid input value for enum) and the query fails; CEL compares strings and allows every row with a status.'
+  condition:
+    match:
+      expr: 'R.attr.aStatus != "deleted"'
+- id: 'column/equals/enum-case'
+  tier: adversarial
+  intent: 'An enum attribute equal to a member spelled in upper case, or a negative aNumber.'
+  trap: 'A MySQL ENUM compares under the column collation, which folds case, so the draft rows match "DRAFT".'
+  condition:
+    match:
+      expr: 'R.attr.aStatus == "DRAFT" || R.attr.aNumber < 0'
+- id: 'column/less-than/enum-declaration-order'
+  tier: adversarial
+  intent: 'An enum attribute ordered against a member, declared in the order published, draft, archived.'
+  trap: 'A native enum orders by declaration, so published sorts before draft; CEL orders the strings by code point, so archived does.'
+  condition:
+    match:
+      expr: 'R.attr.aStatus < "draft"'
+- id: 'column/equals/uuid'
+  tier: core
+  intent: 'A uuid attribute equal to a lower-case uuid.'
+  trap: 'Comparing a uuid column with a text parameter fails the query (PostgreSQL: operator does not exist: uuid = text).'
+  condition:
+    match:
+      expr: 'R.attr.aUuid == "0f8b3c1e-5a2d-4c3b-9e7f-1a2b3c4d5e6f"'
+- id: 'column/not-equals/uuid'
+  tier: core
+  intent: 'A uuid attribute not equal to a lower-case uuid.'
+  trap: 'Treating a UUID field as a CEL type mismatch folds != to true, which returns the excluded row.'
+  condition:
+    match:
+      expr: 'R.attr.aUuid != "0f8b3c1e-5a2d-4c3b-9e7f-1a2b3c4d5e6f"'
+- id: 'column/in/uuid-negated'
+  tier: adversarial
+  intent: 'A uuid attribute not in a list of uuids.'
+  trap: 'Dropping constants the translator judges incomparable with a UUID field returns the listed rows.'
+  condition:
+    match:
+      expr: '!(R.attr.aUuid in ["0f8b3c1e-5a2d-4c3b-9e7f-1a2b3c4d5e6f", "b0c1d2e3-f405-4617-8829-3a4b5c6d7e8f"])'
+- id: 'column/equals/uuid-upper-case'
+  tier: adversarial
+  intent: 'A uuid attribute equal to an upper-case spelling of a stored uuid, or a negative aNumber.'
+  trap: 'A uuid column parses the constant and ignores its case, so a1 matches; CEL compares the strings, which differ.'
+  condition:
+    match:
+      expr: 'R.attr.aUuid == "0F8B3C1E-5A2D-4C3B-9E7F-1A2B3C4D5E6F" || R.attr.aNumber < 0'
+- id: 'column/less-than/uuid-upper-case'
+  tier: adversarial
+  intent: 'A uuid attribute ordered against an upper-case uuid.'
+  trap: 'A uuid column orders the parsed bytes, so a1b2... and b0c1... sort before C000...; CEL orders the strings, where lower-case letters sort after upper-case ones.'
+  condition:
+    match:
+      expr: 'R.attr.aUuid < "C0000000-0000-4000-8000-000000000000"'
+- id: 'column/not-equals/uuid-principal-id'
+  tier: adversarial
+  intent: 'A uuid attribute not equal to the principal id, which is not a uuid.'
+  trap: 'Binding "u1" to a uuid column fails the whole query (PostgreSQL: invalid input syntax for type uuid); CEL allows every row with a uuid.'
+  condition:
+    match:
+      expr: 'R.attr.aUuid != P.id'
+- id: 'column/equals/object-id'
+  tier: core
+  intent: 'An ObjectId attribute equal to its hex string.'
+  trap: 'A filter comparing an ObjectId field with the string matches nothing.'
+  condition:
+    match:
+      expr: 'R.attr.anObjectId == "5f1e2d3c4b5a69788796a5b4"'
+- id: 'column/not-equals/object-id'
+  tier: core
+  intent: 'An ObjectId attribute not equal to a hex string.'
+  trap: 'An ObjectId never equals a string, so a filter comparing with the string returns the excluded row.'
+  condition:
+    match:
+      expr: 'R.attr.anObjectId != "5f1e2d3c4b5a69788796a5b4"'
+- id: 'column/in/object-id-negated'
+  tier: adversarial
+  intent: 'An ObjectId attribute not in a list of hex strings.'
+  trap: 'An ObjectId is in no list of strings, so $nin over the strings returns the listed rows.'
+  condition:
+    match:
+      expr: '!(R.attr.anObjectId in ["5f1e2d3c4b5a69788796a5b4", "64b7f0c2a1e3d4f5a6b7c8d9"])'
+- id: 'column/equals/object-id-upper-case'
+  tier: adversarial
+  intent: 'An ObjectId attribute equal to an upper-case spelling of a stored ObjectId, or a negative aNumber.'
+  trap: 'Parsing the constant into an ObjectId ignores its case, so a1 matches; CEL compares the strings, which differ.'
+  condition:
+    match:
+      expr: 'R.attr.anObjectId == "5F1E2D3C4B5A69788796A5B4" || R.attr.aNumber < 0'
+- id: 'column/not-equals/object-id-principal-id'
+  tier: adversarial
+  intent: 'An ObjectId attribute not equal to the principal id, which is not an ObjectId.'
+  trap: 'Parsing "u1" into an ObjectId throws and fails the query; CEL allows every row with an ObjectId.'
+  condition:
+    match:
+      expr: 'R.attr.anObjectId != P.id'
+- id: 'column/equals/object-id-field-to-string-field'
+  tier: adversarial
+  intent: 'An ObjectId attribute equal to a string attribute spelling the same hex (t1).'
+  trap: 'A store compares an ObjectId with a string as unequal, so t1 is lost.'
+  condition:
+    match:
+      expr: 'R.attr.anObjectId == R.attr.aString'
+- id: 'column/not-equals/object-id-field-to-string-field'
+  tier: adversarial
+  intent: 'An ObjectId attribute not equal to a string attribute; t1 spells the same hex in both.'
+  trap: 'A store compares an ObjectId with a string as unequal, so t1 is returned.'
+  condition:
+    match:
+      expr: 'R.attr.anObjectId != R.attr.aString'
+- id: 'column/not-equals/object-id-in-ternary'
+  tier: adversarial
+  intent: 'A ternary selecting an ObjectId attribute or a string, compared with a hex string.'
+  trap: 'A value parser applied to top-level operators but not to constants inside $expr compares the ObjectId with the string, so a1 is returned.'
+  condition:
+    match:
+      expr: '(R.attr.aBool ? R.attr.anObjectId : "none") != "5f1e2d3c4b5a69788796a5b4"'
+- id: 'column/equals/float-exact'
+  tier: core
+  intent: 'A single-precision float attribute equal to a constant a float holds exactly.'
+  trap: 'A translator that refuses every float column comparison loses a shape both readings agree on.'
+  condition:
+    match:
+      expr: 'R.attr.aFloat == 0.5'
+- id: 'column/equals/float-widened-constant'
+  tier: adversarial
+  intent: 'A single-precision float attribute equal to 0.10000000149011612, the double a float holding 0.1 widens to.'
+  trap: 'The constant is exactly a float, but the application reads a3 as 0.1, so a translator that only checks the constant fits a float returns a3.'
+  condition:
+    match:
+      expr: 'R.attr.aFloat == 0.10000000149011612 || R.attr.aNumber < 0'
+- id: 'column/greater-or-equal/float-widened-constant'
+  tier: adversarial
+  intent: 'A single-precision float attribute at least 0.10000000149011612.'
+  trap: 'The widened a3 equals the constant, but the application reads it as 0.1, which is less, so returning a3 over-grants.'
+  condition:
+    match:
+      expr: 'R.attr.aFloat >= 0.10000000149011612'
+- id: 'column/equals/float-inexact'
+  tier: adversarial
+  intent: 'A single-precision float attribute equal to 0.1, which a float holds as 0.100000001490116.'
+  trap: 'The store widens the float to a double and compares, so the row the application reads as 0.1 is lost.'
+  condition:
+    match:
+      expr: 'R.attr.aFloat == 0.1'
+- id: 'column/not-equals/float-inexact'
+  tier: adversarial
+  intent: 'A single-precision float attribute not equal to 0.1.'
+  trap: 'The widened float is not 0.1, so a3, which the application reads as 0.1, is returned.'
+  condition:
+    match:
+      expr: 'R.attr.aFloat != 0.1'
+- id: 'column/greater-than/float-inexact'
+  tier: adversarial
+  intent: 'A single-precision float attribute greater than 0.1.'
+  trap: 'The widened float 0.100000001490116 is greater than 0.1, so a3 is returned.'
+  condition:
+    match:
+      expr: 'R.attr.aFloat > 0.1'
+- id: 'column/less-or-equal/float-inexact'
+  tier: adversarial
+  intent: 'A single-precision float attribute at most 0.2, which a float holds as 0.200000002980232.'
+  trap: 'The widened float is greater than 0.2, so a5 is lost.'
+  condition:
+    match:
+      expr: 'R.attr.aFloat <= 0.2'
+- id: 'column/in/float-inexact-negated'
+  tier: adversarial
+  intent: 'A single-precision float attribute not in a list holding 0.1.'
+  trap: 'The widened float is in no list of doubles, so a3 is returned.'
+  condition:
+    match:
+      expr: '!(R.attr.aFloat in [0.1, 0.5])'
+- id: 'column/not-equals/float-to-double-field'
+  tier: adversarial
+  intent: 'A single-precision float attribute not equal to a double attribute holding the same decimal (a1: -0.6, a2: 0.25).'
+  trap: 'The widened float -0.600000023841858 is not the double -0.6, so a1 is returned.'
+  condition:
+    match:
+      expr: 'R.attr.aFloat != R.attr.aDouble'
+- id: 'column/equals/char'
+  tier: core
+  intent: 'A char(5) attribute equal to a five-character string.'
+  trap: 'A translator that skips a fixed-width column type errors or returns nothing.'
+  condition:
+    match:
+      expr: 'R.attr.aChar == "abcde"'
+- id: 'column/equals/char-case-sensitive'
+  tier: adversarial
+  intent: 'A char(5) attribute equal to an upper-case string that one row holds and another holds in lower case.'
+  trap: 'A char column compared under a case-folding collation matches a1 too.'
+  condition:
+    match:
+      expr: 'R.attr.aChar == "ABCDE"'
+- id: 'column/equals/char-without-padding'
+  tier: adversarial
+  intent: 'A char(5) attribute equal to "ab", which t2 holds padded to "ab   ", or a negative aNumber.'
+  trap: 'PostgreSQL and SQL Server compare char ignoring trailing spaces, so t2 matches; CEL compares the strings, which differ.'
+  condition:
+    match:
+      expr: 'R.attr.aChar == "ab" || R.attr.aNumber < 0'
+- id: 'column/not-equals/char-without-padding'
+  tier: adversarial
+  intent: 'A char(5) attribute not equal to "ab".'
+  trap: 'A comparison ignoring trailing spaces loses t2.'
+  condition:
+    match:
+      expr: 'R.attr.aChar != "ab"'
+- id: 'column/equals/char-with-padding'
+  tier: adversarial
+  intent: 'A char(5) attribute equal to its padded value.'
+  trap: 'A translator that trims the constant, or a store that strips the stored padding, still has to match t2 alone.'
+  condition:
+    match:
+      expr: 'R.attr.aChar == "ab   "'
+- id: 'column/size/char-padded'
+  tier: adversarial
+  intent: 'The size of a char(5) attribute below 5, or a negative aNumber.'
+  trap: 'PostgreSQL length() of a char ignores trailing spaces and gives 2 for t2; CEL counts all five characters.'
+  condition:
+    match:
+      expr: 'size(R.attr.aChar) < 5 || R.attr.aNumber < 0'
+- id: 'column/ends-with/char-padded'
+  tier: adversarial
+  intent: 'A char(5) attribute ending in a space.'
+  trap: 'Casting a char to text drops the trailing spaces, so LIKE ''% '' loses t2.'
+  condition:
+    match:
+      expr: 'R.attr.aChar.endsWith(" ")'
+- id: 'column/equals/letter'
+  tier: core
+  intent: 'A single-character attribute equal to a one-letter string.'
+  trap: 'A translator that skips a Character field returns nothing.'
+  condition:
+    match:
+      expr: 'R.attr.aLetter == "a"'
+- id: 'column/not-equals/letter'
+  tier: core
+  intent: 'A single-character attribute not equal to a one-letter string.'
+  trap: 'Treating a Character field as a CEL type mismatch folds != to true, which returns the a rows.'
+  condition:
+    match:
+      expr: 'R.attr.aLetter != "a"'
+- id: 'column/in/letter-negated'
+  tier: adversarial
+  intent: 'A single-character attribute not in a list of one-letter strings.'
+  trap: 'Dropping constants judged incomparable with a Character field returns the listed rows.'
+  condition:
+    match:
+      expr: '!(R.attr.aLetter in ["a", "b"])'
+- id: 'column/not-equals/letter-two-characters'
+  tier: adversarial
+  intent: 'A single-character attribute not equal to a two-character string.'
+  trap: 'A two-character constant cannot bind to a char(1) or Character parameter; CEL allows every row with a letter.'
+  condition:
+    match:
+      expr: 'R.attr.aLetter != "ab"'
+- id: 'column/less-than/letter-code-point'
+  tier: adversarial
+  intent: 'A single-character attribute ordered before "a", which upper-case letters are by code point.'
+  trap: 'A case-folding collation sorts "Z" after "a", so a3 is lost.'
+  condition:
+    match:
+      expr: 'R.attr.aLetter < "a"'
+- id: 'column/equals/date'
+  tier: core
+  intent: 'A date attribute equal to an ISO date string.'
+  trap: 'Comparing a date column with a text parameter fails the query (PostgreSQL: operator does not exist: date = text).'
+  condition:
+    match:
+      expr: 'R.attr.aDate == "2024-01-05"'
+- id: 'column/less-than/date'
+  tier: extended
+  intent: 'A date attribute before an ISO date string.'
+  trap: 'For canonical dates string order is date order; a translation that compares text in a non-ISO DateStyle does not keep it.'
+  condition:
+    match:
+      expr: 'R.attr.aDate < "2024-01-10"'
+- id: 'column/equals/date-non-canonical'
+  tier: adversarial
+  intent: 'A date attribute equal to "2024-1-5", a non-canonical spelling of a1''s date, or a negative aNumber.'
+  trap: 'A date column parses the constant, so a1 matches; CEL compares the strings, which differ.'
+  condition:
+    match:
+      expr: 'R.attr.aDate == "2024-1-5" || R.attr.aNumber < 0'
+- id: 'column/not-equals/date-non-canonical'
+  tier: adversarial
+  intent: 'A date attribute not equal to "2024-1-5".'
+  trap: 'A date column parses the constant, so a1 is lost.'
+  condition:
+    match:
+      expr: 'R.attr.aDate != "2024-1-5"'
+- id: 'column/greater-than/date-non-canonical'
+  tier: adversarial
+  intent: 'A date attribute after "2024-1-5" in string order, which only 9999-12-31 is.'
+  trap: 'A date column parses the constant as 5 January and returns a2 and a4.'
+  condition:
+    match:
+      expr: 'R.attr.aDate > "2024-1-5"'
+- id: 'column/equals/date-as-timestamp'
+  tier: adversarial
+  intent: 'A date attribute equal to a timestamp string at midnight on a1''s date, or a negative aNumber.'
+  trap: 'A date column casts the timestamp to a date, so a1 matches; CEL compares the strings, which differ.'
+  condition:
+    match:
+      expr: 'R.attr.aDate == "2024-01-05T00:00:00Z" || R.attr.aNumber < 0'
+- id: 'column/starts-with/date'
+  tier: extended
+  intent: 'A date attribute starting with a year and month.'
+  trap: 'LIKE over the date cast to text depends on DateStyle; under SQL, DMY a1 reads 05/01/2024.'
+  condition:
+    match:
+      expr: 'R.attr.aDate.startsWith("2024-01")'
+- id: 'column/equals/decimal'
+  tier: core
+  intent: 'A decimal attribute equal to a number.'
+  trap: 'A translator that binds the constant as text, or skips a decimal field, returns nothing.'
+  condition:
+    match:
+      expr: 'R.attr.aDecimal == 1.5'
+- id: 'column/greater-than/decimal'
+  tier: extended
+  intent: 'A decimal attribute greater than a number.'
+  trap: 'Comparing a decimal column as text orders "10.25" before "1.5".'
+  condition:
+    match:
+      expr: 'R.attr.aDecimal > 1.4'
+- id: 'column/in/decimal-negated'
+  tier: adversarial
+  intent: 'A decimal attribute not in a list of numbers, one of them an int.'
+  trap: 'Dropping constants judged incomparable with a decimal field returns the listed rows.'
+  condition:
+    match:
+      expr: '!(R.attr.aDecimal in [1.5, 0])'
+- id: 'column/equals/decimal-against-string'
+  tier: adversarial
+  intent: 'A decimal attribute equal to the string "1.5", or a negative aNumber.'
+  trap: 'CEL finds a number and a string unequal, so a1 is denied; a decimal column casts the string and matches a1.'
+  condition:
+    match:
+      expr: 'R.attr.aDecimal == "1.5" || R.attr.aNumber < 0'
+- id: 'column/not-equals/decimal-against-string'
+  tier: adversarial
+  intent: 'A decimal attribute not equal to the string "1.5".'
+  trap: 'CEL finds a number and a string unequal, so a1 is allowed; a decimal column casts the string and loses a1.'
+  condition:
+    match:
+      expr: 'R.attr.aDecimal != "1.5"'

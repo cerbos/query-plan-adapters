@@ -1,0 +1,71 @@
+{
+  "allowed": [
+    "a2",
+    "a3",
+    "a4",
+    "a5",
+    "b1",
+    "b2",
+    "b4",
+    "b6",
+    "c2",
+    "d2",
+    "g1",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/not-equals/object-id-in-ternary",
+  "intent": "A ternary selecting an ObjectId attribute or a string, compared with a hex string.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aBool"
+                },
+                {
+                  "variable": "request.resource.attr.anObjectId"
+                },
+                {
+                  "value": "none"
+                }
+              ],
+              "operator": "if"
+            }
+          },
+          {
+            "value": "5f1e2d3c4b5a69788796a5b4"
+          }
+        ],
+        "operator": "ne"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/not-equals/object-id-in-ternary",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "(R.attr.aBool ? R.attr.anObjectId : \"none\") != \"5f1e2d3c4b5a69788796a5b4\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A value parser applied to top-level operators but not to constants inside $expr compares the ObjectId with the string, so a1 is returned."
+}

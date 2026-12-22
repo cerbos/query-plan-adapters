@@ -482,6 +482,33 @@ RSpec.describe Cerbos::Sequel do
     end
   end
 
+  # The database holds an enum plugin's integer and a serialized column's encoded text, where
+  # the application sends the name and the decoded value. No model in the corpus has one.
+  describe "columns whose stored form is not the value the application sends" do
+    def decorated(name, column)
+      translate(
+        conditional(expression("ne", variable(name), value("archived"))),
+        model: EdgePluginDocument, attributes: {name => described_class.field(column)}
+      )
+    end
+
+    it "raises for an enum plugin column rather than comparing its integer with a name" do
+      expect { decorated("s", "state") }.to raise_error(Cerbos::Sequel::UnmappedAttributeError, /enum/)
+    end
+
+    it "raises for a serialized column" do
+      expect { decorated("m", "meta") }.to raise_error(Cerbos::Sequel::UnmappedAttributeError, /serialized/)
+    end
+
+    it "raises for a column type it does not recognise" do
+      expect { decorated("d", "digest") }.to raise_error(Cerbos::Sequel::UnmappedAttributeError, /does not recognise/)
+    end
+
+    it "raises for a column the table does not have" do
+      expect { decorated("x", "missing") }.to raise_error(Cerbos::Sequel::UnmappedAttributeError, /not a column/)
+    end
+  end
+
   # A path such as `R.attr.parent.children` reaches a collection THROUGH a to-one parent. CEL
   # cannot read a field from a list, so an absent parent is a missing path and Cerbos denies the
   # row. A subquery from the resource row sees the same empty result for an absent parent and

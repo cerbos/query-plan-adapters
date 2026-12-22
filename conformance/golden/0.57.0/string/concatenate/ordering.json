@@ -21,7 +21,8 @@
     "k1",
     "k3",
     "k4",
-    "k5"
+    "k5",
+    "t1"
   ],
   "degenerateReason": null,
   "id": "string/concatenate/ordering",

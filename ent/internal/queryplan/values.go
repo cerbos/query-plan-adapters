@@ -519,6 +519,9 @@ func compareOrdered[T cmp.Ordered](op CmpOp, l, r T) bool {
 
 // applyComparison lowers a comparison whose operands are ordinary constants or expressions.
 func applyComparison(op CmpOp, l, r value) (Expr, error) {
+	if err := checkSingleComparison(l, r); err != nil {
+		return nil, err
+	}
 	if text, ok, err := compareNumberText(op, l, r); err != nil || ok {
 		return text, err
 	}
@@ -776,6 +779,9 @@ func membership(x, values value) (Expr, error) {
 	members, ok := values.([]any)
 	if !ok {
 		members = []any{values}
+	}
+	if err := checkSingleMembership(x, members); err != nil {
+		return nil, err
 	}
 
 	xExpr, err := asExpr(x)

@@ -1,0 +1,60 @@
+{
+  "allowed": [
+    "a2",
+    "a3",
+    "a5",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/in/decimal-negated",
+  "intent": "A decimal attribute not in a list of numbers, one of them an int.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aDecimal"
+                },
+                {
+                  "value": [
+                    1.5,
+                    0
+                  ]
+                }
+              ],
+              "operator": "in"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/in/decimal-negated",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(R.attr.aDecimal in [1.5, 0])"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Dropping constants judged incomparable with a decimal field returns the listed rows."
+}

@@ -57,7 +57,9 @@
     "o1",
     "o2",
     "o3",
-    "o4"
+    "o4",
+    "t1",
+    "t2"
   ],
   "degenerateReason": "No createdBy overlaps \"publ\", so the negation allows every seed. Reading createdBy as a date denies them.",
   "id": "hierarchy/overlaps/negated-timestamp-string",

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/format"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"entgo.io/ent/entc"
 	"entgo.io/ent/entc/gen"
 	"entgo.io/ent/entc/load"
+	"entgo.io/ent/schema/field"
 
 	cerbosent "github.com/cerbos/query-plan-adapters/ent"
 )
@@ -58,12 +60,12 @@ func FromGraph(graph *gen.Graph) (*cerbosent.Schema, error) {
 		st := cerbosent.SchemaType{Name: t.Name, Columns: map[string]string{}, Fields: map[string]string{}, NotNull: map[string]bool{}}
 		if t.HasOneFieldID() {
 			st.ID = t.ID.StorageKey()
-			st.Columns[st.ID] = t.ID.Type.Type.String()
+			st.Columns[st.ID] = columnType(t.ID)
 			st.Fields[t.ID.Name] = st.ID
 			st.NotNull[st.ID] = true
 		}
 		for _, f := range t.Fields {
-			st.Columns[f.StorageKey()] = f.Type.Type.String()
+			st.Columns[f.StorageKey()] = columnType(f)
 			st.Fields[f.Name] = f.StorageKey()
 			if !f.Optional {
 				st.NotNull[f.StorageKey()] = true
@@ -79,6 +81,29 @@ func FromGraph(graph *gen.Graph) (*cerbosent.Schema, error) {
 		schema.Types = append(schema.Types, st)
 	}
 	return schema, nil
+}
+
+// columnType names a field's type as cerbosent.SchemaType.Columns does: the Go type, "enum" or
+// "uuid", followed by any SchemaType the field gives a dialect.
+func columnType(f *gen.Field) string {
+	name := f.Type.Type.String()
+	switch f.Type.Type {
+	case field.TypeEnum:
+		name = "enum"
+	case field.TypeUUID:
+		name = "uuid"
+	default:
+	}
+	schemaTypes := f.Column().SchemaType
+	if len(schemaTypes) == 0 {
+		return name
+	}
+	dialects := slices.Sorted(maps.Keys(schemaTypes))
+	pairs := make([]string, len(dialects))
+	for i, d := range dialects {
+		pairs[i] = d + "=" + schemaTypes[d]
+	}
+	return name + "; " + strings.Join(pairs, ", ")
 }
 
 func readEdge(owner *gen.Type, e *gen.Edge) (cerbosent.SchemaEdge, error) {

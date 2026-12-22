@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 )
 
@@ -19,6 +20,9 @@ var (
 	// peerSeedId is a to-one relation from a resource to another resource row (a self-relation);
 	// stepParentSeedId is a second to-one relation into the table parent lives in.
 	relationKeys = []string{"peerSeedId", "stepParentSeedId"}
+	// typedKeys are scalars a harness stores in a typed column (README.md, "Typed columns"). Each is
+	// optional on a seed: an absent one is a NULL column.
+	typedKeys    = []string{"aStatus", "aUuid", "anObjectId", "aFloat", "aChar", "aLetter", "aDate", "aDecimal"}
 	requiresKey  = "requires"
 	tagKeys      = []string{"id", "name"}
 	derivedKeys  = []string{"createdBy", "aDouble", "createdAt", "updatedAt", "scope", "labels"}
@@ -37,6 +41,8 @@ var storeCapabilities = map[string]bool{
 	"nul-in-string": true,
 	// A list holding only null elements, kept apart from []. Elasticsearch indexes no null element.
 	"null-element": true,
+	// A char(n) value kept with its trailing padding. MySQL strips it on read.
+	"padded-char": true,
 }
 
 // Dataset is the corpus as the PDP sees it: the principal verbatim, and one check() resource
@@ -102,7 +108,7 @@ func decodeDataset(decode func(name string, dst any) error) (*Dataset, error) {
 
 	byID := map[string]map[string]any{}
 	for i, seed := range seedsFile.Seeds {
-		if err := assertKeys(fmt.Sprintf("seeds.json seeds[%d]", i), keysOf(seed), seedKeys, append([]string{seedNoteKey, requiresKey}, relationKeys...)); err != nil {
+		if err := assertKeys(fmt.Sprintf("seeds.json seeds[%d]", i), keysOf(seed), seedKeys, slices.Concat([]string{seedNoteKey, requiresKey}, relationKeys, typedKeys)); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -270,6 +276,9 @@ func checkAttr(seed, derived map[string]any, parentOf func(map[string]any) (map[
 	setUnlessNull(attr, "scope", derived["scope"])
 	setUnlessNull(attr, "createdAt", derived["createdAt"])
 	setUnlessNull(attr, "updatedAt", derived["updatedAt"])
+	for _, k := range typedKeys {
+		setUnlessNull(attr, k, seed[k])
+	}
 
 	if len(subNames) > 0 {
 		subCats := make([]any, 0, len(subNames))

@@ -2,6 +2,7 @@
 
 require_relative "sql_support"
 require_relative "attribute_mapping"
+require_relative "column_types"
 require_relative "dialect"
 require_relative "errors"
 require_relative "plan"
@@ -248,20 +249,12 @@ module Cerbos
       # @api private
       def register_column_type(node, owner_model, column_name)
         column = owner_model&.db_schema&.[](column_name.to_sym)
-        type = column && (column[:type] || fractional_temporal_type(column[:db_type]))
+        type = ColumnTypes.type(owner_model, column_name)
         @column_types[node] = type if type
         # A column read through a to-one hop is NULL where the hop is absent.
-        plain = node.is_a?(::Sequel::SQL::QualifiedIdentifier) || node.is_a?(::Sequel::SQL::Identifier)
+        plain = [::Sequel::SQL::QualifiedIdentifier, ::Sequel::SQL::Identifier, ColumnTypes::TextForm].any? { |kind| node.is_a?(kind) }
         @not_null_columns[node] = true if plain && column && column[:allow_null] == false
         node
-      end
-
-      # Sequel from 5.32 until 5.91 types a fractional-second `datetime(6)` column as nil,
-      # although it types `datetime` and `timestamp(6)` as +:datetime+ (jeremyevans/sequel#2293).
-      # An untyped column is refused by `timestamp()`, so a MySQL schema that keeps microseconds
-      # would lose every timestamp comparison; read the precision-qualified spelling here.
-      def fractional_temporal_type(db_type)
-        :datetime if db_type.to_s.match?(/\Adatetime\(\d+\)\z/i)
       end
 
       # @api private

@@ -213,6 +213,7 @@ module Cerbos
       # index serves it, and the byte-exact one keeps only CEL's rows. Each of `=`, `IN` and a
       # LIKE prefix gets this; the pair has the same three-valued result as the exact test alone.
       def indexable(node)
+        node = native_text_form(node)
         return node unless current_dialect&.mysql?
 
         column, exact = node.left, node.right
@@ -235,6 +236,30 @@ module Cerbos
           else return node
           end
         Arel::Nodes::Grouping.new(Arel::Nodes::And.new([prefilter, node]))
+      end
+
+      # A column read as text, compared only with literals in its own text form, compared
+      # natively instead, so its index serves the test.
+      def native_text_form(node)
+        return node unless node.is_a?(Arel::Nodes::Equality) || node.is_a?(Arel::Nodes::In)
+
+        column, literal = node.left, node.right
+        column, literal = literal, column if node.is_a?(Arel::Nodes::Equality) && !column.is_a?(ColumnTypes::TextForm)
+        return node unless column.is_a?(ColumnTypes::TextForm) && NATIVE_KINDS.include?(column.kind)
+
+        literals = literal.is_a?(Array) ? literal : [literal]
+        if literals.all? { |value| column.same_form?(value) }
+          return node.class.new(column.attribute, literal.is_a?(Array) ? literals.map(&:attribute) : literal.attribute)
+        end
+        return node unless literals.all? { |value| literal_string?(value) && column.native_literal?(value.value) }
+
+        node.class.new(column.attribute, literal)
+      end
+
+      NATIVE_KINDS = %i[uuid date padded].freeze
+
+      def literal_string?(node)
+        (node.is_a?(Arel::Nodes::Quoted) || node.is_a?(Arel::Nodes::Casted)) && node.value.is_a?(::String)
       end
 
       # True when a predicate can be proven never to be NULL, so a quantifier needs no subquery

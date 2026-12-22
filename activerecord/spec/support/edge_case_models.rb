@@ -19,6 +19,8 @@ module EdgeCaseModels
         # int() refuses an exact decimal: CEL truncates the nearest double, not the stored value.
         t.decimal :amount, precision: 20, scale: 4
         t.integer :state
+        t.string :code
+        t.binary :digest
       end
 
       create_table :edge_comments, force: true do |t|
@@ -91,10 +93,15 @@ class EdgeEnumTag < ActiveRecord::Base
   enum :kind, {label: 0, topic: 1}
 end
 
+class EdgeUpcasedType < ActiveModel::Type::String
+  def cast_value(value) = super&.upcase
+end
+
 class EdgeEnumDocument < ActiveRecord::Base
   self.table_name = "edge_documents"
   enum :state, {draft: 0, archived: 1}
   serialize :title, coder: JSON
+  attribute :code, EdgeUpcasedType.new
   has_many :tags, class_name: "EdgeEnumTag", foreign_key: :document_id
 end
 

@@ -61,13 +61,48 @@ class RefusalTypesTest {
      * {@code aNumberList} is a Relation where {@code string()} needs a scalar, and {@code aBoolList}
      * is a Relation where a condition needs a scalar, and the corpus mapping declares no
      * {@code stepParent}, {@code obj.aString}, {@code mainCategory.name} or
-     * {@code categories.name}. Every other corpus
+     * {@code categories.name}, and {@code aStatus}, {@code aUuid}, {@code aLetter}, {@code aFloat}
+     * and {@code aChar} are column types the adapter refuses. Every other corpus
      * refusal is an {@link UnsupportedPlanShapeException}.
      */
     private static final Set<String> UNMAPPED = Set.of(
             "cast/timestamp/malformed-string",
             "cast/timestamp/negated-malformed-string",
             "cast/timestamp/non-timestamp-string-not-equal",
+            "column/ends-with/char-padded",
+            "column/equals/char",
+            "column/equals/char-case-sensitive",
+            "column/equals/char-with-padding",
+            "column/equals/char-without-padding",
+            "column/equals/enum",
+            "column/equals/enum-case",
+            "column/equals/float-exact",
+            "column/equals/float-inexact",
+            "column/equals/float-widened-constant",
+            "column/equals/letter",
+            "column/equals/uuid",
+            "column/equals/uuid-upper-case",
+            "column/greater-or-equal/float-widened-constant",
+            "column/greater-than/float-inexact",
+            "column/in/enum",
+            "column/in/enum-negated",
+            "column/in/float-inexact-negated",
+            "column/in/letter-negated",
+            "column/in/uuid-negated",
+            "column/less-or-equal/float-inexact",
+            "column/less-than/enum-declaration-order",
+            "column/less-than/letter-code-point",
+            "column/less-than/uuid-upper-case",
+            "column/not-equals/char-without-padding",
+            "column/not-equals/enum",
+            "column/not-equals/enum-value-outside-type",
+            "column/not-equals/float-inexact",
+            "column/not-equals/float-to-double-field",
+            "column/not-equals/letter",
+            "column/not-equals/letter-two-characters",
+            "column/not-equals/uuid",
+            "column/not-equals/uuid-principal-id",
+            "column/size/char-padded",
             "comparison/equals/number-list-against-scalar",
             "comparison/equals/projected-list-against-scalar",
             "comparison/less-than/number-list-against-scalar",

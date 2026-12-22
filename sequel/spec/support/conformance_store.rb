@@ -13,6 +13,12 @@ require "time"
 module ConformanceStore
   DB = Database::DB
 
+  if Database::STORE == "postgres"
+    DB.drop_table?(:adversarial_resources)
+    DB.run("DROP TYPE IF EXISTS adversarial_status")
+    DB.run("CREATE TYPE adversarial_status AS ENUM ('published', 'draft', 'archived')")
+  end
+
   DB.create_table!(:adversarial_resources, **Database::TABLE_OPTIONS) do
     String :id, primary_key: true
     # Nullable: seeds j1, j2 and j3 each leave one of these NULL, a missing attribute (#488).
@@ -29,6 +35,27 @@ module ConformanceStore
     String :step_parent_id
     # `obj.aString`, which no resource carries: NULL on every row.
     String :obj_a_string
+    # conformance/README.md, "Typed columns".
+    case Database::STORE
+    when "postgres"
+      column :a_status, :adversarial_status
+      column :a_uuid, :uuid
+      column :a_float, :real
+    when "mysql"
+      column :a_status, "ENUM('published', 'draft', 'archived')"
+      String :a_uuid
+      column :a_float, :float
+    else
+      String :a_status
+      String :a_uuid
+      # SQLite stores it in eight bytes, but the declared precision is single.
+      column :a_float, "float(24)"
+    end
+    String :an_object_id
+    column :a_char, "char(5)"
+    column :a_letter, "char(1)"
+    Date :a_date
+    BigDecimal :a_decimal, size: [12, 2]
   end
 
   # The one REAL to-one relation of the corpus (ADR 0005). `parent` and `parent.inner` are
@@ -152,7 +179,15 @@ module ConformanceStore
         created_at: ConformanceCorpus.derived(seed, "createdAt")&.then { |iso| Time.iso8601(iso) },
         updated_at: ConformanceCorpus.derived(seed, "updatedAt")&.then { |iso| Time.iso8601(iso) },
         peer_id: seed["peerSeedId"],
-        step_parent_id: seed["stepParentSeedId"] && "#{id}-step"
+        step_parent_id: seed["stepParentSeedId"] && "#{id}-step",
+        a_status: seed["aStatus"],
+        a_uuid: seed["aUuid"],
+        an_object_id: seed["anObjectId"],
+        a_float: seed["aFloat"],
+        a_char: seed["aChar"],
+        a_letter: seed["aLetter"],
+        a_date: seed["aDate"]&.then { |date| Date.iso8601(date) },
+        a_decimal: seed["aDecimal"]&.then { |decimal| BigDecimal(decimal.to_s) }
       )
 
       step_seed = seed["stepParentSeedId"] && ConformanceCorpus::SEEDS_BY_ID.fetch(seed["stepParentSeedId"])

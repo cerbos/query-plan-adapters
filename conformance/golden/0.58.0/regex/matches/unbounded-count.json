@@ -14,7 +14,8 @@
     "m1",
     "m2",
     "n1",
-    "o4"
+    "o4",
+    "t1"
   ],
   "degenerateReason": null,
   "id": "regex/matches/unbounded-count",

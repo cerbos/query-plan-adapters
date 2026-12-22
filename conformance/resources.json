@@ -129,13 +129,21 @@
         "aBoolList": [
           true
         ],
+        "aChar": "abcde",
+        "aDate": "2024-01-05",
+        "aDecimal": 1.5,
         "aDouble": -0.6,
+        "aFloat": -0.6,
+        "aLetter": "a",
         "aNumber": 5,
         "aNumberList": [
           2
         ],
         "aOptionalString": "set",
+        "aStatus": "draft",
         "aString": "one",
+        "aUuid": "0f8b3c1e-5a2d-4c3b-9e7f-1a2b3c4d5e6f",
+        "anObjectId": "5f1e2d3c4b5a69788796a5b4",
         "categories": [
           {
             "name": "business",
@@ -214,10 +222,18 @@
       "attr": {
         "aBool": false,
         "aBoolList": [],
+        "aChar": "ABCDE",
+        "aDate": "2024-02-01",
+        "aDecimal": 10.25,
         "aDouble": 0.25,
+        "aFloat": 0.25,
+        "aLetter": "b",
         "aNumber": -2,
         "aNumberList": [],
+        "aStatus": "published",
         "aString": "100%_done",
+        "aUuid": "b0c1d2e3-f405-4617-8829-3a4b5c6d7e8f",
+        "anObjectId": "64b7f0c2a1e3d4f5a6b7c8d9",
         "categories": [],
         "coOwner": "dept.eng",
         "createdAt": "2037-01-01T00:00:00Z",
@@ -250,13 +266,21 @@
         "aBoolList": [
           false
         ],
+        "aChar": "ab cd",
+        "aDate": "1999-12-31",
+        "aDecimal": -0.01,
+        "aFloat": 0.1,
+        "aLetter": "Z",
         "aNumber": 2,
         "aNumberList": [
           2,
           3
         ],
         "aOptionalString": "x",
+        "aStatus": "archived",
         "aString": "100xdone",
+        "aUuid": "c3d4e5f6-0718-4293-a4b5-c6d7e8f90a1b",
+        "anObjectId": "000000000000000000000001",
         "categories": [],
         "coOwner": "dept.eng.platform",
         "createdBy": "2024-06-01T00:00:00Z",
@@ -300,13 +324,21 @@
           null,
           true
         ],
+        "aChar": "zzzzz",
+        "aDate": "2024-01-15",
+        "aDecimal": 0,
         "aDouble": 1.3,
+        "aFloat": 0.5,
+        "aLetter": "a",
         "aNumber": 1,
         "aNumberList": [
           3,
           2
         ],
+        "aStatus": "draft",
         "aString": "xa_by",
+        "aUuid": "a1b2c3d4-e5f6-4789-8abc-def012345678",
+        "anObjectId": "64b7f0c2a1e3d4f5a6b7c8da",
         "categories": [],
         "coOwner": "dept.eng.platform.obs",
         "createdAt": "2024-06-01T00:00:00Z",
@@ -347,12 +379,16 @@
           false,
           true
         ],
+        "aDate": "9999-12-31",
+        "aDecimal": 99999.99,
         "aDouble": -4.7,
+        "aFloat": 0.2,
         "aNumber": -5,
         "aNumberList": [
           -2
         ],
         "aOptionalString": "y",
+        "aStatus": "published",
         "aString": "xaXby",
         "categories": [],
         "coOwner": "dept.engineering",
@@ -576,10 +612,15 @@
         "aBool": true,
         "aBoolList": [],
         "aDouble": 7.3,
+        "aFloat": -1.5,
+        "aLetter": "b",
         "aNumber": 7,
         "aNumberList": [],
         "aOptionalString": "one_two",
+        "aStatus": "archived",
         "aString": "oneXtwo",
+        "aUuid": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "anObjectId": "ffffffffffffffffffffffff",
         "categories": [],
         "coOwner": "50%:a_b:x",
         "createdAt": "2036-06-06T06:06:06Z",
@@ -1879,6 +1920,59 @@
         "tags": []
       },
       "id": "o4"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aChar": "t1t1t",
+        "aDate": "2000-02-29",
+        "aDecimal": 0.1,
+        "aDouble": 60.3,
+        "aFloat": 100.5,
+        "aLetter": "t",
+        "aNumber": 60,
+        "aNumberList": [],
+        "aOptionalString": "set",
+        "aStatus": "archived",
+        "aString": "6123456789abcdef01234567",
+        "aUuid": "00000000-0000-4000-8000-000000000000",
+        "anObjectId": "6123456789abcdef01234567",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "6123456789abcdef01234567"
+        },
+        "owner": "set",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "t1"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
+        "aChar": "ab   ",
+        "aDouble": 61.3,
+        "aNumber": 61,
+        "aNumberList": [],
+        "aOptionalString": "set",
+        "aString": "padded",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "padded"
+        },
+        "owner": "set",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "t2"
     }
   ]
 }

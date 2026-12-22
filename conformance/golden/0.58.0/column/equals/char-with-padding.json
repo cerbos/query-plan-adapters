@@ -1,0 +1,47 @@
+{
+  "allowed": [
+    "t2"
+  ],
+  "degenerateReason": null,
+  "id": "column/equals/char-with-padding",
+  "intent": "A char(5) attribute equal to its padded value.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aChar"
+          },
+          {
+            "value": "ab   "
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/equals/char-with-padding",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aChar == \"ab   \""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A translator that trims the constant, or a store that strips the stored padding, still has to match t2 alone."
+}

@@ -1,0 +1,58 @@
+{
+  "allowed": [
+    "a3",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/in/letter-negated",
+  "intent": "A single-character attribute not in a list of one-letter strings.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aLetter"
+                },
+                {
+                  "value": [
+                    "a",
+                    "b"
+                  ]
+                }
+              ],
+              "operator": "in"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/in/letter-negated",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(R.attr.aLetter in [\"a\", \"b\"])"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Dropping constants judged incomparable with a Character field returns the listed rows."
+}

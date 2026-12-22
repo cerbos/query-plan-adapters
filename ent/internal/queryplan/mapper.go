@@ -137,7 +137,28 @@ const (
 	ValueString
 	// ValueNumber declares a numeric column, preventing SQL coercion in string operators.
 	ValueNumber
+	// ValueUUID marks a uuid column, compared as its lower-case canonical text.
+	ValueUUID
+	// ValueEnum marks a native enum column, compared as its label's text.
+	ValueEnum
+	// ValueChar marks a blank-padded char(n) column, compared with its padding.
+	ValueChar
+	// ValueDate marks a date column, compared as its "YYYY-MM-DD" text.
+	ValueDate
+	// ValueFloat marks a single-precision float column, compared only with a constant a float
+	// holds exactly or another ValueFloat column.
+	ValueFloat
 )
+
+// IsString reports whether a column of this type is a string to CEL.
+func (t ValueType) IsString() bool {
+	switch t {
+	case ValueString, ValueUUID, ValueEnum, ValueChar, ValueDate:
+		return true
+	default:
+		return false
+	}
+}
 
 // NullConvention declares, for one attribute, that its column can be SQL NULL and how the caller
 // represents that NULL in the attributes it sends to check().

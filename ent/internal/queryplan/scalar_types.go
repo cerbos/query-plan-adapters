@@ -24,14 +24,15 @@ func scalarKind(v value) string {
 	case positionalElement:
 		return scalarKind(typed.element)
 	case Column:
-		switch typed.Type {
-		case ValueString:
+		if typed.Type.IsString() {
 			return "string"
+		}
+		switch typed.Type {
 		case ValueBool:
 			return "bool"
-		case ValueNumber:
+		case ValueNumber, ValueFloat:
 			return "number"
-		case ValueDefault, ValueTimestamp:
+		default:
 			return ""
 		}
 	case Lit:

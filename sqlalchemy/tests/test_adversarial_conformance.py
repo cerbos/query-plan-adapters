@@ -16,11 +16,13 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import pytest
+import sqlalchemy
 from corpus import (
     ATTRIBUTE_NULL_REPRESENTATION,
     COLLECTION_COLUMNS,
@@ -36,6 +38,7 @@ from corpus import (
     AdvResource,
     AdvSubCategory,
     AdvTag,
+    Status,
     fuzz_thrown,
     fuzz_verdict,
     golden_cases,
@@ -145,6 +148,22 @@ def _seed(engine, ledger_store: str) -> None:
             "a_optional_string": seed["aOptionalString"],
         }
 
+    def typed(seed):
+        """The typed columns. An absent key is a NULL column, a missing attribute."""
+        status = seed.get("aStatus")
+        return {
+            "a_status": None if status is None else Status(status),
+            "a_uuid": None if seed.get("aUuid") is None else uuid.UUID(seed["aUuid"]),
+            "an_object_id": seed.get("anObjectId"),
+            "a_float": seed.get("aFloat"),
+            "a_char": seed.get("aChar"),
+            "a_letter": seed.get("aLetter"),
+            "a_date": None
+            if seed.get("aDate") is None
+            else date.fromisoformat(seed["aDate"]),
+            "a_decimal": seed.get("aDecimal"),
+        }
+
     def instant(value):
         return datetime.fromisoformat(value) if value else None
 
@@ -169,6 +188,7 @@ def _seed(engine, ledger_store: str) -> None:
                 "id": seed["id"],
                 **scalars(seed),
                 "a_double": derived["aDouble"],
+                **typed(seed),
                 "created_by": derived["createdBy"],
                 "scope": derived["scope"],
                 "created_at": instant(derived["createdAt"]),
@@ -318,7 +338,11 @@ def pg_engine():
     with PostgresContainer(image).with_env(
         "POSTGRES_INITDB_ARGS", initdb_args
     ) as container:
-        engine = create_engine(container.get_connection_url())
+        url = make_url(container.get_connection_url())
+        if not sqlalchemy.__version__.startswith("1."):
+            # psycopg 3 binds a string as text, which a uuid column does not compare with.
+            url = url.set(drivername="postgresql+psycopg")
+        engine = create_engine(url)
         _seed(engine, "postgres")
         with engine.begin() as conn:
             for column, array_type in _PG_ARRAY_COLUMNS.items():

@@ -68,10 +68,14 @@ func (f fragment) number(offset int) string {
 }
 
 func (r *renderer) bind(v any) {
+	r.bindAs(v, pgTypeSuffix(v))
+}
+
+func (r *renderer) bindAs(v any, suffix string) {
 	r.args = append(r.args, v)
 	r.segments = append(r.segments, r.sb.String())
 	r.sb.Reset()
-	r.sb.WriteString(pgTypeSuffix(v))
+	r.sb.WriteString(suffix)
 }
 
 // pgTypeSuffix pins the SQL type of a bound parameter.
@@ -134,10 +138,62 @@ func (r *renderer) list(xs []queryplan.Expr, sep string) error {
 }
 
 func (r *renderer) writeColumn(c queryplan.Column) {
+	switch c.Type {
+	case queryplan.ValueUUID, queryplan.ValueEnum:
+		r.writeColumnName(c)
+		r.str("::text")
+	case queryplan.ValueChar:
+		// A cast to text drops char(n)'s padding; the output function keeps it, as the driver does.
+		r.str("textin(bpcharout(")
+		r.writeColumnName(c)
+		r.str("))")
+	case queryplan.ValueDate:
+		r.str("to_char(")
+		r.writeColumnName(c)
+		r.str(", 'YYYY-MM-DD')")
+	default:
+		r.writeColumnName(c)
+	}
+}
+
+func (r *renderer) writeColumnName(c queryplan.Column) {
 	if c.Qualifier != "" {
 		r.str(quoteIdent(c.Qualifier), ".")
 	}
 	r.str(quoteIdent(c.Name))
+}
+
+// writeNative writes col op constants in the column's own type, as queryplan.PostgresNative found.
+func (r *renderer) writeNative(col queryplan.Column, op string, constants []any, typ string) error {
+	return r.paren(func() error {
+		r.writeColumnName(col)
+		r.str(" ", op, " ")
+		if op == "IN" {
+			r.str("(")
+		}
+		for i, v := range constants {
+			if i > 0 {
+				r.str(", ")
+			}
+			r.bindAs(v, "::"+typ)
+		}
+		if op == "IN" {
+			r.str(")")
+		}
+		return nil
+	})
+}
+
+// writePrefiltered writes exact after the same membership test on a char(n) column as bpchar,
+// which its index serves, as queryplan.PostgresCharPrefilter found.
+func (r *renderer) writePrefiltered(col queryplan.Column, constants []any, exact func() error) error {
+	return r.paren(func() error {
+		if err := r.writeNative(col, "IN", constants, "bpchar"); err != nil {
+			return err
+		}
+		r.str(" AND ")
+		return exact()
+	})
 }
 
 // write emits one expression node. A single type switch over the tree is clearer here than
@@ -177,6 +233,16 @@ func (r *renderer) write(e queryplan.Expr) error {
 		op, err := symbol(cmpSymbols, "comparison", t.Op)
 		if err != nil {
 			return err
+		}
+		if t.Op == queryplan.OpEq || t.Op == queryplan.OpNe {
+			if col, constants, typ, ok := queryplan.PostgresNativeEquality(t.L, t.R); ok {
+				return r.writeNative(col, op, constants, typ)
+			}
+		}
+		if t.Op == queryplan.OpEq {
+			if col, constants, ok := queryplan.PostgresCharPrefilterEquality(t.L, t.R); ok {
+				return r.writePrefiltered(col, constants, func() error { return r.writeBinary(op, t.L, t.R) })
+			}
 		}
 		if t.Op != queryplan.OpEq && t.Op != queryplan.OpNe && (isText(t.L) || isText(t.R)) {
 			return r.paren(func() error {
@@ -250,13 +316,22 @@ func (r *renderer) write(e queryplan.Expr) error {
 		return r.writeBinary("IS NOT DISTINCT FROM", t.L, t.R)
 
 	case queryplan.InList:
-		return r.paren(func() error {
-			if err := r.write(t.X); err != nil {
-				return err
-			}
-			r.str(" IN ")
-			return r.paren(func() error { return r.list(t.Vs, ", ") })
-		})
+		if col, constants, typ, ok := queryplan.PostgresNative(t.X, t.Vs); ok {
+			return r.writeNative(col, "IN", constants, typ)
+		}
+		in := func() error {
+			return r.paren(func() error {
+				if err := r.write(t.X); err != nil {
+					return err
+				}
+				r.str(" IN ")
+				return r.paren(func() error { return r.list(t.Vs, ", ") })
+			})
+		}
+		if col, constants, ok := queryplan.PostgresCharPrefilter(t.X, t.Vs); ok {
+			return r.writePrefiltered(col, constants, in)
+		}
+		return in()
 
 	case queryplan.Case:
 		return r.writeCase(t)
@@ -301,7 +376,7 @@ func isText(e queryplan.Expr) bool {
 		_, ok := t.V.(string)
 		return ok
 	case queryplan.Column:
-		return t.Type == queryplan.ValueString
+		return t.Type.IsString()
 	case queryplan.Concat:
 		return true
 	case queryplan.Subquery:

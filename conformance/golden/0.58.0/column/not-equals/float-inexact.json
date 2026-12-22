@@ -1,0 +1,52 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a4",
+    "a5",
+    "b1",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/not-equals/float-inexact",
+  "intent": "A single-precision float attribute not equal to 0.1.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aFloat"
+          },
+          {
+            "value": 0.1
+          }
+        ],
+        "operator": "ne"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/not-equals/float-inexact",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aFloat != 0.1"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The widened float is not 0.1, so a3, which the application reads as 0.1, is returned."
+}

@@ -18,8 +18,10 @@ module ConformanceCorpus
   # A seed requiring a store capability the ledger lacks on this store is a resource it cannot
   # hold: it is not loaded, and its id is struck from every golden's allowed set.
   STORE = ENV.fetch("ADAPTER_TEST_DB", "sqlite")
+  # A ledger scopes by engine, and MariaDB is the mysql engine.
+  ENGINE = (STORE == "mariadb") ? "mysql" : STORE
   LACKS = JSON.parse(File.read(LEDGER_FILE)).fetch("lacks", {})
-    .select { |_, entry| entry.fetch("stores", [STORE]).include?(STORE) }.keys.freeze
+    .select { |_, entry| entry.fetch("stores", [ENGINE]).include?(ENGINE) }.keys.freeze
   ALL_SEEDS = JSON.parse(File.read(File.join(DATA_DIR, "seeds.json"))).fetch("seeds")
   UNHELD = ALL_SEEDS.select { |seed| seed.fetch("requires", []).intersect?(LACKS) }
     .map { |seed| seed.fetch("id") }.freeze

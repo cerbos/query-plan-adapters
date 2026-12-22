@@ -38,7 +38,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.springframework.data.jpa.domain.Specification;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -49,6 +51,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -286,7 +289,9 @@ class AdversarialConformanceTest {
     private record Seed(String id, Boolean aBool, String aString, Integer aNumber,
                         String aOptionalString, List<Double> aNumberList, List<Boolean> aBoolList,
                         List<Tag> tags, List<String> subCategoryNames, String parentSeedId,
-                        String peerSeedId, String stepParentSeedId, List<String> requires) {}
+                        String peerSeedId, String stepParentSeedId, List<String> requires,
+                        String aStatus, String aUuid, String anObjectId, Double aFloat, String aChar,
+                        String aLetter, String aDate, BigDecimal aDecimal) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     private record SeedsFile(List<Seed> seeds) {}
@@ -331,6 +336,14 @@ class AdversarialConformanceTest {
             r.setaNumber(s.aNumber());
             r.setaDouble(d.aDouble());
             r.setaOptionalString(s.aOptionalString());
+            r.setaStatus(s.aStatus() == null ? null : ResourceEntity.Status.valueOf(s.aStatus()));
+            r.setaUuid(s.aUuid() == null ? null : UUID.fromString(s.aUuid()));
+            r.setAnObjectId(s.anObjectId());
+            r.setaFloat(s.aFloat() == null ? null : s.aFloat().floatValue());
+            r.setaChar(s.aChar());
+            r.setaLetter(s.aLetter() == null ? null : s.aLetter().charAt(0));
+            r.setaDate(s.aDate() == null ? null : LocalDate.parse(s.aDate()));
+            r.setaDecimal(s.aDecimal());
             r.setCreatedBy(d.createdBy());
             r.setScope(d.scope());
             r.setCreatedAt(d.createdAt() == null ? null : Instant.parse(d.createdAt()));

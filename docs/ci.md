@@ -27,7 +27,8 @@ as declared in each `*-publish.yaml` workflow. The publish workflow calls the ad
 workflow at the tagged commit and publishes only after its full matrix, conformance suite and
 packaged example succeed. Adapter test workflows run directly on pull requests and through
 `workflow_call` for releases, so a release runs the checks once. Keep the publish workflow
-filenames stable: npm trusted publishing is configured against them.
+filenames stable: npm trusted publishing is configured against them. Every publish job runs in a
+GitHub environment (`npm`, `pypi`, `rubygems` or `nuget`), so its protection rules gate a release.
 
 Other release tags: `sqla/v*`, `duckdb/v*` and `polars/v*` -> PyPI, `activerecord/v*` and `sequel/v*` -> RubyGems (each checks the tag against the gem's
 version), `efcore/v*` -> NuGet (trusted publishing, configured against `efcore-publish.yaml`, which checks the tag against the

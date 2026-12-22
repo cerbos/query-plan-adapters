@@ -2,6 +2,7 @@
 
 require "arel"
 require_relative "arel_support"
+require_relative "column_types"
 require_relative "errors"
 
 module Cerbos
@@ -216,9 +217,11 @@ module Cerbos
 
       # The column a mapping names, read as the database stores it. An enum stores an integer
       # where the application sends the name, and a serialized or encrypted attribute stores its
-      # encoded form, so a filter over either would compare the wrong value.
+      # encoded form, so a filter over either would compare the wrong value. A column type is
+      # read as {ColumnTypes} allows.
       #
-      # @raise [UnmappedAttributeError] for a missing column or a decorated attribute.
+      # @raise [UnmappedAttributeError] for a missing column, a decorated attribute or a column
+      #   type the adapter does not compare soundly.
       def column(model, table, name)
         unless model.columns_hash.key?(name.to_s)
           raise UnmappedAttributeError, "#{model.name} has no column #{name.to_s.inspect} to map an attribute onto"
@@ -231,7 +234,7 @@ module Cerbos
         end
 
         decoration = decoration_of(model, name.to_s)
-        return table[name] if decoration.nil?
+        return ColumnTypes.read(model, table[name], model.columns_hash[name.to_s]) if decoration.nil?
 
         raise UnmappedAttributeError,
           "#{model.name}##{name} is #{decoration} attribute: the database holds its stored form, " \
@@ -242,10 +245,25 @@ module Cerbos
       def decoration_of(model, name)
         return "an enum" if model.defined_enums.key?(name)
 
-        case model.type_for_attribute(name).class.name
+        cast = model.type_for_attribute(name)
+        case cast.class.name
         when "ActiveRecord::Type::Serialized" then "a serialized"
         when "ActiveRecord::Encryption::EncryptedAttributeType" then "an encrypted"
+        else "a custom-typed" if custom_type?(model, name, cast)
         end
+      end
+
+      # An `attribute` declaration replaces the type the column would read as, so the value the
+      # application sends is no longer the stored one.
+      def custom_type?(model, name, cast)
+        cast = cast.__getobj__ if cast.class.name.end_with?("TimeZoneConversion::TimeZoneConverter")
+        column = model.columns_hash[name]
+        connection = model.connection
+        native =
+          if column.respond_to?(:fetch_cast_type) then column.fetch_cast_type(connection)
+          else connection.lookup_cast_type_from_column(column)
+          end
+        !cast.instance_of?(native.class)
       end
 
       # Resolves the to-one chain of a dotted {AttributeMapping::Field} path.

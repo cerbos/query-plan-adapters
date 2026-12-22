@@ -98,6 +98,14 @@ CREATE TABLE adversarial_resource (
 	created_at         text,
 	updated_at         text,
 	absent             text,
+	a_status           text,
+	a_uuid             text,
+	an_object_id       text,
+	a_float            real,
+	a_char             text,
+	a_letter           text,
+	a_date             text,
+	a_decimal          real,
 	peer_id            text REFERENCES adversarial_resource(id)
 );
 CREATE TABLE adversarial_tag (
@@ -157,6 +165,7 @@ CREATE TABLE adversarial_bool_elem (
 // path the SQLite schema cannot: on SQLite a timestamp is text compared lexicographically, here it
 // is a real instant.
 const postgresDDL = `
+CREATE TYPE adversarial_status AS ENUM ('published', 'draft', 'archived');
 CREATE TABLE adversarial_resource (
 	id                 text PRIMARY KEY,
 	a_bool             boolean,
@@ -169,6 +178,14 @@ CREATE TABLE adversarial_resource (
 	created_at         timestamptz,
 	updated_at         timestamptz,
 	absent             text,
+	a_status           adversarial_status,
+	a_uuid             uuid,
+	an_object_id       text,
+	a_float            real,
+	a_char             char(5),
+	a_letter           char(1),
+	a_date             date,
+	a_decimal          numeric(12, 2),
 	peer_id            text REFERENCES adversarial_resource(id)
 );
 CREATE TABLE adversarial_tag (
@@ -256,6 +273,14 @@ CREATE TABLE adversarial_resource (
 	created_at         datetime(6),
 	updated_at         datetime(6),
 	absent             text,
+	a_status           enum('published', 'draft', 'archived'),
+	a_uuid             char(36),
+	an_object_id       varchar(24),
+	a_float            float,
+	a_char             char(5),
+	a_letter           char(1),
+	a_date             date,
+	a_decimal          decimal(12, 2),
 	peer_id            varchar(64) REFERENCES adversarial_resource(id)
 );
 CREATE TABLE adversarial_tag (
@@ -417,7 +442,9 @@ func inferredMapper(tb testing.TB) cerbosent.Mapper {
 		"request.resource.attr.mainCategory.subNames":      {Edge: "categories.sub_categories", Element: &cerbosent.SchemaEntry{Column: "name"}, Fields: subCategoryFields},
 		"request.resource.attr.mainCategory.name":          {Declared: new(mainCategoryName())},
 		"request.resource.attr.obj.aString":                {Declared: new(absentAttribute())},
-		"request.resource.attr.categories.name":            {Declared: new(absentAttribute())},
+		// A date column is a time.Time field to ent; the application sends it as YYYY-MM-DD.
+		"request.resource.attr.aDate":           {Column: "a_date", ValueType: cerbosent.ValueDate, NullConvention: omitted},
+		"request.resource.attr.categories.name": {Declared: new(absentAttribute())},
 	}, cerbosent.WithInferredNullConvention(omitted))
 	require.NoError(tb, err)
 	return mapper
@@ -546,6 +573,14 @@ func declaredMapper() cerbosent.Mapper {
 		"request.resource.attr.aString":         {Column: "a_string", ValueType: cerbosent.ValueString, NullConvention: cerbosent.NullConventionOmitted},
 		"request.resource.attr.aNumber":         {Column: "a_number", ValueType: cerbosent.ValueNumber, NullConvention: cerbosent.NullConventionOmitted},
 		"request.resource.attr.aDouble":         {Column: "a_double", ValueType: cerbosent.ValueNumber, NullConvention: cerbosent.NullConventionOmitted},
+		"request.resource.attr.aStatus":         {Column: "a_status", ValueType: cerbosent.ValueEnum, NullConvention: cerbosent.NullConventionOmitted},
+		"request.resource.attr.aUuid":           {Column: "a_uuid", ValueType: cerbosent.ValueUUID, NullConvention: cerbosent.NullConventionOmitted},
+		"request.resource.attr.anObjectId":      {Column: "an_object_id", ValueType: cerbosent.ValueString, NullConvention: cerbosent.NullConventionOmitted},
+		"request.resource.attr.aFloat":          {Column: "a_float", ValueType: cerbosent.ValueFloat, NullConvention: cerbosent.NullConventionOmitted},
+		"request.resource.attr.aChar":           {Column: "a_char", ValueType: cerbosent.ValueChar, NullConvention: cerbosent.NullConventionOmitted},
+		"request.resource.attr.aLetter":         {Column: "a_letter", ValueType: cerbosent.ValueChar, NullConvention: cerbosent.NullConventionOmitted},
+		"request.resource.attr.aDate":           {Column: "a_date", ValueType: cerbosent.ValueDate, NullConvention: cerbosent.NullConventionOmitted},
+		"request.resource.attr.aDecimal":        {Column: "a_decimal", ValueType: cerbosent.ValueNumber, NullConvention: cerbosent.NullConventionOmitted},
 		"request.resource.attr.aOptionalString": {Column: "a_optional_string", ValueType: cerbosent.ValueString, NullConvention: cerbosent.NullConventionOmitted},
 		"request.resource.attr.createdBy":       {Column: "created_by"},
 		// `owner` and `coOwner` alias columns that `aOptionalString` and `scope` also map, under
@@ -661,11 +696,15 @@ func (s *store) seed(t *testing.T, corpus *Corpus) {
 			[]string{
 				"id", "a_bool", "a_string", "a_number", "a_double",
 				"a_optional_string", "created_by", "scope", "created_at", "updated_at",
+				"a_status", "a_uuid", "an_object_id", "a_float", "a_char", "a_letter", "a_date", "a_decimal",
 			},
 			seed.ID, seed.ABool, seed.AString, seed.ANumber, nullableFloat(derived.ADouble),
 			nullableString(seed.AOptionalString), derived.CreatedBy,
 			nullableString(derived.Scope), s.storedTimestamp(t, derived.CreatedAt),
-			s.storedTimestamp(t, derived.UpdatedAt))
+			s.storedTimestamp(t, derived.UpdatedAt),
+			nullableString(seed.AStatus), nullableString(seed.AUUID), nullableString(seed.AnObjectID),
+			nullableFloat(seed.AFloat), nullableString(seed.AChar), nullableString(seed.ALetter),
+			nullableString(seed.ADate), nullableFloat(seed.ADecimal))
 
 		// The to-one chain, one owned row per level. A seed with no parent gets no row at all,
 		// which is what makes the absent-parent hazard reachable through a SCALAR rather than

@@ -475,7 +475,8 @@ module Cerbos
         # A constant of a different scalar type than the declared field never equals it.
         config = mapper.resolve_config(variable.name)
         if %w[eq ne].include?(effective) && config&.value_type && config.value_type != :date_time &&
-            !value.value.nil? && !matches_type?(value.value, config.value_type) && config.value_parser.nil?
+            config.value_type != :object_id && !value.value.nil? &&
+            !matches_type?(value.value, config.value_type) && config.value_parser.nil?
           return Guards.with_nullable({"$expr" => {"$eq" => [effective == "ne", true]}}, [variable], mapper)
         end
 
@@ -513,7 +514,10 @@ module Cerbos
       # declares a value_type or a value_parser, which is a scalar.
       def array_answer(name, unequal, mapper, scope)
         config = mapper.resolve_config(name)
-        return nil if scope.collection? || config&.value_type || config&.value_parser
+        return nil if scope.collection?
+        # An ObjectId field may hold an array of them, which a query matches by any element.
+        return nil if config&.value_type && config.value_type != :object_id
+        return nil if config&.value_parser && config.value_type.nil?
         return nil if mapper.resolve_field(name).relation
 
         unequal
@@ -535,7 +539,7 @@ module Cerbos
         end
         if variable?(other)
           config = mapper.resolve_config(other.name)
-          if config&.value_type && config.value_parser.nil?
+          if config&.value_type && config.value_type != :object_id && config.value_parser.nil?
             return Guards.with_nullable({"$expr" => {"$eq" => [operator == "ne", true]}}, [other], mapper)
           end
         end
@@ -565,7 +569,10 @@ module Cerbos
       def list_expression(operand, mapper)
         if variable?(operand)
           resolved = mapper.resolve_field(operand.name)
-          return ["$#{resolved.path.join(".")}", nil] if resolved.relation.nil?
+          if resolved.relation.nil?
+            list = "$#{resolved.path.join(".")}"
+            return [mapper.object_ids?(operand.name) ? Aggregation.object_ids_as_hex(list) : list, nil]
+          end
 
           relation = mapper.lookup(operand.name)&.relation
           unless relation&.type == :many && relation.field && relation.requires_parent.nil?
@@ -612,7 +619,9 @@ module Cerbos
         end
 
         path = config&.field || field
-        [{"$map" => {"input" => "$#{relation.name}", "in" => "$$this.#{path}"}}, {relation.name => {"$type" => "array"}}]
+        element = "$$this.#{path}"
+        element = Aggregation.object_ids_as_hex(element) if config&.value_type == :object_id
+        [{"$map" => {"input" => "$#{relation.name}", "in" => element}}, {relation.name => {"$type" => "array"}}]
       end
 
       # False when CEL cannot order +reference+ against +constant+: the constant is not a number,
@@ -623,6 +632,11 @@ module Cerbos
 
         declared = mapper.value_type(reference)
         return true if declared.nil? || declared == :date_time
+        # A string that is not an ObjectId's hex still orders against one in CEL, by its
+        # characters, and no stored ObjectId can be compared with it.
+        if declared == :object_id && string?(constant) && !matches_type?(constant, :object_id)
+          raise UnsupportedError, "An ordering of the ObjectId field #{reference} against a string that is not an ObjectId's lower-case hex"
+        end
 
         matches_type?(constant, declared)
       end
@@ -713,6 +727,7 @@ module Cerbos
           raise UnsupportedError, "matches operator requires a string regex pattern"
         end
 
+        assert_readable_as_string(field.name, mapper)
         translated = Regex.translate_or_invalid(pattern.value)
         # An invalid RE2 pattern raises in CEL on every document, so it matches none, and the
         # guard below keeps a negation from matching them either.
@@ -731,6 +746,7 @@ module Cerbos
         operator = expression.operator
         receiver = operand_at(expression.operands, 0, "#{operator} operator requires a receiver")
         needle = operand_at(expression.operands, 1, "#{operator} operator requires a needle")
+        assert_readable_as_string(receiver.name, mapper) if variable?(receiver) && mapper.opaque?(receiver.name)
         unless variable?(receiver) && value?(needle) && string?(needle.value) &&
             [nil, :string].include?(mapper.value_type(receiver.name))
           if scope.collection?
@@ -750,6 +766,15 @@ module Cerbos
         else "#{escaped}\\z"
         end
         leaf(mapper, scope, receiver.name, {"$regex" => pattern}, nullable: mapper.nullable?(receiver.name), require_exists: false)
+      end
+
+      # A string function's receiver must store what CEL reads: an ObjectId is matched as a
+      # stored ObjectId, which no $regex matches, and a value_parser stands for a stored type only
+      # the caller knows. A negation would then return every document.
+      def assert_readable_as_string(name, mapper)
+        return unless mapper.object_ids?(name) || mapper.opaque?(name)
+
+        raise UnsupportedError, "#{name} does not store the string CEL reads, so a string function over it has no query"
       end
 
       def translate_has_intersection(operands, mapper, scope)
@@ -773,7 +798,8 @@ module Cerbos
           raise UnsupportedError, "hasIntersection with a list or map element is unsupported: a query $in reads it against the element's own contents"
         end
 
-        leaf(mapper, scope, collection.name, {"$in" => values.value}, nullable: false, require_exists: values.value.include?(nil))
+        elements = values.value.map { |element| mapper.apply_value_parser(collection.name, element) }
+        leaf(mapper, scope, collection.name, {"$in" => elements}, nullable: false, require_exists: values.value.include?(nil))
       end
 
       # hasIntersection(collection.map(e, e.field), [values]): some element's field is in the list.

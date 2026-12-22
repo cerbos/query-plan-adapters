@@ -7,8 +7,7 @@ import { UnsupportedQueryPlanError } from "./errors";
 import {
   buildColumnExpression,
   columnForOperand,
-  isColumn,
-  isMappingConfig,
+  columnOfMapping,
   resolveFieldReference,
 } from "./mapper";
 import { isNameOperand, isOperatorCall, isValueOperand } from "./operands";
@@ -215,11 +214,7 @@ const buildFieldHierarchyFilter = (
 ): SQL => {
   const { mapping } = field.resolved;
 
-  const fieldColumn = isColumn(mapping)
-    ? mapping
-    : isMappingConfig(mapping)
-      ? mapping.column
-      : undefined;
+  const fieldColumn = columnOfMapping(mapping);
 
   // A hierarchy over a non-string column is a CEL error: UNKNOWN under both polarities.
   if (fieldColumn && dataTypeOf(fieldColumn) !== "string") return sql`null`;
@@ -356,11 +351,7 @@ const buildCharacterHierarchyFilter = (
   fieldIsLeft: boolean,
   options: BuildFilterOptions,
 ): SQL => {
-  const fieldColumn = isColumn(field.resolved.mapping)
-    ? field.resolved.mapping
-    : isMappingConfig(field.resolved.mapping)
-      ? field.resolved.mapping.column
-      : undefined;
+  const fieldColumn = columnOfMapping(field.resolved.mapping);
 
   if (fieldColumn && dataTypeOf(fieldColumn) !== "string") return sql`null`;
   const expr = buildColumnExpression(field.resolved.mapping, field.reference);

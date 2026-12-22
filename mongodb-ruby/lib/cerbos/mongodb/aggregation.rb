@@ -61,6 +61,30 @@ module Cerbos
       # where the dotted path would skip an element that lacks the field instead of reading it
       # as null, and so shorten the list.
       def field_path(variable, mapper)
+        if mapper.opaque?(variable.name)
+          raise UnsupportedError,
+            "#{variable.name} declares a value_parser, so it stores a type an expression cannot compare with the value CEL sees"
+        end
+
+        stored = stored_field_path(variable, mapper)
+        mapper.object_ids?(variable.name) ? object_ids_as_hex(stored) : stored
+      end
+
+      # +value+ with each ObjectId, itself or an element of it, as the lower-case hex string the
+      # application sends CEL. Any other value, a missing one included, is left as it is.
+      def object_ids_as_hex(value)
+        hex = ->(input) { {"$cond" => [{"$eq" => [{"$type" => input}, "objectId"]}, {"$toString" => input}, input]} }
+        {"$let" => {
+          "vars" => {"cerbos_oid" => value},
+          "in" => {"$cond" => [
+            {"$isArray" => "$$cerbos_oid"},
+            {"$map" => {"input" => "$$cerbos_oid", "as" => "cerbos_oid_element", "in" => hex.call("$$cerbos_oid_element")}},
+            hex.call("$$cerbos_oid")
+          ]}
+        }}
+      end
+
+      def stored_field_path(variable, mapper)
         resolved = mapper.resolve_field(variable.name)
         relation = resolved.relation
         return "$#{resolved.path.join(".")}" unless relation&.type == :many
@@ -565,7 +589,7 @@ module Cerbos
           return number?(value) ? :number : nil
         end
         if variable?(operand)
-          return {string: :string, date_time: :string, number: :number, boolean: :bool}[mapper.value_type(operand.name)]
+          return {string: :string, date_time: :string, object_id: :string, number: :number, boolean: :bool}[mapper.value_type(operand.name)]
         end
         return nil unless expression?(operand)
 

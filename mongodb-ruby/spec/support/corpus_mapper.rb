@@ -39,6 +39,14 @@ module CorpusMapper
     "request.resource.attr.scope" => {field: "scope", nullable: true},
     "request.resource.attr.createdAt" => {field: "createdAt", value_type: :date_time, nullable: true},
     "request.resource.attr.updatedAt" => {field: "updatedAt", value_type: :date_time, nullable: true},
+    "request.resource.attr.aStatus" => {field: "aStatus", value_type: :string, nullable: true},
+    "request.resource.attr.aUuid" => {field: "aUuid", value_type: :string, nullable: true},
+    "request.resource.attr.anObjectId" => {field: "anObjectId", value_type: :object_id, nullable: true},
+    "request.resource.attr.aFloat" => {field: "aFloat", value_type: :number, nullable: true},
+    "request.resource.attr.aChar" => {field: "aChar", value_type: :string, nullable: true},
+    "request.resource.attr.aLetter" => {field: "aLetter", value_type: :string, nullable: true},
+    "request.resource.attr.aDate" => {field: "aDate", value_type: :string, nullable: true},
+    "request.resource.attr.aDecimal" => {field: "aDecimal", value_type: :number, nullable: true},
     "request.resource.attr.owner" => {field: "aOptionalString"},
     # `coOwner` aliases the `scope` field under the explicit-null convention: check() is sent a
     # real null attribute for it. The driver stores an explicit null and MongoDB compares it as

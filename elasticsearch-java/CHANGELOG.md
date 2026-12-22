@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Adds `ScalarType.FLOAT` for a `float` field. CEL reads a stored float as the double its shortest
+  spelling names (`0.1f` is `0.1`), and Elasticsearch rounds a query term to the nearest float, so
+  `>= 0.10000000149011612` on a field declared `NUMBER` returned the row holding `0.1f`. Under
+  `FLOAT`, a constant no float reads as equals nothing, and an ordering against one throws
+  `UnsupportedPlanShapeException`. Re-declare `float` fields as `FLOAT`.
+
 ### Changed
 
 - Conditional plans now resolve string indexes and list functions in one traversal, reducing translation overhead.

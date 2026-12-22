@@ -31,6 +31,8 @@ public sealed class Store : IAsyncLifetime
 
     public CorpusContext Context() => new(_options!, _collation);
 
+    public Microsoft.EntityFrameworkCore.Metadata.IModel Model { get; private set; } = null!;
+
     public async ValueTask InitializeAsync()
     {
         var builder = new DbContextOptionsBuilder<CorpusContext>();
@@ -66,6 +68,7 @@ public sealed class Store : IAsyncLifetime
         _options = builder.Options;
         await using var db = Context();
         await db.Database.EnsureCreatedAsync();
+        Model = db.Model;
         await Seed(db);
     }
 
@@ -105,6 +108,14 @@ public sealed class Store : IAsyncLifetime
                 Scope = d.Scope,
                 CreatedAt = Instant(d.CreatedAt),
                 UpdatedAt = Instant(d.UpdatedAt),
+                AStatus = s.AStatus is { } status ? Enum.Parse<Status>(status, ignoreCase: true) : null,
+                AUuid = s.AUuid is { } uuid ? Guid.Parse(uuid) : null,
+                AnObjectId = s.AnObjectId,
+                AFloat = s.AFloat,
+                AChar = s.AChar,
+                ALetter = s.ALetter,
+                ADate = s.ADate is { } date ? DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null,
+                ADecimal = s.ADecimal,
             };
             var position = 0;
             foreach (var t in s.Tags) r.Tags.Add(new Tag { TagId = t.Id, Name = t.Name, Position = position++ });

@@ -2,7 +2,8 @@
   "allowed": [
     "h3",
     "h5",
-    "l3"
+    "l3",
+    "t1"
   ],
   "degenerateReason": null,
   "id": "regex/matches/unanchored-quantifiers",

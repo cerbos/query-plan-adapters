@@ -2,6 +2,7 @@ package dev.cerbos.queryplan.exposed.sql
 
 import org.jetbrains.exposed.v1.core.BooleanColumnType
 import org.jetbrains.exposed.v1.core.ByteColumnType
+import org.jetbrains.exposed.v1.core.CharColumnType
 import org.jetbrains.exposed.v1.core.CharacterColumnType
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.ColumnWithTransform
@@ -28,6 +29,13 @@ internal enum class ScalarColumnKind {
     /** Binary floating point: already IEEE, and rendered as the shortest round-tripping decimal. */
     FLOATING,
 
+    /**
+     * Single precision, which reaches the PDP as the shortest decimal of its value (`0.1`) or as the
+     * widened double (`0.10000000149011612`). It is compared only with constants a float holds
+     * exactly and spells the same way, where both agree, and with another single-precision column.
+     */
+    SINGLE,
+
     BOOLEAN,
 
     /**
@@ -37,7 +45,10 @@ internal enum class ScalarColumnKind {
      */
     DECIMAL,
 
-    /** Temporal, binary, array, enum, or a type this adapter has no CEL reading for. */
+    /**
+     * Temporal, binary, array, enum, a padded `CHAR(n)` (whose trailing spaces the store ignores and
+     * a driver may or may not return), or a type this adapter has no CEL reading for.
+     */
     OTHER,
 }
 
@@ -47,11 +58,13 @@ internal enum class ScalarValueFamily { TEXT, NUMERIC, BOOLEAN }
 internal object ScalarColumnTypes {
 
     fun kindOf(column: Column<*>): ScalarColumnKind = when (unwrap(column.columnType)) {
+        is CharColumnType -> ScalarColumnKind.OTHER
         is StringColumnType, is CharacterColumnType -> ScalarColumnKind.TEXT
         is ByteColumnType, is ShortColumnType, is IntegerColumnType, is LongColumnType,
         is UIntegerColumnType, is ULongColumnType,
         -> ScalarColumnKind.INTEGRAL
-        is FloatColumnType, is DoubleColumnType -> ScalarColumnKind.FLOATING
+        is FloatColumnType -> ScalarColumnKind.SINGLE
+        is DoubleColumnType -> ScalarColumnKind.FLOATING
         is BooleanColumnType -> ScalarColumnKind.BOOLEAN
         is DecimalColumnType -> ScalarColumnKind.DECIMAL
         else -> ScalarColumnKind.OTHER
@@ -69,7 +82,7 @@ internal object ScalarColumnTypes {
     /** The family [column] compares in, or `null` (refused everywhere) for a type with no known CEL reading. */
     fun familyOf(column: Column<*>): ScalarValueFamily? = when (kindOf(column)) {
         ScalarColumnKind.TEXT -> ScalarValueFamily.TEXT
-        ScalarColumnKind.INTEGRAL, ScalarColumnKind.FLOATING, ScalarColumnKind.DECIMAL ->
+        ScalarColumnKind.INTEGRAL, ScalarColumnKind.FLOATING, ScalarColumnKind.DECIMAL, ScalarColumnKind.SINGLE ->
             ScalarValueFamily.NUMERIC
         ScalarColumnKind.BOOLEAN -> ScalarValueFamily.BOOLEAN
         ScalarColumnKind.OTHER -> null
@@ -86,7 +99,23 @@ internal object ScalarColumnTypes {
     /** Whether comparing [column] with a non-null constant is decided by the store as CEL decides it. */
     fun accepts(column: Column<*>, value: Any): Boolean {
         val family = familyOf(column) ?: return false
+        if (kindOf(column) == ScalarColumnKind.SINGLE && value is Number && !heldExactlyBySingle(value.toDouble())) {
+            return false
+        }
         return family == familyOf(value)
+    }
+
+    /** Whether a float holds [value] exactly and its shortest single-precision spelling is [value]. */
+    fun heldExactlyBySingle(value: Double): Boolean {
+        if (!value.isFinite()) return false
+        val single = value.toFloat()
+        if (single.toDouble() != value) return false
+        val exact = java.math.BigDecimal(value)
+        for (digits in 1..9) {
+            val shortest = exact.round(java.math.MathContext(digits))
+            if (shortest.toFloat() == single) return shortest.toDouble() == value
+        }
+        return false
     }
 
     /** Whether [column] and [value] are both recognised and of different CEL types. */
@@ -110,6 +139,7 @@ internal object ScalarColumnTypes {
      * as RFC 3339 strings in CEL but as instants in SQL. `timestamp(a) < timestamp(b)` takes another path.
      */
     fun comparable(left: Column<*>, right: Column<*>): Boolean {
+        if ((kindOf(left) == ScalarColumnKind.SINGLE) != (kindOf(right) == ScalarColumnKind.SINGLE)) return false
         val leftFamily = familyOf(left) ?: return false
         return leftFamily == familyOf(right)
     }

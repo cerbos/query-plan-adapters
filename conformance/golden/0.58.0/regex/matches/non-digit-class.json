@@ -38,7 +38,8 @@
     "m2",
     "o1",
     "o3",
-    "o4"
+    "o4",
+    "t2"
   ],
   "degenerateReason": null,
   "id": "regex/matches/non-digit-class",

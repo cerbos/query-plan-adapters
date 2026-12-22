@@ -11,6 +11,8 @@ import type {
   Mapper,
   MapperConfig,
   NullAttributeRepresentation,
+  PrismaDatamodel,
+  PrismaDatamodelField,
   PrismaFilter,
   QueryPlanToPrismaResult,
 } from ".";
@@ -778,5 +780,195 @@ describe("plans the planner cannot produce", () => {
     expect(() =>
       queryPlanToPrisma({ queryPlan: plan(condition), mapper: MAPPER })
     ).toThrow(message);
+  });
+});
+
+// KIND 2: the column types a caller's Prisma schema declares. The corpus fixes one schema per
+// store, so it cannot vary a field's Prisma type or native type; each test below states what the
+// adapter must do with one it is handed.
+describe("column types read from the datamodel", () => {
+  type Column = {
+    kind?: string;
+    type: string;
+    nativeType?: [string, string[]] | null;
+    isRequired?: boolean;
+  };
+
+  const datamodelWith = (column: Column, options: { enums?: boolean } = {}): PrismaDatamodel => {
+    const aString: PrismaDatamodelField = {
+      name: "aString",
+      kind: column.kind ?? "scalar",
+      type: column.type,
+      isList: false,
+      isRequired: column.isRequired ?? false,
+    };
+
+    // A field without the key is what a datamodel written before the adapter read it holds.
+    const field = "nativeType" in column ? { ...aString, nativeType: column.nativeType } : aString;
+
+    const models = [
+      {
+        name: MODEL,
+        fields: [
+          { name: "id", kind: "scalar", type: "String", isList: false, isRequired: true, isId: true, nativeType: null },
+          { name: "aBool", kind: "scalar", type: "Boolean", isList: false, isRequired: false, nativeType: null },
+          { name: "aNumber", kind: "scalar", type: "Int", isList: false, isRequired: false, nativeType: null },
+          field,
+        ],
+      },
+    ];
+
+    if (options.enums === false) return { models };
+
+    return { models, enums: [{ name: "Status", values: [{ name: "DRAFT" }, { name: "one" }] }] };
+  };
+
+  const ENUM: Column = { kind: "enum", type: "Status", nativeType: null };
+  const UUID: Column = { type: "String", nativeType: ["Uuid", []] };
+
+  const inferred = async (
+    id: string,
+    column: Column,
+    options: { enums?: boolean; nullAttributeRepresentation?: NullAttributeRepresentation } = {}
+  ) =>
+    queryPlanToPrisma({
+      queryPlan: await planFor(id),
+      model: MODEL,
+      datamodel: datamodelWith(column, options),
+      nullAttributeRepresentation: options.nullAttributeRepresentation ?? "explicit",
+    });
+
+  test("an enum field is mapped to its column, not left as the attribute's path", async () => {
+    expect(await inferred("string/equals/case-sensitive", ENUM)).toStrictEqual({
+      kind: PlanKind.CONDITIONAL,
+      filters: { aString: { equals: "one" } },
+    });
+  });
+
+  test("an enum compared with a string outside its members matches no row", async () => {
+    const outside: Column = { ...ENUM, type: "Other", isRequired: true };
+    const datamodel = datamodelWith(outside);
+
+    expect(
+      queryPlanToPrisma({
+        queryPlan: await planFor("string/equals/case-sensitive"),
+        model: MODEL,
+        datamodel: { ...datamodel, enums: [{ name: "Other", values: [{ name: "DRAFT" }] }] },
+      })
+    ).toStrictEqual({ kind: PlanKind.ALWAYS_DENIED });
+  });
+
+  test("an enum's members outside a literal list are dropped, never bound", async () => {
+    expect(await inferred("membership/in/single-element-list", ENUM)).toStrictEqual({
+      kind: PlanKind.CONDITIONAL,
+      filters: { aString: { equals: "one" } },
+    });
+  });
+
+  test("a NULL enum column outside the members stays out under negation without a string operator", async () => {
+    const datamodel = datamodelWith({ ...ENUM, type: "Other" });
+
+    const result = queryPlanToPrisma({
+      queryPlan: await planFor("logic/and/three-conjuncts"),
+      model: MODEL,
+      datamodel: { ...datamodel, enums: [{ name: "Other", values: [{ name: "DRAFT" }, { name: "LIVE" }] }] },
+      nullAttributeRepresentation: "omitted",
+    });
+
+    expect(JSON.stringify(result)).not.toMatch(/startsWith|"lt"|"gt"/);
+    expect(JSON.stringify(result)).toContain('"aString"');
+  });
+
+  test.each([
+    ["an enum", ENUM],
+    ["a uuid", UUID],
+  ])("%s column is refused in a string ordering", async (_name, column) => {
+    await expect(inferred("comparison/greater-than/string-code-point-order", column)).rejects.toThrow(
+      UnsupportedQueryPlanError
+    );
+  });
+
+  test("a uuid column compared with a string that is not a lower-case uuid matches no row", async () => {
+    expect(await inferred("string/equals/case-sensitive", { ...UUID, isRequired: true })).toStrictEqual({
+      kind: PlanKind.ALWAYS_DENIED,
+    });
+  });
+
+  test("an enum field in a datamodel without its enum's members is refused", async () => {
+    await expect(inferred("string/equals/case-sensitive", ENUM, { enums: false })).rejects.toThrow(
+      UnsupportedQueryPlanError
+    );
+  });
+
+  test.each<[string, Column]>([
+    ["Decimal", { type: "Decimal", nativeType: null }],
+    ["BigInt", { type: "BigInt", nativeType: null }],
+    ["Json", { type: "Json", nativeType: null }],
+    ["Bytes", { type: "Bytes", nativeType: null }],
+    ["String @db.Char(5)", { type: "String", nativeType: ["Char", ["5"]] }],
+    ["String @db.Citext", { type: "String", nativeType: ["Citext", []] }],
+    ["Float @db.Real", { type: "Float", nativeType: ["Real", []] }],
+    ["DateTime @db.Date", { type: "DateTime", nativeType: ["Date", []] }],
+    ["DateTime @db.Timestamptz(6)", { type: "DateTime", nativeType: ["Timestamptz", ["6"]] }],
+    ["Int @db.SmallInt", { type: "Int", nativeType: ["SmallInt", []] }],
+    ["String without a nativeType key (a stale generated datamodel)", { type: "String" }],
+  ])("a %s column is refused", async (_name, column) => {
+    await expect(inferred("string/equals/case-sensitive", column)).rejects.toThrow(
+      UnsupportedQueryPlanError
+    );
+  });
+
+  test.each<[string, Column]>([
+    ["String @db.VarChar(20)", { type: "String", nativeType: ["VarChar", ["20"]] }],
+    ["String @db.Text", { type: "String", nativeType: ["Text", []] }],
+  ])("a %s column translates as a string", async (_name, column) => {
+    expect(await inferred("string/equals/case-sensitive", column)).toStrictEqual({
+      kind: PlanKind.CONDITIONAL,
+      filters: { aString: { equals: "one" } },
+    });
+  });
+
+  test("a declared mapper states enum members and store types without the datamodel", async () => {
+    const queryPlan = await planFor("string/equals/case-sensitive");
+
+    expect(
+      queryPlanToPrisma({
+        queryPlan,
+        mapper: {
+          "request.resource.attr.aString": { field: "aString", nullable: false, enumValues: ["DRAFT"] },
+        },
+      })
+    ).toStrictEqual({ kind: PlanKind.ALWAYS_DENIED });
+
+    expect(
+      queryPlanToPrisma({
+        queryPlan,
+        mapper: {
+          "request.resource.attr.aString": { field: "aString", nullable: false, nativeType: ["Uuid", []] },
+        },
+      })
+    ).toStrictEqual({ kind: PlanKind.ALWAYS_DENIED });
+
+    expect(() =>
+      queryPlanToPrisma({
+        queryPlan,
+        mapper: {
+          "request.resource.attr.aString": { field: "aString", valueType: "string", nativeType: ["Char", ["5"]] },
+        },
+      })
+    ).toThrow(UnsupportedQueryPlanError);
+  });
+
+  test("a store type the mapper declares overrides the datamodel's", async () => {
+    const queryPlan = await planFor("string/equals/case-sensitive");
+
+    expect(() =>
+      queryPlanToPrisma({
+        queryPlan,
+        model: MODEL,
+        datamodel: datamodelWith({ type: "String", nativeType: null }),
+        mapper: { "request.resource.attr.aString": { nativeType: ["Char", ["5"]] } },
+      })
+    ).toThrow(UnsupportedQueryPlanError);
   });
 });

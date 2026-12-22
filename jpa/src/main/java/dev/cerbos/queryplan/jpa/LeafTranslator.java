@@ -126,6 +126,10 @@ final class LeafTranslator {
     Predicate defaultLeaf(String op, Path<?> path, Object value) {
         StringMatch match = StringMatch.of(op);
         if (match != null) {
+            if (PlanValues.isTemporal(path.getJavaType()) && value instanceof String) {
+                throw Refusals.unsupported(op + "() on a date-time column is not supported: CEL"
+                        + " matches the string the PDP received, whose format the adapter cannot know");
+            }
             if (!String.class.equals(path.getJavaType()) || !(value instanceof String needle)) {
                 return tri.unknown();
             }
@@ -160,10 +164,14 @@ final class LeafTranslator {
         Expression operand = (value instanceof Double) ? path.as(Double.class)
                 : outsideIntegerRange(path.getJavaType(), value) ? path.as(Long.class)
                 : path;
+        if ("eq".equals(op)) {
+            return ExactStrings.equal(cb, operand, value);
+        }
+        if ("ne".equals(op)) {
+            return cb.not(ExactStrings.equal(cb, operand, value));
+        }
         Expression raw = ExactStrings.forOperator(cb, op, operand);
         return switch (op) {
-            case "eq" -> cb.equal(raw, value);
-            case "ne" -> cb.notEqual(raw, value);
             case "lt" -> cb.lessThan(raw, (Comparable) value);
             case "gt" -> cb.greaterThan(raw, (Comparable) value);
             case "le" -> cb.lessThanOrEqualTo(raw, (Comparable) value);
@@ -178,8 +186,17 @@ final class LeafTranslator {
                 && value instanceof Long l && (l > Integer.MAX_VALUE || l < Integer.MIN_VALUE);
     }
 
-    /** Whether two types compare in SQL as in CEL: the same type, or both numbers. */
+    /**
+     * Whether two types compare in SQL as in CEL: the same type, or both numbers. A date-time
+     * against a string is refused rather than called a mismatch, because the PDP received the
+     * date-time as a string.
+     */
     static boolean compatibleTypes(Class<?> left, Class<?> right) {
+        if (PlanValues.isTemporal(left) && String.class.equals(right)
+                || String.class.equals(left) && PlanValues.isTemporal(right)) {
+            throw Refusals.unsupported("a date-time column compared with a string is not"
+                    + " supported: without timestamp() CEL compares the strings the PDP received");
+        }
         return left.equals(right)
                 || (Number.class.isAssignableFrom(left) && Number.class.isAssignableFrom(right));
     }

@@ -4,6 +4,26 @@
 
 ### Fixed
 
+- **Breaking:** a column under the `enum` or `serialization` plugin (and so `column_encryption`)
+  raises `Cerbos::Sequel::UnmappedAttributeError`. The filter compared the stored integer or
+  encoded text with the name or decoded value the application sends, so `!=` and negated `in`
+  returned every row.
+- **Breaking:** a single-precision float column (PostgreSQL `real`, MySQL `FLOAT`, a declared
+  `float(p)` up to 24 on SQLite) raises `Cerbos::Sequel::UnmappedAttributeError`: the database
+  compares its binary value, so `score > 0.1` and `score != 0.1` matched a row holding `0.1`.
+- **Breaking:** a column the table does not have, or one of a type the adapter does not recognise
+  (blob, json, a PostgreSQL array, ...), raises `Cerbos::Sequel::UnmappedAttributeError` when a
+  plan reads it.
+- **Breaking:** `timestamp()` over a `date` column raises `Cerbos::Sequel::UnsupportedOperatorError`,
+  as it does over any string column: the application sends a date as `YYYY-MM-DD`, which CEL's
+  `timestamp()` rejects, so the PDP denies where the filter compared dates.
+- PostgreSQL `uuid`, enum and `char(n)` columns and `date` columns on every store are compared as
+  the text the application sends (a lower-case uuid, the enum's label, the value with its padding,
+  `YYYY-MM-DD`). An upper-case uuid constant matched the column, `aDate == "2024-1-5"` matched
+  5 January, `code == "ab"` matched `"ab   "`, and an enum ordered by declaration. A principal id
+  that is not a uuid, or a label outside the enum, no longer fails the whole query on PostgreSQL.
+  Equality with a canonical uuid or date, or with a `char(n)` constant of exactly n characters,
+  still compares the column, so its index serves it.
 - String concatenation with a to-one association column (`R.attr.parent.aString + "x"`) wrote the
   association's subquery as the text of a Ruby object, so a negated comparison over-granted.
 - Int `+`, `-`, `*` and `/ -1` that overflow int64 are UNKNOWN, as CEL's overflow error denies the

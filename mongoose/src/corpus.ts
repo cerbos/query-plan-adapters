@@ -452,6 +452,14 @@ const SHARED_ATTRIBUTES: ReadonlyArray<readonly [string, MapperConfig, MapperCon
   ["request.resource.attr.coOwner", { field: "scope" }, {}],
   ["request.resource.attr.obj.inner", { field: "aString", nullable: true }, {}],
   ["request.resource.attr.obj.aString", { field: "obj.aString", nullable: true }, {}],
+  ["request.resource.attr.aStatus", { nullable: true }, { field: "aStatus", valueType: "string" }],
+  ["request.resource.attr.aUuid", { nullable: true }, { field: "aUuid", valueType: "string" }],
+  ["request.resource.attr.anObjectId", { nullable: true }, { field: "anObjectId", valueType: "objectId" }],
+  ["request.resource.attr.aFloat", { nullable: true }, { field: "aFloat", valueType: "number" }],
+  ["request.resource.attr.aChar", { nullable: true }, { field: "aChar", valueType: "string" }],
+  ["request.resource.attr.aLetter", { nullable: true }, { field: "aLetter", valueType: "string" }],
+  ["request.resource.attr.aDate", { nullable: true }, { field: "aDate", valueType: "string" }],
+  ["request.resource.attr.aDecimal", { nullable: true }, { field: "aDecimal", valueType: "number" }],
 ];
 
 export const MAPPER: ConformanceMapper = {

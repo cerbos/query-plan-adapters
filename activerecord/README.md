@@ -125,9 +125,20 @@ Cerbos::ActiveRecord.field("parent.inner.a_string")  # several hops, each to-one
   sends `null` for a field whose parent is missing gets fewer rows than `check()` allows for it,
   never more.
 - The column must hold the value the application sends to Cerbos. An `enum` stores an integer
-  where the application sends the name, and a `serialize` or `encrypts` attribute stores its
-  encoded form, so mapping one raises `UnmappedAttributeError`, as a column the table does not
-  have does. This applies to a relation's `member_field` and `fields` too.
+  where the application sends the name, a `serialize` or `encrypts` attribute stores its
+  encoded form, and an `attribute` declaration replaces the type the column is read as, so
+  mapping one raises `UnmappedAttributeError`, as a column the table does not have does. This
+  applies to a relation's `member_field` and `fields` too.
+- The column type must be one the adapter compares as CEL does: string, text, integer, float,
+  decimal, boolean, date and the timestamp types, plus PostgreSQL `uuid`, enum and `char(n)`.
+  Any other type raises `UnmappedAttributeError` when a plan reads it. A PostgreSQL `uuid`,
+  enum, `char(n)` or any `date` column is compared as the text the application sends: a
+  lower-case uuid, the enum's label, the value with its padding, `YYYY-MM-DD`. Equality with a
+  canonical uuid or date still compares the column itself, so its index serves the query.
+- A single-precision float column raises: PostgreSQL `real`, a MySQL `FLOAT` (which a bare Rails
+  `t.float` creates there), or a declared `float(p)` up to 24 on SQLite. The database compares
+  its binary value, which a constant such as `0.1` does not match where the application reads
+  `0.1`. Use a double (`t.float limit: 53`) or a decimal.
 - `R.id` is its own plan variable. Map it if a policy reads it:
   `"request.resource.id" => Cerbos::ActiveRecord.field("id")`.
 - `null_representation:` — see [Declare the convention on the attribute](#declare-the-convention-on-the-attribute).
@@ -453,9 +464,9 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 114 / 121 |
-| adversarial | 622 / 715 |
+| core | 44 / 45 |
+| extended | 117 / 124 |
+| adversarial | 654 / 755 |
 
 Every other case is either refused with a `Cerbos::ActiveRecord::Error`, which the harness
 asserts, or listed as a known wrong result. [`conformance-ledger.json`](conformance-ledger.json)

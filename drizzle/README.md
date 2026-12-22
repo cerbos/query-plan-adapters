@@ -430,8 +430,7 @@ CEL compares strings byte for byte, so the adapter does not trust the column's c
 - **SQLite:** the default `BINARY` collation is exact. Do not declare `COLLATE NOCASE` on a mapped
   column.
 
-Columns of other types, such as a `customType` or a datetime in string mode, keep their own
-collation. The conformance MySQL leg runs under the server default `utf8mb4_0900_ai_ci`, and the
+A datetime column in string mode keeps its own collation. The conformance MySQL leg runs under the server default `utf8mb4_0900_ai_ci`, and the
 PostgreSQL leg under ICU's `en-US`, so the corpus proves this on every run.
 
 On MySQL, `sql_mode` must not include `NO_BACKSLASH_ESCAPES` when the driver interpolates
@@ -461,6 +460,33 @@ A top-level alternation (`^o|e$`) is the OR of its branches. `(?i)` folds case a
 lookahead, `a**`, a backreference `(a)\1` — is an error in CEL, so it becomes an UNKNOWN condition. Anything else throws:
 negated classes, `\b`, flags other than a leading `(?i)`, a pattern whose literal expansion passes 256
 strings, or a receiver that is not a mapped string column.
+
+
+## Column types
+
+A column is read as the value the driver hands your application, which is what `check()` receives.
+The adapter refuses, with `UnsupportedQueryPlanError`, a plan that reads a column of any type not
+listed here, unless the attribute has a `transform`.
+
+| Column | Read as |
+|---|---|
+| `text`, `varchar`, MySQL `char` | The string, compared byte for byte (see [Collations](#collations)) |
+| PostgreSQL `char(n)` | The string padded to `n`, as the driver returns it: `"ab"` does not equal a stored `"ab   "` |
+| PostgreSQL `uuid` | Its lower-case text: an upper-case constant matches nothing, and a principal id that is not a UUID compares unequal instead of failing the query |
+| PostgreSQL and MySQL `enum` | The label's text, ordered as a string, not by declaration order |
+| Integers, `double precision`, MySQL `double` and `real`, SQLite `real` | The number |
+| PostgreSQL `real`, MySQL `float` | The shortest decimal that round-trips the stored single-precision value, as the driver reads it, so a stored `0.1` is not `> 0.1` |
+| `date` in `{ mode: "string" }` | Its `YYYY-MM-DD` text, compared as a string: `"2024-1-5"` does not match `2024-01-05` |
+| `numeric` / `decimal` in `{ mode: "number" }` | The double the driver's string parses to |
+| `boolean` | The boolean |
+| Timestamps | See [Timestamps](#timestamps) |
+| `json`, `jsonb`, PostgreSQL arrays, SQLite `text` in `json` mode | Lists, see [Collections](#collections) and [Indexed collection columns](#indexed-collection-columns) |
+
+Refused: `date` in `{ mode: "date" }` (the application chooses how to send a JavaScript `Date`),
+`numeric` / `decimal` and `bigint` in string or `bigint` mode (the application chooses whether
+`check()` receives the digits or a number, and the store compares a numeric string with the number),
+and every other type, including `time`, `interval`, binary, network, geometric and vector columns
+and `customType`.
 
 ## Supported operators
 
@@ -504,9 +530,9 @@ case in the tier; planner-divergence cases are skipped, not run, and count as no
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 113 / 121 |
-| adversarial | 553 / 715 |
+| core | 45 / 45 |
+| extended | 116 / 124 |
+| adversarial | 593 / 755 |
 
 Every case that runs and does not pass is refused with `UnsupportedQueryPlanError`; none returns
 wrong rows on 0.58.0. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its

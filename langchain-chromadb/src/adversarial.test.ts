@@ -69,6 +69,14 @@ interface Seed {
   parentSeedId: string | null;
   peerSeedId?: string;
   stepParentSeedId?: string;
+  aStatus?: string;
+  aUuid?: string;
+  anObjectId?: string;
+  aFloat?: number;
+  aChar?: string;
+  aLetter?: string;
+  aDate?: string;
+  aDecimal?: number;
 }
 
 interface DerivedEntry {
@@ -137,6 +145,23 @@ function metadataFor(seed: Seed): Metadata {
 
   for (const [key, value] of scalars) {
     if (value !== null) metadata[key] = value;
+  }
+
+  // Chroma metadata has no enum, uuid, single-precision, fixed-width, date or decimal type: each
+  // typed attribute is the string or number the PDP reads.
+  for (const key of [
+    "aStatus",
+    "aUuid",
+    "anObjectId",
+    "aFloat",
+    "aChar",
+    "aLetter",
+    "aDate",
+    "aDecimal",
+  ] as const) {
+    const value = seed[key];
+
+    if (value !== undefined) metadata[key] = value;
   }
 
   for (const key of [

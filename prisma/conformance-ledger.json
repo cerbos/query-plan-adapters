@@ -2,7 +2,8 @@
   "adapter": "prisma",
   "lacks": {
     "null-list": {"reason": "The harness stores aNumberList as AdversarialNumberListElement rows, a one-to-many relation, so a null list and [] are both zero rows: a row sent to the PDP as null cannot be stored."},
-    "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored. SQLite holds it, but Prisma reaches a string only through LIKE, which SQLite reads as C text up to the first NUL, and Prisma emits no other string function: size() and every string filter would answer for the prefix alone.", "stores": ["postgres", "sqlite"]}
+    "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored. SQLite holds it, but Prisma reaches a string only through LIKE, which SQLite reads as C text up to the first NUL, and Prisma emits no other string function: size() and every string filter would answer for the prefix alone.", "stores": ["postgres", "sqlite"]},
+    "padded-char": {"reason": "MySQL strips a CHAR value's trailing spaces on read, so it cannot hold t2's \"ab   \".", "stores": ["mysql"]}
   },
   "cases": {
     "arithmetic/add/int-at-int32-max-plus-one": {
@@ -491,6 +492,146 @@
       "status": "unsupported",
       "reason": "Request.resource.attr.parent.aString inside a lambda over request.resource.attr.tags: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
     },
+    "column/ends-with/char-padded": {
+      "status": "unsupported",
+      "reason": "aChar is a char(5) column (`@db.Char(5)`, declared on SQLite): PostgreSQL ignores trailing spaces in a comparison and MySQL strips them on read, so a string filter disagrees with CEL. A char column is refused."
+    },
+    "column/equals/char": {
+      "status": "unsupported",
+      "reason": "aChar is a char(5) column (`@db.Char(5)`, declared on SQLite): PostgreSQL ignores trailing spaces in a comparison and MySQL strips them on read, so a string filter disagrees with CEL. A char column is refused."
+    },
+    "column/equals/char-case-sensitive": {
+      "status": "unsupported",
+      "reason": "aChar is a char(5) column (`@db.Char(5)`, declared on SQLite): PostgreSQL ignores trailing spaces in a comparison and MySQL strips them on read, so a string filter disagrees with CEL. A char column is refused."
+    },
+    "column/equals/char-with-padding": {
+      "status": "unsupported",
+      "reason": "aChar is a char(5) column (`@db.Char(5)`, declared on SQLite): PostgreSQL ignores trailing spaces in a comparison and MySQL strips them on read, so a string filter disagrees with CEL. A char column is refused."
+    },
+    "column/equals/char-without-padding": {
+      "status": "unsupported",
+      "reason": "aChar is a char(5) column (`@db.Char(5)`, declared on SQLite): PostgreSQL ignores trailing spaces in a comparison and MySQL strips them on read, so a string filter disagrees with CEL. A char column is refused."
+    },
+    "column/equals/date": {
+      "status": "unsupported",
+      "reason": "aDate is a date column (`@db.Date`, declared on SQLite). CEL sees the YYYY-MM-DD string and Prisma a timestamp at midnight, so no comparison translates exactly. A date column is refused."
+    },
+    "column/equals/date-as-timestamp": {
+      "status": "unsupported",
+      "reason": "aDate is a date column (`@db.Date`, declared on SQLite). CEL sees the YYYY-MM-DD string and Prisma a timestamp at midnight, so no comparison translates exactly. A date column is refused."
+    },
+    "column/equals/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "aDate is a date column (`@db.Date`, declared on SQLite). CEL sees the YYYY-MM-DD string and Prisma a timestamp at midnight, so no comparison translates exactly. A date column is refused."
+    },
+    "column/equals/decimal": {
+      "status": "unsupported",
+      "reason": "aDecimal is a Prisma Decimal column. CEL sees a double, the store an exact decimal, and Prisma binds a string literal to it as a number. A Decimal column is refused."
+    },
+    "column/equals/decimal-against-string": {
+      "status": "unsupported",
+      "reason": "aDecimal is a Prisma Decimal column. CEL sees a double, the store an exact decimal, and Prisma binds a string literal to it as a number. A Decimal column is refused."
+    },
+    "column/equals/float-exact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused."
+    },
+    "column/equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused."
+    },
+    "column/equals/float-widened-constant": {
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused.",
+      "status": "unsupported"
+    },
+    "column/equals/letter": {
+      "status": "unsupported",
+      "reason": "aLetter is a char(1) column (`@db.Char(1)`, declared on SQLite), refused like any char column: the store's padding rules differ from CEL's string comparison."
+    },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused.",
+      "status": "unsupported"
+    },
+    "column/greater-than/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "aDate is a date column (`@db.Date`, declared on SQLite). CEL sees the YYYY-MM-DD string and Prisma a timestamp at midnight, so no comparison translates exactly. A date column is refused."
+    },
+    "column/greater-than/decimal": {
+      "status": "unsupported",
+      "reason": "aDecimal is a Prisma Decimal column. CEL sees a double, the store an exact decimal, and Prisma binds a string literal to it as a number. A Decimal column is refused."
+    },
+    "column/greater-than/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused."
+    },
+    "column/in/decimal-negated": {
+      "status": "unsupported",
+      "reason": "aDecimal is a Prisma Decimal column. CEL sees a double, the store an exact decimal, and Prisma binds a string literal to it as a number. A Decimal column is refused."
+    },
+    "column/in/float-inexact-negated": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused."
+    },
+    "column/in/letter-negated": {
+      "status": "unsupported",
+      "reason": "aLetter is a char(1) column (`@db.Char(1)`, declared on SQLite), refused like any char column: the store's padding rules differ from CEL's string comparison."
+    },
+    "column/less-or-equal/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused."
+    },
+    "column/less-than/date": {
+      "status": "unsupported",
+      "reason": "aDate is a date column (`@db.Date`, declared on SQLite). CEL sees the YYYY-MM-DD string and Prisma a timestamp at midnight, so no comparison translates exactly. A date column is refused."
+    },
+    "column/less-than/enum-declaration-order": {
+      "status": "unsupported",
+      "reason": "An enum column is only translated in ==, != and `in` against literals. Prisma's enum filter has no ordering, and the store orders by declaration, not by CEL's code-point order."
+    },
+    "column/less-than/letter-code-point": {
+      "status": "unsupported",
+      "reason": "aLetter is a char(1) column (`@db.Char(1)`, declared on SQLite), refused like any char column: the store's padding rules differ from CEL's string comparison."
+    },
+    "column/less-than/uuid-upper-case": {
+      "status": "unsupported",
+      "reason": "A uuid column is only translated in ==, != and `in` against literals (`@db.Uuid`, declared on SQLite and MySQL). PostgreSQL rejects a bound that is not a UUID and orders an upper-case one as if it were lower-case."
+    },
+    "column/not-equals/char-without-padding": {
+      "status": "unsupported",
+      "reason": "aChar is a char(5) column (`@db.Char(5)`, declared on SQLite): PostgreSQL ignores trailing spaces in a comparison and MySQL strips them on read, so a string filter disagrees with CEL. A char column is refused."
+    },
+    "column/not-equals/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "aDate is a date column (`@db.Date`, declared on SQLite). CEL sees the YYYY-MM-DD string and Prisma a timestamp at midnight, so no comparison translates exactly. A date column is refused."
+    },
+    "column/not-equals/decimal-against-string": {
+      "status": "unsupported",
+      "reason": "aDecimal is a Prisma Decimal column. CEL sees a double, the store an exact decimal, and Prisma binds a string literal to it as a number. A Decimal column is refused."
+    },
+    "column/not-equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused."
+    },
+    "column/not-equals/float-to-double-field": {
+      "status": "unsupported",
+      "reason": "aFloat is a single-precision column (`@db.Real`, `@db.Float`, declared on SQLite). The PDP sees the shortest decimal reading (0.1) and the store compares the widened float (0.10000000149011612). A single-precision column is refused."
+    },
+    "column/not-equals/letter": {
+      "status": "unsupported",
+      "reason": "aLetter is a char(1) column (`@db.Char(1)`, declared on SQLite), refused like any char column: the store's padding rules differ from CEL's string comparison."
+    },
+    "column/not-equals/letter-two-characters": {
+      "status": "unsupported",
+      "reason": "aLetter is a char(1) column (`@db.Char(1)`, declared on SQLite), refused like any char column: the store's padding rules differ from CEL's string comparison."
+    },
+    "column/size/char-padded": {
+      "status": "unsupported",
+      "reason": "aChar is a char(5) column (`@db.Char(5)`, declared on SQLite): PostgreSQL ignores trailing spaces in a comparison and MySQL strips them on read, so a string filter disagrees with CEL. A char column is refused."
+    },
+    "column/starts-with/date": {
+      "status": "unsupported",
+      "reason": "aDate is a date column (`@db.Date`, declared on SQLite). CEL sees the YYYY-MM-DD string and Prisma a timestamp at midnight, so no comparison translates exactly. A date column is refused."
+    },
     "comparison/equals/bool-equals-equality-result": {
       "status": "unsupported",
       "reason": "Eq requires scalar values: Prisma cannot compare list or map elements."
@@ -570,6 +711,14 @@
     "conditional/ternary/nested-over-parent-fields": {
       "status": "unsupported",
       "reason": "Prisma filters have no cast operator, so int() in the else branch's modulo is refused wherever it appears."
+    },
+    "conditional/ternary/non-boolean-condition": {
+      "status": "unsupported",
+      "reason": "A number attribute as a ternary condition is a CEL type error on every row, which denies; Prisma has no filter that errors, so the adapter refuses a non-boolean field in boolean position."
+    },
+    "conditional/ternary/non-boolean-condition-boolean-branches": {
+      "status": "unsupported",
+      "reason": "A number attribute as a ternary condition is a CEL type error on every row, which denies; Prisma has no filter that errors, so the adapter refuses a non-boolean field in boolean position."
     },
     "conditional/ternary/string-match-receiver": {
       "status": "unsupported",

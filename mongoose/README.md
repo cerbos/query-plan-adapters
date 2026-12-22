@@ -67,7 +67,8 @@ resolves each to the document path of the same name and reads the rest from the 
 | Where an attribute lives | `request.resource.attr.x` resolves to the schema path `x`, through a to-one relation if a prefix of it is one. A name the schema does not hold is refused, so a typo cannot reach `$ne` as an absent path. |
 | Relations | A single-nested subdocument or nested object is to-one (dotted paths); a document array is to-many (`$elemMatch`). |
 | Element fields | Every path inside a relation, document arrays nested in its elements included. |
-| `valueType` | `String`, `Number`, `Boolean` and `Date` paths, top-level and inside relations, so Mongoose cannot cast a mismatched CEL literal into a match. |
+| `valueType` | `String`, `Number`, `Double`, `Int32`, `Boolean`, `Date` and `ObjectId` paths (and arrays of `ObjectId`), top-level and inside relations, so Mongoose cannot cast a mismatched CEL literal into a match. |
+| Unrecognised types | A path stored as any other type (`Buffer`, `Decimal128`, `UUID`, `BigInt`, or an array of one) is refused with `UnsupportedQueryPlanError` when the plan reads it, unless its mapper entry declares a `valueType` or `valueParser`. A `Mixed` or `Map` path, and an array of scalars, stay untyped. |
 
 Null handling needs nothing either under the default
 [`nullAttributeRepresentation`](#null-attribute-representation), `"omitted"`: a stored null is a
@@ -97,8 +98,8 @@ You need an entry for:
   `"omitted"`. The schema cannot say how `check()` attributes are built.
 - **A to-one stored as an array.** `relation.requiresParent`.
 - **A collection of scalars projected from objects.** `relation.field`.
-- **Literal conversion.** `valueParser`, and the type of a `Mixed`, `ObjectId`, `Map` or
-  scalar-array path.
+- **Literal conversion.** `valueParser`, and the type of a `Mixed`, `Map` or scalar-array path.
+- **ObjectIds without a schema.** `valueType: "objectId"`.
 
 Without `schema`, the mapper is the whole mapping: every attribute needs an entry and every
 relation its `type`.
@@ -108,7 +109,7 @@ type MapperConfig = {
   field?: string;
   nullable?: boolean;
   valueParser?: (value: any) => any;
-  valueType?: "number" | "string" | "boolean" | "dateTime";
+  valueType?: "number" | "string" | "boolean" | "dateTime" | "objectId";
   relation?: {
     name: string;
     type?: "one" | "many";
@@ -125,8 +126,8 @@ type Mapper = Record<string, MapperConfig> | ((key: string) => MapperConfig);
 | --- | --- |
 | `field` | Document path for this attribute. |
 | `nullable` | A stored `null` means a *missing* Cerbos attribute. Comparisons add a non-null guard, so a CEL evaluation error is not turned into a match. Do not set it where `null` is an explicit Cerbos value. Left undeclared, it follows the call's [`nullAttributeRepresentation`](#null-attribute-representation): off under `"explicit"`, on under `"omitted"`. |
-| `valueParser` | Converts plan literals before they reach the filter (for example string → `ObjectId`). Applied to `eq`, `ne`, `lt`, `le`, `gt`, `ge` and `in` values, and inside relation `fields`. |
-| `valueType` | The stored scalar type, read from the schema when you pass one. Without it, Mongoose casts a mismatched CEL literal into the field's type: `R.attr.flag == "true"` is sent as `true` and matches. Stored `Date` fields are `dateTime` (see [Timestamps](#timestamps-and-conversions)). `valueParser` still overrides. |
+| `valueParser` | Converts plan literals before they reach the filter. Applied to `eq`, `ne`, `lt`, `le`, `gt`, `ge` and `in` values, and inside relation `fields`. An expression (a field compared with another field, a ternary) and a string function cannot apply it, so a plan that reads the field that way is refused, unless the field declares `valueType: "objectId"`. |
+| `valueType` | The stored scalar type, read from the schema when you pass one. Without it, Mongoose casts a mismatched CEL literal into the field's type: `R.attr.flag == "true"` is sent as `true` and matches. Stored `Date` fields are `dateTime` (see [Timestamps](#timestamps-and-conversions)). `valueParser` still overrides. `objectId` is an `ObjectId`, or an array of them, that your application sends to `check()` as its lower-case hex string (`id.toString()`); see [ObjectIds](#objectids). |
 | `relation` | An embedded document (`type: "one"`, dotted paths) or an array (`type: "many"`, `$elemMatch`). `relation.field` names the property compared inside it (e.g. `createdBy.id`). `type` is read from the schema when you pass one. |
 | `relation.fields` | Mappings for properties inside the relation, as referenced by lambda variables (`tag.name`). Only the ones that override the schema. |
 | `relation.requiresParent` | Document path of an optional to-one parent an array is reached through, so `size(chain)` on a document with no parent yields null instead of 0 ([#309](https://github.com/cerbos/query-plan-adapters/issues/309)). A `type: "one"` relation needs no declaration. |
@@ -206,26 +207,38 @@ const mapper: Mapper = (path) => {
 };
 ```
 
-### Value parsing
+### ObjectIds
+
+Declare an `ObjectId` field, or an array of them, as `valueType: "objectId"`, or pass the model as
+`schema`, which reads it. The adapter then assumes your application sends each id to `check()` as
+its lower-case hex string, which is what `id.toString()` gives:
 
 ```ts
-import { Types } from "mongoose";
-
 const mapper: Mapper = {
-  "request.resource.attr.id": {
-    field: "_id",
-    valueParser: (value) => new Types.ObjectId(value),
-  },
+  "request.resource.id": { field: "_id", valueType: "objectId" },
+  "request.resource.attr.members": { field: "memberIds", valueType: "objectId" },
   "request.resource.attr.createdBy": {
     relation: {
       name: "createdBy",
       type: "one",
       field: "id",
-      fields: { id: { field: "id", valueParser: (value) => new Types.ObjectId(value) } },
+      fields: { id: { field: "id", valueType: "objectId" } },
     },
   },
 };
 ```
+
+- A constant that is not 24 lower-case hex digits, such as a service account's principal id or an
+  upper-case spelling, equals no stored id, as in CEL. It is never handed to Mongoose's cast, which
+  would throw a `CastError` for the whole query or match the upper-case spelling.
+- A field compared with another field, inside a ternary, or with a string function is read as its
+  hex string, so `R.attr.owner != R.attr.ownerName` compares what CEL compares.
+- An ordering against a string that is not an ObjectId's hex is refused.
+
+A `valueParser` such as `(value) => new Types.ObjectId(value)` without `valueType` still converts
+constants for a plain comparison, but the adapter cannot tell what the field stores, so it refuses
+the field inside an expression or a string function. A parser that turns an upper-case spelling into
+an ObjectId is treated as unequal.
 
 ## NULL attribute representation
 
@@ -372,9 +385,9 @@ queries over the corpus's 44 seed documents on MongoDB 7 and 9. Passed cases on 
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 115 / 121 |
-| adversarial | 659 / 715 |
+| core | 45 / 45 |
+| extended | 118 / 124 |
+| adversarial | 699 / 755 |
 
 Cases marked as a planner divergence in their golden file are skipped, not compared: no adapter can
 pass them. On 0.58.0 that is three extended cases and four adversarial cases.

@@ -272,9 +272,11 @@ sealed interface Scope permits Scope.RootScope, Scope.LambdaScope {
     static Path<?> memberPath(From<?, ?> from, AttributeMapping.Relation rel, String memberField) {
         if (memberField == null || memberField.isEmpty()) {
             if (rel.defaultMemberField() != null && !rel.defaultMemberField().isEmpty()) {
-                return from.get(rel.defaultMemberField());
+                return ColumnTypes.requireSupported(from.get(rel.defaultMemberField()),
+                        rel.defaultMemberField());
             }
-            return (Path<?>) from;
+            return ColumnTypes.requireSupported((Path<?>) from,
+                    from instanceof Join<?, ?> j ? j.getAttribute().getName() : "the element");
         }
         AttributeMapping nested = rel.fields().get(memberField);
         if (nested instanceof AttributeMapping.Field f) {
@@ -295,7 +297,7 @@ sealed interface Scope permits Scope.RootScope, Scope.LambdaScope {
                 p = p.get(parts[i]);
             }
         }
-        return p;
+        return ColumnTypes.requireSupported(p, dottedJpaPath);
     }
 
     /**

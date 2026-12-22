@@ -1,0 +1,52 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a3",
+    "a4",
+    "b1",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/not-equals/letter-two-characters",
+  "intent": "A single-character attribute not equal to a two-character string.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aLetter"
+          },
+          {
+            "value": "ab"
+          }
+        ],
+        "operator": "ne"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/not-equals/letter-two-characters",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aLetter != \"ab\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A two-character constant cannot bind to a char(1) or Character parameter; CEL allows every row with a letter."
+}

@@ -23,7 +23,7 @@ public sealed class ConformanceTests(Store store)
     /// <c>owner</c> and <c>coOwner</c> send an explicit null. The call-level convention, explicit, covers
     /// what is left, the elements of scalar lists, which the dataset sends as null values.
     /// </summary>
-    public static readonly AttributeMap<Resource> Mapping = new AttributeMap<Resource>()
+    public static readonly AttributeMap<Resource> Mapping = FixedWidth(new AttributeMap<Resource>()
         .Field("request.resource.id", r => r.Id)
         .Field("request.resource.attr.aBool", r => r.ABool, NullConvention.Omitted)
         .Field("request.resource.attr.aString", r => r.AString, NullConvention.Omitted)
@@ -34,6 +34,9 @@ public sealed class ConformanceTests(Store store)
         .Field("request.resource.attr.scope", r => r.Scope, NullConvention.Omitted)
         .Field("request.resource.attr.createdAt", r => r.CreatedAt, NullConvention.Omitted)
         .Field("request.resource.attr.updatedAt", r => r.UpdatedAt, NullConvention.Omitted)
+        .Field("request.resource.attr.anObjectId", r => r.AnObjectId, NullConvention.Omitted)
+        .Field("request.resource.attr.aFloat", r => r.AFloat, NullConvention.Omitted)
+        .Field("request.resource.attr.aDecimal", r => r.ADecimal, NullConvention.Omitted)
         .Field("request.resource.attr.obj.inner", r => r.AString, NullConvention.Omitted)
         .Field("request.resource.attr.obj.aString", r => (string?)null, NullConvention.Omitted)
         .Field("request.resource.attr.parent.aBool", r => r.Parent!.ABool, NullConvention.Omitted)
@@ -68,7 +71,16 @@ public sealed class ConformanceTests(Store store)
         .Field("request.resource.attr.mainCategory.name", r => r.MainCategory!.Name, NullConvention.Omitted)
         .List("request.resource.attr.mainCategory.subCategories", r => r.MainCategory!.SubCategories, s => s
             .Field("name", x => x.Name))
-        .List("request.resource.attr.mainCategory.subNames", r => r.MainCategory!.SubCategories, s => s.Name);
+        .List("request.resource.attr.mainCategory.subNames", r => r.MainCategory!.SubCategories, s => s.Name));
+
+    /// <summary>
+    /// PostgreSQL refuses the char(5) and char(1) columns by their store type. The other legs leave them
+    /// unmapped, so every leg refuses the same cases under one ledger; SQL Server's char(n) translates.
+    /// </summary>
+    private static AttributeMap<Resource> FixedWidth(AttributeMap<Resource> map) => Store.Name == "postgres"
+        ? map.Field("request.resource.attr.aChar", r => r.AChar, NullConvention.Omitted)
+            .Field("request.resource.attr.aLetter", r => r.ALetter, NullConvention.Omitted)
+        : map;
 
     private static readonly Corpus.Ledger Ledger = Corpus.ReadLedger();
 
@@ -196,7 +208,7 @@ public sealed class ConformanceTests(Store store)
     /// <summary>The refusal comes from <c>ToFilter</c>, before any query exists: EF's own translation error is not one.</summary>
     private QueryPlanFilter<Resource> Filter(JsonNode golden) => QueryPlanAdapter.ToFilter(Corpus.Plan(golden), Options);
 
-    private QueryPlanOptions<Resource> Options => new(store.Provider, Mapping) { Nulls = NullConvention.Explicit };
+    private QueryPlanOptions<Resource> Options => new(store.Provider, store.Model, Mapping) { Nulls = NullConvention.Explicit };
 
     private Corpus.FuzzVerdict FuzzVerdict(string tag, string id, List<string> expected, JsonNode golden)
     {

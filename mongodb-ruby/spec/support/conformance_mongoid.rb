@@ -103,6 +103,14 @@ module ConformanceMongoid
     field :updatedAt, type: Time
     field :aNumberList, type: Array
     field :aBoolList, type: Array
+    field :aStatus, type: String
+    field :aUuid, type: String
+    field :anObjectId, type: BSON::ObjectId
+    field :aFloat, type: Float
+    field :aChar, type: String
+    field :aLetter, type: String
+    field :aDate, type: String
+    field :aDecimal, type: Float
     embeds_many :tags, class_name: "ConformanceMongoid::Tag"
     embeds_many :categories, class_name: "ConformanceMongoid::Category"
     embeds_one :parent, class_name: "ConformanceMongoid::Parent"

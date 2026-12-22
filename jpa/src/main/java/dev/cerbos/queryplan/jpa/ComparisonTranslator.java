@@ -21,7 +21,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
-import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -1370,8 +1369,8 @@ final class ComparisonTranslator {
                                              Scope scope) {
         Expression<?> left = scope.path(leftVar);
         Expression<?> right = scope.path(rightVar);
-        if (Temporal.class.isAssignableFrom(left.getJavaType())
-                || Temporal.class.isAssignableFrom(right.getJavaType())) {
+        if (PlanValues.isTemporal(left.getJavaType())
+                || PlanValues.isTemporal(right.getJavaType())) {
             throw Refusals.unsupported("Bare temporal comparison cannot preserve CEL string "
                     + "equality; use timestamp() explicitly");
         }

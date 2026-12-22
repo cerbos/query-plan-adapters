@@ -183,7 +183,7 @@ function settleLambdaBody(
 }
 
 /** The context a lambda body over `collectionName` resolves its element references in. */
-function scopedContext(
+export function scopedContext(
   context: TranslationContext,
   collectionName: string,
   variableName: string
@@ -1026,6 +1026,14 @@ export function presence(
     operator,
     operands: [column, { value }],
   });
+
+  // Neither Prisma's enum filter nor a PostgreSQL uuid column takes a string pattern: an enum
+  // holds one of its members, and every uuid is at least the nil UUID.
+  if (fieldRef.enumValues !== undefined) {
+    return { operator: "in", operands: [column, { value: [...fieldRef.enumValues] }] };
+  }
+
+  if (fieldRef.uuid) return compare("ge", "00000000-0000-0000-0000-000000000000");
 
   switch (scalarType(fieldRef)) {
     case "string":

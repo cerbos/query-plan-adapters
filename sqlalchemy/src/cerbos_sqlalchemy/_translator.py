@@ -29,6 +29,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.expression import ColumnElement, ScalarSelect
 
+from cerbos_sqlalchemy._column_types import admit, is_uuid
 from cerbos_sqlalchemy._null_conventions import (
     EQUALITY_FAMILY,
     NullAttributeRepresentation,
@@ -190,7 +191,7 @@ class Translator:
 
     def _resolve_variable(self, variable: str) -> Any:
         try:
-            return self._attr_map[variable]
+            return admit(self._attr_map[variable])
         except KeyError:
             if variable in self._declared_names:
                 raise UnsupportedPlanError(
@@ -880,7 +881,9 @@ class Translator:
                 # A list where CEL needs a boolean is a type error too.
                 return null()
             column = self._resolve_variable(operand.name)
-            if isinstance(getattr(column, "type", None), _NON_BOOLEAN_TYPES):
+            if isinstance(getattr(column, "type", None), _NON_BOOLEAN_TYPES) or is_uuid(
+                column
+            ):
                 # A column of another type is a CEL type error: one UNKNOWN, which
                 # AND and OR absorb as CEL's && and || absorb the error.
                 return null()
@@ -1027,7 +1030,7 @@ class Translator:
             raise UnsupportedPlanError(
                 f"Cannot translate has({name}): it is not mapped to a column"
             )
-        if isinstance(column, ScalarSelect):
+        if isinstance(self._attr_map.get(name), ScalarSelect):
             raise UnsupportedPlanError(
                 f"Cannot translate has({name}): it is a correlated subquery, NULL both "
                 "for a missing value and for a missing row it reads through, and has() "

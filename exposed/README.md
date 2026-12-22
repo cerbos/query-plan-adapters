@@ -314,7 +314,7 @@ val mapping = cerbosMapping {
 | A member column against a relation's `element` column | Same family, or refused |
 | `contains`, `startsWith`, `endsWith` (haystack **or** column needle) and `size()` over a number or boolean column | UNKNOWN: CEL has no overload, so the call raises and denies on every row, under either polarity |
 | Every hierarchy operator's path column (or `list()` segment) | A **text** column. A number or boolean one is UNKNOWN, since `hierarchy()` has no overload for it; any other kind is refused |
-| A column type the adapter has no CEL reading for — temporal, binary, array, enum, a custom `ColumnType` | Refused against any constant, **against every element of an `in` list**, **against any other column, including one of its own type**, and under a string match or `size()`. Cerbos carries a timestamp attribute as an RFC 3339 **string**, so `R.attr.createdAt == R.attr.updatedAt` compares strings in CEL and instants in SQL, and `"…T00:00:00Z"` and `"…T00:00:00.000Z"` are one instant and two strings. A DAO key lands here too — a `UUIDTable` id is an `EntityIDColumnType(UUIDColumnType)` — so `request.resource.id in [...]` is refused there while a `varchar` key is fine. Compare two temporal columns as `timestamp(R.attr.a) < timestamp(R.attr.b)`, which means the instant on both sides and translates when both columns pin an absolute instant in the same representation |
+| A column type the adapter has no CEL reading for — temporal, binary, array, enum, UUID, fixed-width `char(n)`, a custom `ColumnType` | Refused against any constant, **against every element of an `in` list**, **against any other column, including one of its own type**, and under a string match or `size()`. Cerbos carries a timestamp attribute as an RFC 3339 **string**, so `R.attr.createdAt == R.attr.updatedAt` compares strings in CEL and instants in SQL, and `"…T00:00:00Z"` and `"…T00:00:00.000Z"` are one instant and two strings. A DAO key lands here too — a `UUIDTable` id is an `EntityIDColumnType(UUIDColumnType)` — so `request.resource.id in [...]` is refused there while a `varchar` key is fine. Compare two temporal columns as `timestamp(R.attr.a) < timestamp(R.attr.b)`, which means the instant on both sides and translates when both columns pin an absolute instant in the same representation |
 
 A DAO id column and a `transform`ed column are read through the type underneath, so a `varchar`
 primary key is text; a column reached through a to-one hop is judged by its **declared** type, not
@@ -336,6 +336,17 @@ column's own type, or map it onto one of the kinds this adapter compares: text, 
 floating-point, decimal or boolean. A temporal column is compared by wrapping both sides in
 `timestamp()`. It is an `UnmappedAttributeException` rather than an `UnsupportedPlanShapeException`:
 the plan is fine, and the fix is in your mapping.
+
+A `char(n)` column is refused because stores disagree on its padding: PostgreSQL and H2 keep the
+trailing spaces CEL sees, then ignore them when comparing, so `a_char == "ab"` matches `"ab   "`.
+Map the attribute onto a `varchar` column instead. A one-character `char()` column is text,
+compared byte for byte like any other.
+
+A single-precision `float` column holds a different number from the double the plan carries:
+CEL reads `0.1f` as `0.1`, and the store compares it as `0.100000001490116`. It is compared only
+with `==`, `!=`, an ordering or `in` against constants a float holds exactly whose shortest float
+spelling is the same number (`0.5`, `0.25`, `3`). Any other constant, arithmetic over it, and a
+comparison with a double column are refused.
 
 ### Regular expressions
 
@@ -599,9 +610,9 @@ total but not as passed:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 113 / 121 |
-| adversarial | 603 / 715 |
+| core | 38 / 45 |
+| extended | 114 / 124 |
+| adversarial | 617 / 755 |
 
 The same cases pass on all four stores, and under both MySQL prepared-statement modes. Every case
 that does not pass is listed with its reason in [`conformance-ledger.json`](conformance-ledger.json):

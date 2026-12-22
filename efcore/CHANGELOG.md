@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Breaking:** `QueryPlanOptions` takes the context's model: `new QueryPlanOptions<T>(provider,
+  db.Model, attributes)`. The adapter reads each mapped column's store type from it.
+
+- **Breaking:** fixes an over-grant on single-precision columns. A `float` property, or a `real`
+  column on PostgreSQL or SQL Server, holding `0.1f` is `0.1` to CEL, so `!= 0.1` and `> 0.1`
+  returned it. It is now compared only against constants a float holds exactly (`0.5`, `3`);
+  anything else throws `UnmappedAttributeException`.
+
+- **Breaking:** fixes an over-grant on PostgreSQL: a `character(n)` column holding `"ab   "` matched
+  `== "ab"`, since PostgreSQL ignores the padding. A `character(n)` or `citext` column now throws
+  `UnmappedAttributeException` on PostgreSQL.
+
 - **Breaking:** EF Core now refuses division by a computed double when it cannot prove
   self-division. Previously, `!((x - 4.0) / (x - 5.0) > 0.0)` could allow a row with
   `x = 5` that Cerbos denies. Identical operands still support self-division.

@@ -46,7 +46,9 @@
     "m2",
     "n1",
     "o2",
-    "o3"
+    "o3",
+    "t1",
+    "t2"
   ],
   "degenerateReason": null,
   "id": "size/not-equals/negated-collection-zero",

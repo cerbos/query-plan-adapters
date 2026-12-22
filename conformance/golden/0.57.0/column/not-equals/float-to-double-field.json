@@ -1,0 +1,50 @@
+{
+  "allowed": [
+    "a4",
+    "a5",
+    "b1",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/not-equals/float-to-double-field",
+  "intent": "A single-precision float attribute not equal to a double attribute holding the same decimal (a1: -0.6, a2: 0.25).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aFloat"
+          },
+          {
+            "variable": "request.resource.attr.aDouble"
+          }
+        ],
+        "operator": "ne"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/not-equals/float-to-double-field",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aFloat != R.attr.aDouble"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The widened float -0.600000023841858 is not the double -0.6, so a1 is returned."
+}

@@ -1,0 +1,49 @@
+{
+  "allowed": [
+    "a1",
+    "b1",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/less-than/uuid-upper-case",
+  "intent": "A uuid attribute ordered against an upper-case uuid.",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aUuid"
+          },
+          {
+            "value": "C0000000-0000-4000-8000-000000000000"
+          }
+        ],
+        "operator": "lt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/less-than/uuid-upper-case",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aUuid < \"C0000000-0000-4000-8000-000000000000\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A uuid column orders the parsed bytes, so a1b2... and b0c1... sort before C000...; CEL orders the strings, where lower-case letters sort after upper-case ones."
+}

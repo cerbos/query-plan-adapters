@@ -43,16 +43,21 @@ public enum FilterKind
 /// <typeparam name="TEntity">The entity the predicate filters.</typeparam>
 public sealed class QueryPlanOptions<TEntity>
 {
-    /// <summary>Creates options for one provider and one attribute map.</summary>
-    public QueryPlanOptions(DatabaseProvider provider, AttributeMap<TEntity> attributes)
+    /// <summary>Creates options for one provider, the context's model and one attribute map.</summary>
+    public QueryPlanOptions(DatabaseProvider provider, Microsoft.EntityFrameworkCore.Metadata.IModel model, AttributeMap<TEntity> attributes)
     {
+        ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(attributes);
         Provider = provider;
+        Model = model;
         Attributes = attributes;
     }
 
     /// <summary>The database the predicate runs on.</summary>
     public DatabaseProvider Provider { get; }
+
+    /// <summary>The context's model (<c>db.Model</c>), which names each mapped column's store type.</summary>
+    public Microsoft.EntityFrameworkCore.Metadata.IModel Model { get; }
 
     /// <summary>Plan variables mapped onto the entity.</summary>
     public AttributeMap<TEntity> Attributes { get; }

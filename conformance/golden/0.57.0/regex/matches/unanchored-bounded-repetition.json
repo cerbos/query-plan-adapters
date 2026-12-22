@@ -10,7 +10,8 @@
     "k2",
     "k5",
     "n1",
-    "o2"
+    "o2",
+    "t1"
   ],
   "degenerateReason": null,
   "id": "regex/matches/unanchored-bounded-repetition",

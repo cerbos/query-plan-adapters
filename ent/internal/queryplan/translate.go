@@ -121,9 +121,6 @@ var lambdaBinding = map[string]bool{
 // collection is a literal value list; exists_one folds into a strict count of them (strictlyOne).
 var foldable = map[string]bool{"exists": true, "all": true, "exists_one": true}
 
-// Declared column types that are never a CEL bool.
-var nonBoolean = map[ValueType]bool{ValueString: true, ValueNumber: true, ValueTimestamp: true}
-
 // Operators that yield a list rather than a boolean, so are a type error in boolean position.
 var collectionValued = map[string]bool{"filter": true, "map": true, "except": true, "intersect": true}
 
@@ -135,7 +132,7 @@ func (b *builder) predicate(n *node, m Mapper, negated bool) (Expr, error) {
 	switch {
 	case n.isVariable():
 		// A bare boolean attribute used as a conjunct, e.g. `R.attr.aBool`.
-		if entry, ok := m.Resolve(n.variable); ok && nonBoolean[entry.ValueType] {
+		if entry, ok := m.Resolve(n.variable); ok && entry.ValueType != ValueDefault && entry.ValueType != ValueBool {
 			// A column declared another type is a CEL type error: one UNKNOWN, which `&&` and `||` absorb as CEL does.
 			return Lit{V: nil}, nil
 		}
@@ -1360,6 +1357,10 @@ func (b *builder) arithmetic(n *node, m Mapper) (value, error) {
 
 	op := arithmeticOps[n.operator]
 
+	if holdsSingle(lv) || holdsSingle(rv) {
+		return nil, errSingleArithmetic
+	}
+
 	if intTyped(n.operands[0]) || intTyped(n.operands[1]) {
 		if !intOrConstant(n.operands[0]) || !intOrConstant(n.operands[1]) {
 			return nil, errors.New("arithmetic between an int and an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double")
@@ -1570,7 +1571,7 @@ func isStringOperand(v value) bool {
 		return true
 	}
 	c, ok := scalarColumn(v)
-	return ok && c.Type == ValueString
+	return ok && c.Type.IsString()
 }
 
 // scalarColumn returns the column v reads, directly or projected by a to-one hop.
@@ -1594,7 +1595,7 @@ func nonNumericOperand(v value) bool {
 		return true
 	}
 	c, ok := scalarColumn(v)
-	return ok && (c.Type == ValueString || c.Type == ValueBool || c.Type == ValueTimestamp)
+	return ok && c.Type != ValueDefault && c.Type != ValueNumber && c.Type != ValueFloat
 }
 
 // nonStringOperand reports whether an operand is known not to be a string.
@@ -1604,14 +1605,14 @@ func nonStringOperand(v value) bool {
 		return true
 	}
 	c, ok := scalarColumn(v)
-	return ok && (c.Type == ValueNumber || c.Type == ValueBool || c.Type == ValueTimestamp)
+	return ok && c.Type != ValueDefault && !c.Type.IsString()
 }
 
 // isUntypedColumn reports whether an operand is a column the caller declared no type for.
 // Two of them on one `+` is the only shape whose overload cannot be resolved.
 func isUntypedColumn(v value) bool {
 	c, ok := scalarColumn(v)
-	return ok && c.Type != ValueString && c.Type != ValueBool
+	return ok && !c.Type.IsString() && c.Type != ValueBool
 }
 
 // addValue lowers CEL's `+`, choosing between numeric addition and string concatenation.
@@ -1693,6 +1694,9 @@ func rendersNumericConstant(n *node) bool {
 // and PostgreSQL say 'true' (#376) — so boolOperand picks out every operand known to be boolean and
 // it is spelled through boolText before it is cast.
 func castValue(v value) (value, error) {
+	if holdsSingle(v) {
+		return nil, errSingleArithmetic
+	}
 	if c, ok := scalarColumn(v); ok && c.Type == ValueDefault {
 		return nil, errors.New("string() over a column with no declared ValueType: CEL spells a number as %g, which no CAST prints, so declare the column's type")
 	}

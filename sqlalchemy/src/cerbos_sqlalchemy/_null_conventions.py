@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from sqlalchemy import and_, case, literal, not_, or_
 
-from cerbos_sqlalchemy._nullness import is_not_null, is_null
+from cerbos_sqlalchemy._nullness import is_not_null, is_null, null_when_null
 from cerbos_sqlalchemy._operators import exact_pair, scalar_kind
 from cerbos_sqlalchemy._plan import Expr, Operand, Value, Variable
 from cerbos_sqlalchemy.errors import UnsupportedPlanError
@@ -201,6 +201,8 @@ def with_null_conventions(
     ``in`` only gains an ANDed presence guard, which composes with an override.
     """
     if operator == "in" and not left_explicit and hasattr(left, "is_"):
+        if null_when_null(plain, left):
+            return plain
         return case((is_not_null(left), plain))
     if (left_explicit or right_explicit) and right is not None:
         if operator in ("eq", "ne"):

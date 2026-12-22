@@ -1,0 +1,49 @@
+{
+  "allowed": [
+    "a1",
+    "a2",
+    "a5"
+  ],
+  "degenerateReason": null,
+  "id": "column/greater-than/decimal",
+  "intent": "A decimal attribute greater than a number.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aDecimal"
+          },
+          {
+            "value": 1.4
+          }
+        ],
+        "operator": "gt"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/greater-than/decimal",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aDecimal > 1.4"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "extended",
+  "trap": "Comparing a decimal column as text orders \"10.25\" before \"1.5\"."
+}

@@ -27,6 +27,7 @@ import {
   readsClock,
   rendered,
   unrefusedMutants,
+  UNTYPED_STORE_TYPES,
   writeFuzzResults,
 } from "./corpus";
 import type { FuzzVerdict, Golden } from "./corpus";
@@ -71,6 +72,15 @@ interface Seed {
   stepParentSeedId?: string | null;
   /** The store capabilities the row needs (conformance/README.md, "The harness contract"). */
   requires?: string[];
+  // The typed columns (conformance/README.md, "Typed columns"): absent is a NULL column.
+  aStatus?: "published" | "draft" | "archived";
+  aUuid?: string;
+  anObjectId?: string;
+  aFloat?: number;
+  aChar?: string;
+  aLetter?: string;
+  aDate?: string;
+  aDecimal?: number;
 }
 
 interface DerivedEntry {
@@ -203,6 +213,15 @@ async function seedStore(): Promise<void> {
         aNumber: seed.aNumber,
         aDouble: derived.aDouble,
         aOptionalString: seed.aOptionalString,
+        aStatus: seed.aStatus,
+        aUuid: seed.aUuid,
+        anObjectId: seed.anObjectId,
+        aFloat: seed.aFloat,
+        aChar: seed.aChar,
+        aLetter: seed.aLetter,
+        aDate: seed.aDate === undefined ? undefined : new Date(`${seed.aDate}T00:00:00Z`),
+        // The decimal's own spelling: a double is not what a numeric(12, 2) column is given.
+        aDecimal: seed.aDecimal === undefined ? undefined : String(seed.aDecimal),
         createdBy: derived.createdBy,
         scope: derived.scope,
         createdAt: derived.createdAt,
@@ -272,7 +291,8 @@ const STORE_BANNERS: Record<StoreName, { query: string; engine: string }> = {
 /**
  * The six adversarial schemas — (Prisma 6, Prisma 7) x (SQLite, PostgreSQL, MySQL) — must hold one
  * data model between them: a column that drifts in one would seed a different row shape on that leg
- * while every assertion here stayed identical.
+ * while every assertion here stayed identical. Only a typed column's `@db` store type differs, and
+ * the Prisma 6 SQLite schema holds aStatus as a String (SQLite enums need Prisma 6.2).
  */
 const ADVERSARIAL_SCHEMAS = [
   "schema.adversarial.prisma",
@@ -292,7 +312,15 @@ function modelBlocks(schema: string): string {
 
   const models = withoutComments.match(/^model\s[\s\S]*$/m) ?? [];
 
-  return models.join("\n").replace(/[ \t]+/g, " ").replace(/\n\s*\n/g, "\n").trim();
+  return models
+    .join("\n")
+    .replace(/^enum\s[^}]*\}/gm, "")
+    .replace(/\bAdversarialStatus\b/g, "String")
+    .replace(/@db\.\w+(\([^)]*\))?/g, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ +\n/g, "\n")
+    .replace(/\n\s*\n/g, "\n")
+    .trim();
 }
 
 async function selectIds(where: PrismaFilter): Promise<string[]> {
@@ -307,6 +335,9 @@ type MappingMode = "inferred" | "declared";
 
 const MODES: readonly MappingMode[] = ["inferred", "declared"];
 
+const INFERRED_MAPPER_FOR_STORE =
+  STORE_NAME === "postgres" ? INFERRED_MAPPER : { ...INFERRED_MAPPER, ...UNTYPED_STORE_TYPES[STORE_NAME] };
+
 // Every attribute the dataset omits when NULL is declared `omitted` in the mapper. The call-level
 // option covers what is left, the list and relation elements, which the dataset sends as values;
 // the adapter's own default is pinned in translator.test.ts.
@@ -315,7 +346,7 @@ const translatePlan = (queryPlan: PlanResourcesResponse, mode: MappingMode) =>
     queryPlan,
     model: MODEL,
     nullAttributeRepresentation: "explicit",
-    ...(mode === "inferred" ? { mapper: INFERRED_MAPPER, datamodel } : { mapper: DECLARED_MAPPER }),
+    ...(mode === "inferred" ? { mapper: INFERRED_MAPPER_FOR_STORE, datamodel } : { mapper: DECLARED_MAPPER }),
   });
 
 async function selectAllowed(queryPlan: PlanResourcesResponse, mode: MappingMode): Promise<string[]> {

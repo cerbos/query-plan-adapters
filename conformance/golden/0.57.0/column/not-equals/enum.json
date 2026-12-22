@@ -1,0 +1,51 @@
+{
+  "allowed": [
+    "a2",
+    "a3",
+    "a5",
+    "b1",
+    "t1"
+  ],
+  "degenerateReason": null,
+  "id": "column/not-equals/enum",
+  "intent": "An enum attribute not equal to one of its members.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aStatus"
+          },
+          {
+            "value": "draft"
+          }
+        ],
+        "operator": "ne"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/not-equals/enum",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aStatus != \"draft\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "core",
+  "trap": "Treating every non-string field type as a CEL type mismatch folds != to true, which returns the draft rows too."
+}

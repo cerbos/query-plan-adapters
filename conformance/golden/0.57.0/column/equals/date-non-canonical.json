@@ -1,0 +1,69 @@
+{
+  "allowed": [
+    "a2",
+    "a5",
+    "b3"
+  ],
+  "degenerateReason": null,
+  "id": "column/equals/date-non-canonical",
+  "intent": "A date attribute equal to \"2024-1-5\", a non-canonical spelling of a1's date, or a negative aNumber.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aDate"
+                },
+                {
+                  "value": "2024-1-5"
+                }
+              ],
+              "operator": "eq"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aNumber"
+                },
+                {
+                  "value": 0
+                }
+              ],
+              "operator": "lt"
+            }
+          }
+        ],
+        "operator": "or"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "column/equals/date-non-canonical",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aDate == \"2024-1-5\" || R.attr.aNumber < 0"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A date column parses the constant, so a1 matches; CEL compares the strings, which differ."
+}

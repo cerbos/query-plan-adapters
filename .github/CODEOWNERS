@@ -1,0 +1,20 @@
+# Files that decide what passes, and the paths that publish.
+
+/.github/                           @alexolivier
+/.claude/                           @alexolivier
+/CLAUDE.md                          @alexolivier
+/REVIEW.md                          @alexolivier
+/CODING_STANDARDS.md                @alexolivier
+/conformance/cases/                 @alexolivier
+/conformance/golden/                @alexolivier
+/conformance/policies/              @alexolivier
+/conformance/scripts/               @alexolivier
+/conformance/generator/             @alexolivier
+/conformance/resources.json         @alexolivier
+/conformance/seeds.json             @alexolivier
+/conformance/derived-fields.json    @alexolivier
+/conformance/mutation/              @alexolivier
+/conformance/domains/               @alexolivier
+/conformance/pdp-versions.json      @alexolivier
+**/conformance-ledger.json          @alexolivier
+/tools/release/                     @alexolivier

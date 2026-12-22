@@ -193,7 +193,7 @@ final class MembershipTranslator {
             // False for a present value, UNKNOWN for a NULL column, like `path IN (...)`.
             return tri.baseUnlessUnknown(cb.disjunction(), () -> cb.isNull(path));
         }
-        Predicate membership = ExactStrings.exact(cb, path).in(comparable);
+        Predicate membership = ExactStrings.in(cb, path, comparable);
         return hasNull ? cb.or(membership, cb.isNull(path)) : membership;
     }
 
@@ -282,7 +282,7 @@ final class MembershipTranslator {
                 : subqueries.existsSubquery(scope, ref, (sub, tailJoin, rebased) -> {
                     Path<?> member = Scope.memberPath(tailJoin, ref.tail(), memberField);
                     List<?> comparable = comparableTo(member, nonNull);
-                    return comparable.isEmpty() ? cb.disjunction() : ExactStrings.exact(cb, member).in(comparable);
+                    return comparable.isEmpty() ? cb.disjunction() : ExactStrings.in(cb, member, comparable);
                 });
         return tri.baseUnlessUnknown(
                 base,
@@ -306,8 +306,8 @@ final class MembershipTranslator {
                 return hasNull ? cb.isNull(field) : cb.disjunction();
             }
             Predicate match = comparable.size() == 1
-                    ? cb.equal(ExactStrings.exact(cb, field), comparable.get(0))
-                    : ExactStrings.exact(cb, field).in(comparable);
+                    ? ExactStrings.equal(cb, field, comparable.get(0))
+                    : ExactStrings.in(cb, field, comparable);
             return hasNull ? cb.or(match, cb.isNull(field)) : match;
         });
     }

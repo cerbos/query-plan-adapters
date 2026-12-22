@@ -129,7 +129,7 @@ error, never a guessed column name.
 | Field | Use |
 | --- | --- |
 | `Column` | Column on the row being read (the resource row, or the element row inside a collection). |
-| `ValueType` | `ValueTimestamp`, `ValueBool`, `ValueString`, `ValueNumber`, or `ValueDefault`. The plan carries no types; declare them where storage needs it (see [Declaring value types](#declaring-value-types)). |
+| `ValueType` | `ValueTimestamp`, `ValueBool`, `ValueString`, `ValueNumber`, `ValueUUID`, `ValueEnum`, `ValueChar`, `ValueDate`, `ValueFloat`, or `ValueDefault`. The plan carries no types; declare them where storage needs it (see [Declaring value types](#declaring-value-types)). |
 | `NullConvention` | Per-attribute NULL convention. See [NULL representation](#null-representation). |
 | `NotNull` | The column is `NOT NULL`. A macro whose body compares only such columns of the element with constants is a plain `EXISTS`, `NOT EXISTS` or count, with no subquery looking for an erroring element. |
 | `Relation` | A collection- or object-valued attribute stored in another table. |
@@ -168,6 +168,40 @@ A related table has no row order, so `R.attr.tags[0]` and an ordered list equali
 position for its parent, `0, 1, 2, …` with no gaps. `list[k]` then reads the element row at `k`,
 and a position past the end, negative or fractional is CEL's error: UNKNOWN, so the row is
 excluded under both polarities. Without `Position` those shapes are refused.
+
+### Column types
+
+Declare the `ValueType` that matches each column's PostgreSQL type. The plan carries CEL values, a
+string or a double, and these declarations make PostgreSQL compare the column as the value the
+application sent:
+
+| PostgreSQL type | `ValueType` | Compared as |
+| --- | --- | --- |
+| `text`, `varchar` | `ValueString` | text |
+| `smallint`, `integer`, `bigint`, `double precision`, `numeric` | `ValueNumber` | a double |
+| `boolean` | `ValueBool` | a boolean |
+| `timestamptz` | `ValueTimestamp` | an instant |
+| `uuid` | `ValueUUID` | its lower-case text. A constant that is not a canonical UUID, such as a service account's principal id, matches nothing instead of failing the query |
+| native enum | `ValueEnum` | its label, ordered by code point, not declaration order |
+| `char(n)` | `ValueChar` | its padded text, as the driver returns it. PostgreSQL's own char comparison ignores trailing spaces |
+| `date` | `ValueDate` | `YYYY-MM-DD` text |
+| `real` | `ValueFloat` | only against a constant a float holds exactly (`0.5`, not `0.1`) or another `ValueFloat` column. PostgreSQL widens `0.1f` to `0.10000000149011612`, where the application sends `0.1`, so anything else is refused |
+
+Equality and `in` against canonical UUID or date constants read the column's own type, so they can
+use its index. Any other type is not supported: map only attributes stored in one of these.
+
+`CheckColumns` enforces the table. Call it once at startup with the resource table and your
+`MapperMap`. It reads each mapped column's type from the catalog and returns an error wrapping
+`ErrColumnType` for a column whose type does not match its `ValueType`, or has no `ValueType`:
+
+```go
+if err := cerbospgx.CheckColumns(ctx, pool, "contact", mapper); err != nil {
+    log.Fatal(err)
+}
+```
+
+An undeclared column passes for `text`, `varchar`, the integer types, `double precision` and
+`boolean`. The conformance harness calls it on its own schema.
 
 ### Declaring value types
 
@@ -274,9 +308,9 @@ PDP's goldens (0.55.0) are replayed too.
 
 | Tier | Passed / total (PDP 0.58.0) |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 110 / 121 |
-| adversarial | 578 / 715 |
+| core | 45 / 45 |
+| extended | 113 / 124 |
+| adversarial | 610 / 755 |
 
 The total is every golden case in the tier for PDP 0.58.0. A case whose golden records a
 `plannerDivergence` is skipped rather than compared, and counts as not passed.

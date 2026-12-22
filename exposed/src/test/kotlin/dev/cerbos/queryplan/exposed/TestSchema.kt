@@ -2,6 +2,8 @@ package dev.cerbos.queryplan.exposed
 
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.java.javaUUID
+import org.jetbrains.exposed.v1.javatime.date
 import org.jetbrains.exposed.v1.javatime.timestamp
 
 /**
@@ -40,7 +42,44 @@ internal object Resources : Table("adversarial_resources") {
     val createdAt = timestamp("created_at").nullable()
     val updatedAt = timestamp("updated_at").nullable()
     val peerId = varchar("peer_id", 64).references(id).nullable()
+
+    // The typed columns of conformance/README.md, "Typed columns".
+    val aStatus = customEnumeration(
+        "a_status",
+        STATUS_SQL_TYPE,
+        { value -> Status.entries.first { it.value == value.toString() } },
+        { status -> if (TestStore.selected() == "postgres") status.pgObject() else status.value },
+    ).nullable()
+    val aUuid = javaUUID("a_uuid").nullable()
+    val anObjectId = varchar("an_object_id", 24).nullable()
+    val aFloat = float("a_float").nullable()
+    val aChar = char("a_char", 5).nullable()
+    val aLetter = char("a_letter").nullable()
+    val aDate = date("a_date").nullable()
+    val aDecimal = decimal("a_decimal", 12, 2).nullable()
     override val primaryKey = PrimaryKey(id)
+}
+
+/** A native enum whose member names differ from the values the application sends. */
+internal enum class Status(val value: String) {
+    PUBLISHED("published"),
+    DRAFT("draft"),
+    ARCHIVED("archived"),
+    ;
+
+    /** A `PGobject` typed as the native enum; the driver is on the test runtime classpath only. */
+    fun pgObject(): Any = Class.forName("org.postgresql.util.PGobject").getConstructor().newInstance().also {
+        it.javaClass.getMethod("setType", String::class.java).invoke(it, STATUS_PG_TYPE)
+        it.javaClass.getMethod("setValue", String::class.java).invoke(it, value)
+    }
+}
+
+internal const val STATUS_PG_TYPE: String = "a_status_t"
+
+private val STATUS_SQL_TYPE: String = when (TestStore.selected()) {
+    "postgres" -> STATUS_PG_TYPE
+    "sqlite" -> "TEXT"
+    else -> "ENUM('published', 'draft', 'archived')"
 }
 
 /**
@@ -210,6 +249,14 @@ private fun MappingBuilder.corpusEntries(mode: RelationMode) {
     // A second instant column, for `temporal-raw-eq`: two instants compared WITHOUT timestamp(),
     // which CEL answers over their strings.
     "request.resource.attr.updatedAt" to omitted(Resources.updatedAt)
+    "request.resource.attr.aStatus" to omitted(Resources.aStatus)
+    "request.resource.attr.aUuid" to omitted(Resources.aUuid)
+    "request.resource.attr.anObjectId" to omitted(Resources.anObjectId)
+    "request.resource.attr.aFloat" to omitted(Resources.aFloat)
+    "request.resource.attr.aChar" to omitted(Resources.aChar)
+    "request.resource.attr.aLetter" to omitted(Resources.aLetter)
+    "request.resource.attr.aDate" to omitted(Resources.aDate)
+    "request.resource.attr.aDecimal" to omitted(Resources.aDecimal)
     // `owner` and `coOwner` alias columns that `aOptionalString` and `scope` also map, under the
     // OTHER null convention: the oracle sends a real null attribute for them rather than omitting
     // it. Declaring it here is what makes the equality family definite for these two attributes

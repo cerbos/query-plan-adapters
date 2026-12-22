@@ -57,6 +57,8 @@ const (
 )
 
 const schemaDDL = `
+CREATE TYPE adversarial_status AS ENUM ('published', 'draft', 'archived');
+
 CREATE TABLE adversarial_resource (
 	id                 text PRIMARY KEY,
 	a_bool             boolean,
@@ -69,7 +71,15 @@ CREATE TABLE adversarial_resource (
 	scope              text,
 	created_at         timestamptz,
 	updated_at         timestamptz,
-	peer_id            text REFERENCES adversarial_resource(id)
+	peer_id            text REFERENCES adversarial_resource(id),
+	a_status           adversarial_status,
+	a_uuid             uuid,
+	an_object_id       text,
+	a_float            real,
+	a_char             char(5),
+	a_letter           char(1),
+	a_date             date,
+	a_decimal          numeric(12, 2)
 );
 
 CREATE TABLE adversarial_tag (
@@ -263,6 +273,15 @@ func buildMapper() cerbospgx.Mapper {
 		// obj.inner is not a real nested column — it mirrors aString, the same trick the
 		// other harnesses use for the `obj.inner` cases.
 		"request.resource.attr.obj.inner": {Column: "a_string", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
+		// The typed columns (conformance/README.md, "Typed columns"). anObjectId is text here.
+		"request.resource.attr.aStatus":    {Column: "a_status", ValueType: cerbospgx.ValueEnum, NullConvention: cerbospgx.NullConventionOmitted},
+		"request.resource.attr.aUuid":      {Column: "a_uuid", ValueType: cerbospgx.ValueUUID, NullConvention: cerbospgx.NullConventionOmitted},
+		"request.resource.attr.anObjectId": {Column: "an_object_id", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
+		"request.resource.attr.aFloat":     {Column: "a_float", ValueType: cerbospgx.ValueFloat, NullConvention: cerbospgx.NullConventionOmitted},
+		"request.resource.attr.aChar":      {Column: "a_char", ValueType: cerbospgx.ValueChar, NullConvention: cerbospgx.NullConventionOmitted},
+		"request.resource.attr.aLetter":    {Column: "a_letter", ValueType: cerbospgx.ValueChar, NullConvention: cerbospgx.NullConventionOmitted},
+		"request.resource.attr.aDate":      {Column: "a_date", ValueType: cerbospgx.ValueDate, NullConvention: cerbospgx.NullConventionOmitted},
+		"request.resource.attr.aDecimal":   {Column: "a_decimal", ValueType: cerbospgx.ValueNumber, NullConvention: cerbospgx.NullConventionOmitted},
 		// A key no row carries.
 		"request.resource.attr.obj.aString": {Column: "obj_a_string", ValueType: cerbospgx.ValueString, NullConvention: cerbospgx.NullConventionOmitted},
 
@@ -398,10 +417,12 @@ func seedDatabase(t *testing.T, ctx context.Context, pool *pgxpool.Pool, corpus 
 
 		_, err := pool.Exec(ctx, `
 			INSERT INTO adversarial_resource
-				(id, a_bool, a_string, a_number, a_double, a_optional_string, created_by, scope, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+				(id, a_bool, a_string, a_number, a_double, a_optional_string, created_by, scope, created_at, updated_at,
+				 a_status, a_uuid, an_object_id, a_float, a_char, a_letter, a_date, a_decimal)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::text::adversarial_status,$12::text::uuid,$13,$14::float4,$15,$16,$17::text::date,$18::numeric)`,
 			seed.ID, seed.ABool, seed.AString, seed.ANumber, corpus.derived(seed).ADouble,
-			seed.AOptionalString, corpus.derived(seed).CreatedBy, corpus.derived(seed).Scope, created, updated)
+			seed.AOptionalString, corpus.derived(seed).CreatedBy, corpus.derived(seed).Scope, created, updated,
+			seed.AStatus, seed.AUUID, seed.AnObjectID, seed.AFloat, seed.AChar, seed.ALetter, seed.ADate, seed.ADecimal)
 		require.NoError(t, err, "seeding resource %s", seed.ID)
 
 		// The to-one chain, one owned row per level. A seed with no parent gets no row at all,
@@ -635,6 +656,7 @@ func TestAdversarialConformance(t *testing.T) {
 	corpus := loadCorpus(t, "postgres")
 	pool := startPostgres(t, corpus)
 	mapper := buildMapper()
+	require.NoError(t, cerbospgx.CheckColumns(t.Context(), pool, resourceTable, mapper.(cerbospgx.MapperMap)))
 	var fuzzResults []FuzzVerdict
 	defer func() { writeFuzzResults(t, "pgx", "postgres", fuzzResults) }()
 

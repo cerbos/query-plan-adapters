@@ -436,6 +436,16 @@ export const FIELD_NAME_MAPPER: ConformanceMapper =
     // Strings from derived-fields.json: createdBy on every seed, scope NULL (no key) on some.
     "request.resource.attr.createdBy": { field: "createdBy" },
     "request.resource.attr.scope": { field: "scope" },
+    // The typed attributes, present on some seeds only. Chroma has no column types, so each is the
+    // string or number the PDP reads; aDecimal's 0 is whole, so the client stores it as an integer.
+    "request.resource.attr.aStatus": { field: "aStatus" },
+    "request.resource.attr.aUuid": { field: "aUuid" },
+    "request.resource.attr.anObjectId": { field: "anObjectId" },
+    "request.resource.attr.aFloat": { field: "aFloat", numericType: "float" },
+    "request.resource.attr.aChar": { field: "aChar" },
+    "request.resource.attr.aLetter": { field: "aLetter" },
+    "request.resource.attr.aDate": { field: "aDate" },
+    "request.resource.attr.aDecimal": { field: "aDecimal", numericType: "float" },
     // `obj.inner` mirrors aString in the corpus resource, so it is missing where aString is.
     "request.resource.attr.obj.inner": { field: "obj.inner", required: false },
     // The corpus's one REAL to-one chain (the `relation/*` cases), flattened onto dotted metadata keys

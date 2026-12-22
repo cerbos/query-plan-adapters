@@ -203,6 +203,7 @@ def scalar_kind(v: Any) -> str:
             ValueType.STRING: "string",
             ValueType.BOOL: "bool",
             ValueType.NUMBER: "number",
+            ValueType.FLOAT: "number",
         }.get(v.type, "")
     if isinstance(v, Lit):
         return scalar_kind(v.v)
@@ -310,7 +311,16 @@ def negate(e: Expr, negated: bool) -> Expr:
 # -- string matching ---------------------------------------------------------------------------
 
 
+def refuse_bare_timestamp(what: str, *values: Any) -> None:
+    if any(isinstance(v, Col) and v.type == ValueType.TIMESTAMP for v in values):
+        raise Unsupported(
+            f"{what} over a timestamp attribute reads its RFC 3339 spelling in CEL, "
+            "which a stored timestamp has lost"
+        )
+
+
 def string_match(receiver: Any, needle: Any, anchor: Anchor) -> Expr:
+    refuse_bare_timestamp("a string match", receiver, needle)
     if known_non_string(receiver) or known_non_string(needle):
         return when(BoolConst(False), BoolConst(True))
     if isinstance(receiver, str) and isinstance(needle, str):
@@ -766,6 +776,8 @@ def membership(x: Any, values: Any) -> Expr:
     if isinstance(x, PositionalElement):
         return x.decided(membership(x.element, values))
     members = values if isinstance(values, list) else [values]
+    if any(isinstance(m, str) for m in members):
+        refuse_bare_timestamp("membership in a list of strings", x)
     xe = as_expr(x)
     xkind = scalar_kind(x)
     non_null: list[Expr] = []

@@ -81,9 +81,15 @@ attribute from the one your application sends.
 **The contract the mapping relies on:** the value your application sends to `check()` for
 `R.attr.x` is the value of the column or expression mapped to `x`. Numbers are CEL doubles whatever
 the column's numeric type, as they are when your application sends them as JSON. `Categorical` and
-`Enum` columns are read as their strings, so they order lexically as CEL does, not by category, and
-an `Array` column is read as a list. A `Datetime`
-column stands for an RFC 3339 string attribute and is read only through `timestamp()`.
+`Enum` columns are read as their strings, so they order lexically as CEL does, not by category, a
+`Date` column is read as its `YYYY-MM-DD` string, and an `Array` column is read as a list. A
+`Datetime` column stands for an RFC 3339 string attribute and is read only through `timestamp()`.
+A `Float32` column reaches the PDP as the shortest decimal of its value (`0.1`) from an application
+that reads it as text, or as the widened double (`0.10000000149011612`) from one that reads it from
+the frame, and the two disagree on `> 0.1`. So it is compared only with constants a float holds
+exactly and spells the same way (`0.5`, `2.25`, small integers), where both agree, and everything
+else that reads it is refused. A column of any other type, such as `Object`, `Binary`, `Time` or
+`Duration`, has no CEL reading and is refused when a plan reads it.
 
 ### NULL attribute representation
 
@@ -193,9 +199,9 @@ recorded in that tier:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 110 / 121 |
-| adversarial | 635 / 715 |
+| core | 45 / 45 |
+| extended | 113 / 124 |
+| adversarial | 667 / 755 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` or skipped because its
 golden file records a planner divergence, which no adapter can pass.

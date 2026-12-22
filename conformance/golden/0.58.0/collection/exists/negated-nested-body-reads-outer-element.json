@@ -57,7 +57,9 @@
     "o1",
     "o2",
     "o3",
-    "o4"
+    "o4",
+    "t1",
+    "t2"
   ],
   "degenerateReason": "Every category is named \"business\", so the inner body is false everywhere and the negation allows every seed. Resolving c.name against the subcategory denies rows with a \"finance\" subcategory.",
   "id": "collection/exists/negated-nested-body-reads-outer-element",

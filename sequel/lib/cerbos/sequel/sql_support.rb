@@ -100,8 +100,22 @@ module Cerbos
           return BooleanExpression.new(:"IS NOT", left, nil)
         end
 
+        left, right = native_text_form(left, right) if operator == "eq" || operator == "ne"
         BooleanExpression.new(sql_operator, *exact_operands(operator, bindable(left), bindable(right)))
       end
+
+      # A column read as text, compared with another of its kind or with a literal in its own
+      # text form, compared natively instead, so its index serves the test.
+      def native_text_form(left, right)
+        native = ->(side) { side.is_a?(ColumnTypes::TextForm) && NATIVE_KINDS.include?(side.kind) }
+        return [left.column, right.column] if native.call(left) && left.same_form?(right)
+        return [left.column, right] if native.call(left) && left.native_literal?(right)
+        return [left, right.column] if native.call(right) && right.native_literal?(left)
+
+        [left, right]
+      end
+
+      NATIVE_KINDS = %i[uuid date padded].freeze
 
       # A Ruby value about to go into SQL, refused if Sequel would literalize it as another
       # value. A Time keeps six fractional digits there. See {Timestamps.assert_bindable}. A
@@ -182,6 +196,9 @@ module Cerbos
       end
 
       def in_list(needle, values)
+        if needle.is_a?(ColumnTypes::TextForm) && !values.empty? && values.all? { |value| needle.native_literal?(value) }
+          return BooleanExpression.new(:IN, needle.column, values)
+        end
         BooleanExpression.new(:IN, needle, values.map { |value| bindable(value) })
       end
     end

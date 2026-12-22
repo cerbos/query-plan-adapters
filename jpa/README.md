@@ -169,6 +169,37 @@ A plan variable the mapping does not name, or names the wrong way round for its 
 `relation` compared as a scalar, a `field` walked by a macro), throws `UnmappedAttributeException`
 rather than guessing a column.
 
+### Column types
+
+A mapped column must be a `String`, `Boolean`, `Byte`, `Short`, `Integer`, `Long`, `Double`,
+`BigDecimal` or date-time attribute (primitives included). The plan does not say how the
+application turned an enum, `UUID` or `Character` into the attribute the PDP saw (`name()`,
+`toString()`, upper case), nor whether a `Float` was widened or rounded, so a plan reading a
+column of any other type throws `UnmappedAttributeException`. Comparing such a column with a guess
+returned rows the PDP denies: `status != "DRAFT"` on an `@Enumerated` field matched drafts.
+
+To filter on an `@Enumerated(EnumType.STRING)` column, map a read-only `String` view of the same
+column and point the attribute at it, sending the enum's `name()` to the PDP:
+
+```java
+@Enumerated(EnumType.STRING)
+private Status status;
+
+@Column(name = "status", insertable = false, updatable = false)
+private String statusName;
+```
+
+A `String` attribute declared as a fixed-width `char(n)` column, through
+`@Column(columnDefinition = "char(5)")` or `@JdbcTypeCode(SqlTypes.CHAR)`, also throws
+`UnmappedAttributeException`: the database compares and measures the value without its padding,
+while the PDP received it padded, so `code == "ab"` matched `"ab   "`. The adapter cannot see a
+column that only the schema makes `char(n)`; map `varchar` columns, or trim the attribute the
+application sends to match what your database compares.
+
+A date-time column compared with a string, bare, inside `in`, or matched with `startsWith`,
+`endsWith` or `contains`, throws `UnsupportedPlanShapeException`: CEL compares the string the PDP
+received, the database compares dates. Use `timestamp()`.
+
 ### Map-valued attributes
 
 An attribute that is a map in the policy (`R.attr.parent`, a to-one relation or an embedded
@@ -222,7 +253,7 @@ three exception types, all extending `IllegalArgumentException`:
 | Exception | Meaning | What to do |
 |---|---|---|
 | `UnsupportedPlanShapeException` | Well-formed plan the Criteria API cannot express faithfully — a regex `LIKE` cannot spell, casts, list index without a declared position field, `int()` arithmetic that may overflow int64, `except()` outside `size()` and short list equality, macros nested past the depth bound | Rewrite the policy, register an `OperatorFunction` where [Not yet supported](#not-yet-supported) says one reaches, or use per-row `check()` |
-| `UnmappedAttributeException` | The mapping doesn't cover the plan — unmapped variable, `Relation` where a scalar is needed (or vice versa), a temporal column type that doesn't pin an instant | Change the mapping |
+| `UnmappedAttributeException` | The mapping doesn't cover the plan — unmapped variable, `Relation` where a scalar is needed (or vice versa), a column type the adapter cannot compare (see [Column types](#column-types)), a temporal column type that doesn't pin an instant | Change the mapping |
 | `MalformedPlanException` | The plan breaks the planner's wire contract — wrong arity, lambda without a variable, conditional plan without a condition | Hand-built plan, or an upstream bug to report |
 
 A conditional plan is translated when `toPredicate` builds its predicate, so that is where these
@@ -451,9 +482,9 @@ total but not as passed:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 32 / 32 |
-| extended | 113 / 121 |
-| adversarial | 596 / 715 |
+| core | 35 / 45 |
+| extended | 114 / 124 |
+| adversarial | 607 / 755 |
 
 Every case that does not pass is listed with its reason in
 [`conformance-ledger.json`](conformance-ledger.json): 21 are `unsupported`, where the adapter

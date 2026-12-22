@@ -555,6 +555,8 @@ const elementMapper = (
 
     if (config?.valueType) scoped.valueType = config.valueType;
 
+    if (config?.unrecognisedType) scoped.unrecognisedType = config.unrecognisedType;
+
     if (nested) scoped.relation = nested;
 
     return scoped;

@@ -69,7 +69,9 @@ class ElasticsearchAdversarialConformanceTest {
     private record Seed(String id, Boolean aBool, String aString, Integer aNumber,
                         String aOptionalString, List<Double> aNumberList, List<Boolean> aBoolList,
                         List<Tag> tags, List<String> subCategoryNames, String parentSeedId,
-                        String peerSeedId, String stepParentSeedId, List<String> requires) {}
+                        String peerSeedId, String stepParentSeedId, List<String> requires,
+                        String aStatus, String aUuid, String anObjectId, Double aFloat, String aChar,
+                        String aLetter, String aDate, Double aDecimal) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     private record SeedsFile(List<Seed> seeds) {}
@@ -278,6 +280,16 @@ class ElasticsearchAdversarialConformanceTest {
         properties.put("updatedAt", Map.of("type", "date", "format", "strict_date_optional_time_nanos"));
         properties.put("createdAt", Map.of("type", "date", "format", "strict_date_optional_time_nanos"));
         properties.put("scope", Map.of("type", "keyword"));
+        // Elasticsearch has no enum, uuid or fixed-width type: those are keywords holding the text.
+        properties.put("aStatus", Map.of("type", "keyword"));
+        properties.put("aUuid", Map.of("type", "keyword"));
+        properties.put("anObjectId", Map.of("type", "keyword"));
+        properties.put("aFloat", Map.of("type", "float"));
+        properties.put("aChar", Map.of("type", "keyword"));
+        properties.put("aLetter", Map.of("type", "keyword"));
+        properties.put("aDate", Map.of("type", "date", "format", "strict_date"));
+        // A double, not a scaled_float, which rounds the query term to its scale.
+        properties.put("aDecimal", Map.of("type", "double"));
         properties.put("obj", Map.of("properties", Map.of(
                 "inner", Map.of("type", "keyword"), "aString", Map.of("type", "keyword"))));
         properties.put("tags", Map.of("type", "nested", "properties", tagProperties));
@@ -324,6 +336,14 @@ class ElasticsearchAdversarialConformanceTest {
             if (derivedFor(seed).createdAt() != null) document.put("createdAt", derivedFor(seed).createdAt());
             if (derivedFor(seed).updatedAt() != null) document.put("updatedAt", derivedFor(seed).updatedAt());
             if (derivedFor(seed).scope() != null) document.put("scope", derivedFor(seed).scope());
+            putUnlessNull(document, "aStatus", seed.aStatus());
+            putUnlessNull(document, "aUuid", seed.aUuid());
+            putUnlessNull(document, "anObjectId", seed.anObjectId());
+            putUnlessNull(document, "aFloat", seed.aFloat());
+            putUnlessNull(document, "aChar", seed.aChar());
+            putUnlessNull(document, "aLetter", seed.aLetter());
+            putUnlessNull(document, "aDate", seed.aDate());
+            putUnlessNull(document, "aDecimal", seed.aDecimal());
             Map<String, Object> obj = new LinkedHashMap<>();
             putUnlessNull(obj, "inner", seed.aString());
             document.put("obj", obj);

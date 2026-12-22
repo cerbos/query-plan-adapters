@@ -25,6 +25,16 @@ model AdversarialResource {
   scope           String?
   createdAt       DateTime?
   updatedAt       DateTime?
+  // The typed columns (conformance/README.md, "Typed columns"), each in its store's own type.
+  // String, not an enum: Prisma 6 supports SQLite enums only from 6.2.0, above the 6.0.0 floor.
+  aStatus         String?
+  aUuid           String?
+  anObjectId      String?
+  aFloat          Float?
+  aChar           String?
+  aLetter         String?
+  aDate           DateTime?
+  aDecimal        Decimal?
   tags            AdversarialTag[]
   categories      AdversarialCategory[]
   parent          AdversarialParent?             @relation("Parent")

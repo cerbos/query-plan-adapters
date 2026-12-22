@@ -1,7 +1,7 @@
 import type { PlanExpressionOperand, Value } from "@cerbos/core";
 import { and, getTableName, or, sql } from "drizzle-orm";
 import { columnTable, dataTypeOf, not } from "./compat";
-import type { AnyColumn, SQL } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 
 import { UnsupportedQueryPlanError } from "./errors";
 import {
@@ -18,6 +18,7 @@ import {
   assertNotPastToMany,
   buildColumnExpression,
   columnForOperand,
+  columnOfMapping,
   getMappingEntry,
   isColumn,
   isMappingConfig,
@@ -53,7 +54,7 @@ import type { StringMatchOperator } from "./predicates";
 import { compileRegex } from "./regex";
 import { shiftRanges } from "./rewrite";
 import { relationAlias, wrapCombinedRelations, wrapRelationChain, wrapWithRelations } from "./relations";
-import type { BaseMapperEntry, BuildFilterOptions, ResolvedMapper } from "./types";
+import type { BuildFilterOptions, ResolvedMapper } from "./types";
 import { ARITHMETIC_OPERATORS } from "./arithmetic";
 import { isCelIntExpression, resolveScalarOperand } from "./values";
 import { isBoolean, isFunction, isNumber, isString, pair, typeofValue } from "./narrowing";
@@ -270,9 +271,6 @@ const isCompositeValue = (value: Value): value is Value[] | { [key: string]: Val
   value !== null && typeof value === "object";
 
 /** The column a mapping entry reads, if it reads one. */
-const columnOfMapping = (mapping: BaseMapperEntry): AnyColumn | undefined =>
-  isMappingConfig(mapping) ? mapping.column : isColumn(mapping) ? mapping : undefined;
-
 /**
  * `x in [e1, e2, …]` where the list is built at evaluation — a constructor whose elements are not
  * all constants. CEL builds the whole list first, so any element that is a missing attribute (a
@@ -774,9 +772,10 @@ export const buildFilterFromExpression = (
   // to-one hop must require that hop, or `!R.attr.parent.aBool` returns every parentless row
   // (cerbos/query-plan-adapters#375).
   if (isNameOperand(expression)) {
-    // A column of another type in boolean position is a CEL type error, a denial either way.
+    // A column of another type in boolean position is a CEL type error: UNKNOWN, so neither a NOT
+    // nor a ternary's else guard over it turns it TRUE.
     if (NON_BOOLEAN_DATA_TYPES.has(dataTypeOf(columnForOperand(expression, mapper)) ?? "")) {
-      return constantCondition(false);
+      return UNKNOWN_CONDITION;
     }
 
     const resolved = resolveFieldReference(expression.name, mapper);

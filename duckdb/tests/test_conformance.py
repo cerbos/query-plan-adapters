@@ -169,6 +169,18 @@ def _to_one(join: Join, prefix: str) -> dict[str, Entry]:
 
 _ATTR = "request.resource.attr."
 
+#: The corpus attributes stored in typed columns: conformance/README.md, "Typed columns".
+TYPED_COLUMNS: dict[str, tuple[str, str]] = {
+    "aStatus": ("a_status", "a_status"),
+    "aUuid": ("a_uuid", "UUID"),
+    "anObjectId": ("an_object_id", "VARCHAR"),
+    "aFloat": ("a_float", "FLOAT"),
+    "aChar": ("a_char", "CHAR(5)"),
+    "aLetter": ("a_letter", "CHAR(1)"),
+    "aDate": ("a_date", "DATE"),
+    "aDecimal": ("a_decimal", "DECIMAL(12, 2)"),
+}
+
 MAPPER: dict[str, Entry] = {
     "request.resource.id": Entry("id", S),
     _ATTR + "aBool": Entry("a_bool", B, OMITTED),
@@ -226,6 +238,14 @@ MAPPER: dict[str, Entry] = {
     _ATTR + "categories.name": Entry(),
     **_to_one(PEER, _ATTR + "peer"),
     **_to_one(STEP_PARENT, _ATTR + "stepParent"),
+    _ATTR + "aStatus": Entry("a_status", S, OMITTED),
+    _ATTR + "aUuid": Entry("a_uuid", S, OMITTED),
+    _ATTR + "anObjectId": Entry("an_object_id", S, OMITTED),
+    _ATTR + "aFloat": Entry("a_float", ValueType.FLOAT, OMITTED),
+    _ATTR + "aChar": Entry("a_char", S, OMITTED),
+    _ATTR + "aLetter": Entry("a_letter", S, OMITTED),
+    _ATTR + "aDate": Entry("a_date", S, OMITTED),
+    _ATTR + "aDecimal": Entry("a_decimal", N, OMITTED),
 }
 
 
@@ -323,6 +343,17 @@ def _seed(con: duckdb.DuckDBPyConnection, naive: bool) -> None:
                     ],
                 )
     con.execute("ALTER TABLE adversarial_resource ADD COLUMN obj_a_string VARCHAR")
+    con.execute("CREATE TYPE a_status AS ENUM ('published', 'draft', 'archived')")
+    for column, sql_type in TYPED_COLUMNS.values():
+        con.execute(f"ALTER TABLE adversarial_resource ADD COLUMN {column} {sql_type}")
+    for seed in seeds:
+        typed = {a: c for a, (c, _) in TYPED_COLUMNS.items() if seed.get(a) is not None}
+        if typed:
+            assignments = ", ".join(f"{column} = ?" for column in typed.values())
+            con.execute(
+                f"UPDATE adversarial_resource SET {assignments} WHERE id = ?",
+                [*(seed[a] for a in typed), seed["id"]],
+            )
     for seed in seeds:
         if seed.get("peerSeedId"):
             con.execute(

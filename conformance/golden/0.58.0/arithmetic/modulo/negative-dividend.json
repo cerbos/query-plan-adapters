@@ -26,7 +26,8 @@
     "m1",
     "n1",
     "o2",
-    "o4"
+    "o4",
+    "t2"
   ],
   "degenerateReason": null,
   "id": "arithmetic/modulo/negative-dividend",

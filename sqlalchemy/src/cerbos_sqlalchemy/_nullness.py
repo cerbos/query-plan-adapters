@@ -17,6 +17,7 @@ from sqlalchemy.sql.elements import (
     BindParameter,
     BooleanClauseList,
     Case,
+    ClauseList,
     ColumnClause,
     False_,
     Grouping,
@@ -99,11 +100,60 @@ def _operand_never_null(expression: Any, known: tuple[Any, ...]) -> bool:
         )
     if isinstance(expression, BindParameter):
         return expression.callable is None and _plain(expression.value)
+    if isinstance(expression, ClauseList) and not isinstance(
+        expression, BooleanClauseList
+    ):
+        clauses = list(expression.clauses)
+        return bool(clauses) and all(_operand_never_null(c, known) for c in clauses)
     if isinstance(expression, ColumnClause):
         return getattr(expression, "nullable", None) is False or any(
             expression.compare(column) for column in known
         )
     return False
+
+
+def _reads(expression: Any, column: Any) -> bool:
+    if hasattr(column, "__clause_element__"):
+        column = column.__clause_element__()
+    while True:
+        if isinstance(expression, Grouping):
+            expression = expression.element
+        elif isinstance(expression, TypeCoerce):
+            expression = expression.clause
+        elif (
+            isinstance(expression, FunctionElement)
+            and expression.name.startswith("cerbos_exact")
+            and len(list(expression.clauses)) == 1
+        ):
+            (expression,) = expression.clauses
+        else:
+            return hasattr(expression, "compare") and expression.compare(column)
+
+
+def null_when_null(predicate: Any, column: Any) -> bool:
+    """Whether ``predicate`` is a plain ``column IN (...)`` over a non-empty list, which is
+    already SQL NULL whenever ``column`` is, so a ``CASE WHEN column IS NOT NULL`` guard around
+    it changes nothing but hides the column's index."""
+    while isinstance(predicate, Grouping):
+        predicate = predicate.element
+    if (
+        isinstance(predicate, FunctionElement)
+        and predicate.name == "cerbos_prefiltered"
+    ):
+        # (column IN (...) AND exact): the prefilter is NULL with the column too.
+        return null_when_null(list(predicate.clauses)[-1], column)
+    if not (
+        isinstance(predicate, BinaryExpression)
+        and predicate.operator is operators.in_op
+        and _reads(predicate.left, column)
+    ):
+        return False
+    members = predicate.right
+    while isinstance(members, Grouping):
+        members = members.element
+    if isinstance(members, BindParameter):
+        return bool(members.expanding and members.callable is None and members.value)
+    return len(getattr(members, "clauses", ())) > 0
 
 
 def never_null(expression: Any, known: tuple[Any, ...] = ()) -> bool:

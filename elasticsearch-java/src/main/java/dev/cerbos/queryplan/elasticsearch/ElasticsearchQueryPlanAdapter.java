@@ -39,9 +39,13 @@ public class ElasticsearchQueryPlanAdapter {
     /**
      * The CEL scalar type stored in a mapped Elasticsearch field. {@code INTEGER} is a number in an
      * {@code integer}, {@code short} or {@code byte} field: a constant outside the 32-bit range
-     * against it is refused, since Elasticsearch rejects the query.
+     * against it is refused, since Elasticsearch rejects the query. {@code FLOAT} is a number in a
+     * {@code float} field, which CEL reads as the double its shortest spelling names: a constant no
+     * float reads as is equal to nothing, and an ordering against one is refused. Leave a
+     * {@code half_float} or {@code scaled_float} field undeclared, since each rounds the query
+     * term its own way.
      */
-    public enum ScalarType { STRING, NUMBER, INTEGER, BOOLEAN, TIMESTAMP }
+    public enum ScalarType { STRING, NUMBER, INTEGER, FLOAT, BOOLEAN, TIMESTAMP }
 
     /**
      * What the caller declares about the index. Immutable; each {@code with…} method returns a new

@@ -57,6 +57,7 @@ module Cerbos
         when :number then number?(value)
         when :string then string?(value)
         when :boolean then boolean?(value)
+        when :object_id then value.is_a?(String) && Mapper::OBJECT_ID_HEX.match?(value)
         else true
         end
       end

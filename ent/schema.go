@@ -5,7 +5,10 @@ package cerbosent
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
+
+	"entgo.io/ent/dialect"
 
 	"github.com/cerbos/query-plan-adapters/ent/internal/queryplan"
 )
@@ -20,7 +23,8 @@ type Schema struct {
 
 // SchemaType is one ent type.
 type SchemaType struct {
-	// Columns maps each column to its ent field type name (field.Type.String()).
+	// Columns maps each column to its ent field type name (field.Type.String(), or "enum" and
+	// "uuid"), followed by "; " and the field's SchemaType as dialect=type pairs when it has one.
 	Columns map[string]string
 	// Fields maps each ent field name, the id's included, to its column.
 	Fields map[string]string
@@ -190,8 +194,9 @@ func (s *Schema) elementFields(typ *SchemaType, depth int) map[string]Entry {
 	collections := map[*SchemaEdge]*Entry{}
 	for spelling, named := range namesOf(typ) {
 		if named.edge == nil {
-			e, _ := column(typ, SchemaEntry{Column: named.column})
-			fields[spelling] = e
+			if e, err := column(typ, SchemaEntry{Column: named.column}); err == nil {
+				fields[spelling] = e
+			}
 			continue
 		}
 		if named.edge.Unique || depth == 0 {
@@ -386,7 +391,15 @@ func column(typ *SchemaType, entry SchemaEntry) (Entry, error) {
 	}
 	valueType := entry.ValueType
 	if valueType == ValueDefault {
-		valueType = valueTypeOf(fieldType)
+		inferred, ok := valueTypeOf(fieldType)
+		if !ok {
+			return Entry{}, fmt.Errorf(
+				"column %s.%s is %s, which the adapter cannot compare exactly as CEL does; "+
+					"declare its ValueType in an override if the application sends it as that type",
+				typ.Name, entry.Column, fieldType,
+			)
+		}
+		valueType = inferred
 	}
 	return Entry{
 		Column: entry.Column, ValueType: valueType, NullConvention: entry.NullConvention,
@@ -394,21 +407,86 @@ func column(typ *SchemaType, entry SchemaEntry) (Entry, error) {
 	}, nil
 }
 
-// valueTypeOf reads a ValueType from an ent field type name. A type with no CEL counterpart the
-// translator handles, such as JSON, bytes or a UUID, stays undeclared.
-func valueTypeOf(fieldType string) queryplan.ValueType {
-	switch fieldType {
+var (
+	stringStorage  = regexp.MustCompile(`^(varchar|character varying|text|tinytext|mediumtext|longtext)(\(\d+\))?$`)
+	charStorage    = regexp.MustCompile(`^(char|character|bpchar)(\(\d+\))?$`)
+	intStorage     = regexp.MustCompile(`^(tinyint|smallint|mediumint|int|integer|bigint|int2|int4|int8)(\(\d+\))?( unsigned)?$`)
+	decimalStorage = regexp.MustCompile(`^(numeric|decimal)(\(\d+(, ?\d+)?\))?$`)
+	uuidStorage    = regexp.MustCompile(`^(uuid|char\(36\)|varchar\(36\)|character\(36\)|character varying\(36\))$`)
+)
+
+// valueTypeOf reads a ValueType from a Columns type name, reporting false for a type the adapter
+// does not compare exactly: bytes, JSON, field.Other, and a SchemaType that changes what the
+// column holds, such as numeric, real or date.
+func valueTypeOf(fieldType string) (queryplan.ValueType, bool) {
+	base, overrides, _ := strings.Cut(fieldType, "; ")
+	var valueType queryplan.ValueType
+	switch base {
 	case "bool":
-		return ValueBool
+		valueType = ValueBool
 	case "time.Time":
-		return ValueTimestamp
+		valueType = ValueTimestamp
 	case "string":
-		return ValueString
+		valueType = ValueString
+	case "enum":
+		valueType = ValueEnum
+	case "uuid":
+		valueType = ValueUUID
 	case "int", "int8", "int16", "int32", "int64",
 		"uint", "uint8", "uint16", "uint32", "uint64",
-		"float32", "float64":
-		return ValueNumber
+		"float64":
+		valueType = ValueNumber
+	case "float32":
+		valueType = ValueFloat
 	default:
-		return ValueDefault
+		return ValueDefault, false
 	}
+	if overrides == "" {
+		return valueType, true
+	}
+	var stored queryplan.ValueType
+	for i, pair := range strings.Split(overrides, ", ") {
+		d, schemaType, _ := strings.Cut(pair, "=")
+		t, ok := storedAs(valueType, d, strings.ToLower(strings.TrimSpace(schemaType)))
+		if !ok || (i > 0 && t != stored) {
+			return ValueDefault, false
+		}
+		stored = t
+	}
+	return stored, true
+}
+
+// storedAs is the ValueType of a column of valueType whose dialect d stores it as schemaType.
+func storedAs(valueType queryplan.ValueType, d, schemaType string) (queryplan.ValueType, bool) {
+	switch valueType {
+	case ValueEnum:
+		return ValueEnum, true
+	case ValueString:
+		switch {
+		case stringStorage.MatchString(schemaType):
+			return ValueString, true
+		case charStorage.MatchString(schemaType):
+			return ValueChar, true
+		case schemaType == "uuid":
+			return ValueUUID, true
+		}
+	case ValueUUID:
+		return ValueUUID, uuidStorage.MatchString(schemaType)
+	case ValueNumber:
+		return ValueNumber, intStorage.MatchString(schemaType) || decimalStorage.MatchString(schemaType) ||
+			schemaType == "double precision" || schemaType == "double"
+	case ValueFloat:
+		return ValueFloat, schemaType == "real" || (d == dialect.MySQL && schemaType == "float")
+	case ValueBool:
+		return ValueBool, schemaType == "boolean" || schemaType == "bool" || (d == dialect.MySQL && schemaType == "tinyint(1)")
+	case ValueTimestamp:
+		switch d {
+		case dialect.Postgres:
+			return ValueTimestamp, strings.HasPrefix(schemaType, "timestamptz") || strings.HasPrefix(schemaType, "timestamp with time zone")
+		case dialect.MySQL:
+			return ValueTimestamp, strings.HasPrefix(schemaType, "datetime")
+		}
+	default:
+	}
+	return ValueDefault, false
 }

@@ -1,8 +1,21 @@
 {
   "adapter": "exposed",
   "lacks": {
-    "null-list": {"reason": "The harness stores aNumberList as adversarial_number_list rows, one per element, so a null list and [] are both zero rows: a row sent to the PDP as null cannot be stored."},
-    "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored.", "stores": ["postgres"]}
+    "null-list": {
+      "reason": "The harness stores aNumberList as adversarial_number_list rows, one per element, so a null list and [] are both zero rows: a row sent to the PDP as null cannot be stored."
+    },
+    "nul-in-string": {
+      "reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored.",
+      "stores": [
+        "postgres"
+      ]
+    },
+    "padded-char": {
+      "reason": "MySQL strips a CHAR value's trailing spaces on read, so it cannot hold t2's \"ab   \".",
+      "stores": [
+        "mysql"
+      ]
+    }
   },
   "cases": {
     "arithmetic/add/int-plus-size": {
@@ -203,6 +216,146 @@
     "collection/map/negated-list-equality-missing-field": {
       "status": "unsupported",
       "reason": "Direct comparison of map(...) to a value is not supported (operator: eq). Wrap the map() expression in hasIntersection(map(...), [...]) instead."
+    },
+    "column/ends-with/char-padded": {
+      "status": "unsupported",
+      "reason": "A CHAR(n) column is refused: the store ignores trailing spaces when it compares, and whether a driver returns the padding differs by store, so no comparison over one is exact."
+    },
+    "column/equals/char": {
+      "status": "unsupported",
+      "reason": "A CHAR(n) column is refused: the store ignores trailing spaces when it compares, and whether a driver returns the padding differs by store, so no comparison over one is exact."
+    },
+    "column/equals/char-case-sensitive": {
+      "status": "unsupported",
+      "reason": "A CHAR(n) column is refused: the store ignores trailing spaces when it compares, and whether a driver returns the padding differs by store, so no comparison over one is exact."
+    },
+    "column/equals/char-with-padding": {
+      "status": "unsupported",
+      "reason": "A CHAR(n) column is refused: the store ignores trailing spaces when it compares, and whether a driver returns the padding differs by store, so no comparison over one is exact."
+    },
+    "column/equals/char-without-padding": {
+      "status": "unsupported",
+      "reason": "A CHAR(n) column is refused: the store ignores trailing spaces when it compares, and whether a driver returns the padding differs by store, so no comparison over one is exact."
+    },
+    "column/equals/date": {
+      "status": "unsupported",
+      "reason": "A date column has no CEL reading this adapter translates: the store parses a string constant (\"2024-1-5\") where CEL compares the YYYY-MM-DD string, so a comparison over one is refused."
+    },
+    "column/equals/date-as-timestamp": {
+      "status": "unsupported",
+      "reason": "A date column has no CEL reading this adapter translates: the store parses a string constant (\"2024-1-5\") where CEL compares the YYYY-MM-DD string, so a comparison over one is refused."
+    },
+    "column/equals/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A date column has no CEL reading this adapter translates: the store parses a string constant (\"2024-1-5\") where CEL compares the YYYY-MM-DD string, so a comparison over one is refused."
+    },
+    "column/equals/enum": {
+      "status": "unsupported",
+      "reason": "An enumeration column has no CEL reading: the application may send the member's name or its database value, and a native enum orders by declaration, so a comparison over one is refused."
+    },
+    "column/equals/enum-case": {
+      "status": "unsupported",
+      "reason": "An enumeration column has no CEL reading: the application may send the member's name or its database value, and a native enum orders by declaration, so a comparison over one is refused."
+    },
+    "column/equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not."
+    },
+    "column/equals/float-widened-constant": {
+      "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not.",
+      "status": "unsupported"
+    },
+    "column/equals/uuid": {
+      "status": "unsupported",
+      "reason": "A UUID column has no CEL reading this adapter translates: the store parses a string constant and ignores its case where CEL compares the canonical lower-case string, so a comparison over one is refused."
+    },
+    "column/equals/uuid-upper-case": {
+      "status": "unsupported",
+      "reason": "A UUID column has no CEL reading this adapter translates: the store parses a string constant and ignores its case where CEL compares the canonical lower-case string, so a comparison over one is refused."
+    },
+    "column/greater-or-equal/float-widened-constant": {
+      "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not.",
+      "status": "unsupported"
+    },
+    "column/greater-than/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A date column has no CEL reading this adapter translates: the store parses a string constant (\"2024-1-5\") where CEL compares the YYYY-MM-DD string, so a comparison over one is refused."
+    },
+    "column/greater-than/float-inexact": {
+      "status": "unsupported",
+      "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not."
+    },
+    "column/in/enum": {
+      "status": "unsupported",
+      "reason": "An enumeration column has no CEL reading: the application may send the member's name or its database value, and a native enum orders by declaration, so a comparison over one is refused."
+    },
+    "column/in/enum-negated": {
+      "status": "unsupported",
+      "reason": "An enumeration column has no CEL reading: the application may send the member's name or its database value, and a native enum orders by declaration, so a comparison over one is refused."
+    },
+    "column/in/float-inexact-negated": {
+      "status": "unsupported",
+      "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not."
+    },
+    "column/in/uuid-negated": {
+      "status": "unsupported",
+      "reason": "A UUID column has no CEL reading this adapter translates: the store parses a string constant and ignores its case where CEL compares the canonical lower-case string, so a comparison over one is refused."
+    },
+    "column/less-or-equal/float-inexact": {
+      "status": "unsupported",
+      "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not."
+    },
+    "column/less-than/date": {
+      "status": "unsupported",
+      "reason": "A date column has no CEL reading this adapter translates: the store parses a string constant (\"2024-1-5\") where CEL compares the YYYY-MM-DD string, so a comparison over one is refused."
+    },
+    "column/less-than/enum-declaration-order": {
+      "status": "unsupported",
+      "reason": "An enumeration column has no CEL reading: the application may send the member's name or its database value, and a native enum orders by declaration, so a comparison over one is refused."
+    },
+    "column/less-than/uuid-upper-case": {
+      "status": "unsupported",
+      "reason": "A UUID column has no CEL reading this adapter translates: the store parses a string constant and ignores its case where CEL compares the canonical lower-case string, so a comparison over one is refused."
+    },
+    "column/not-equals/char-without-padding": {
+      "status": "unsupported",
+      "reason": "A CHAR(n) column is refused: the store ignores trailing spaces when it compares, and whether a driver returns the padding differs by store, so no comparison over one is exact."
+    },
+    "column/not-equals/date-non-canonical": {
+      "status": "unsupported",
+      "reason": "A date column has no CEL reading this adapter translates: the store parses a string constant (\"2024-1-5\") where CEL compares the YYYY-MM-DD string, so a comparison over one is refused."
+    },
+    "column/not-equals/enum": {
+      "status": "unsupported",
+      "reason": "An enumeration column has no CEL reading: the application may send the member's name or its database value, and a native enum orders by declaration, so a comparison over one is refused."
+    },
+    "column/not-equals/enum-value-outside-type": {
+      "status": "unsupported",
+      "reason": "An enumeration column has no CEL reading: the application may send the member's name or its database value, and a native enum orders by declaration, so a comparison over one is refused."
+    },
+    "column/not-equals/float-inexact": {
+      "status": "unsupported",
+      "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not."
+    },
+    "column/not-equals/float-to-double-field": {
+      "status": "unsupported",
+      "reason": "A single-precision column reaches the PDP as the shortest decimal of its value (0.1) or as the widened double, so it is compared only with constants a float holds exactly; 0.1, 0.2 and a double column are not."
+    },
+    "column/not-equals/uuid": {
+      "status": "unsupported",
+      "reason": "A UUID column has no CEL reading this adapter translates: the store parses a string constant and ignores its case where CEL compares the canonical lower-case string, so a comparison over one is refused."
+    },
+    "column/not-equals/uuid-principal-id": {
+      "status": "unsupported",
+      "reason": "A UUID column has no CEL reading this adapter translates: the store parses a string constant and ignores its case where CEL compares the canonical lower-case string, so a comparison over one is refused."
+    },
+    "column/size/char-padded": {
+      "status": "unsupported",
+      "reason": "A CHAR(n) column is refused: the store ignores trailing spaces when it compares, and whether a driver returns the padding differs by store, so no comparison over one is exact."
+    },
+    "column/starts-with/date": {
+      "status": "unsupported",
+      "reason": "A date column has no CEL reading this adapter translates: the store parses a string constant (\"2024-1-5\") where CEL compares the YYYY-MM-DD string, so a comparison over one is refused."
     },
     "comparison/equals/bool-equals-equality-result": {
       "status": "unsupported",

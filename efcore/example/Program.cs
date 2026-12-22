@@ -45,7 +45,11 @@ using (var seed = new DemoContext(dbOptions))
 var attributes = new AttributeMap<Document>()
     .Field("request.resource.attr.ownerId", d => d.OwnerId)
     .Field("request.resource.attr.public", d => d.IsPublic);
-var adapterOptions = new QueryPlanOptions<Document>(DatabaseProvider.Sqlite, attributes);
+QueryPlanOptions<Document> adapterOptions;
+using (var context = new DemoContext(dbOptions))
+{
+    adapterOptions = new QueryPlanOptions<Document>(DatabaseProvider.Sqlite, context.Model, attributes);
+}
 
 var client = CerbosClientBuilder.ForTarget("http://" + cerbosHost).WithPlaintext().Build();
 

@@ -1,5 +1,6 @@
 package dev.cerbos.queryplan.exposed.sql
 
+import org.jetbrains.exposed.v1.core.CharacterColumnType
 import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.ExpressionWithColumnType
 import org.jetbrains.exposed.v1.core.IColumnType
@@ -41,7 +42,7 @@ internal class ExactString<T>(
         /** [expression] for [operator], when it is a string; any other expression as it is. */
         fun <T> of(expression: Expression<T>, operator: String): Expression<T> {
             val typed = expression as? ExpressionWithColumnType<T> ?: return expression
-            if (typed is ExactString<*> || typed.columnType !is StringColumnType) return expression
+            if (typed is ExactString<*> || (typed.columnType !is StringColumnType && typed.columnType !is CharacterColumnType)) return expression
             return ExactString(typed, operator in ORDERINGS, typed.columnType)
         }
 
