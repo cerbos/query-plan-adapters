@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.5.0
+
 - Added `ValueUUID`, `ValueEnum`, `ValueChar`, `ValueDate` and `ValueFloat`. A comparison on a
   `uuid`, `date` or native enum column failed the query with `operator does not exist: uuid =
   text`, and so did a principal id that is not a UUID, such as a service account name. Declared,

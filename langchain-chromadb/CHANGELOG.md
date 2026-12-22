@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.5.0
+
 - **Breaking:** `queryPlanToChromaDB` now throws `TypeError` for a non-boolean `allowPostFilter`, even on unconditional plans.
 
 ## v0.4.1

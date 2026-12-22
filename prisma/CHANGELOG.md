@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v8.0.0
+
 - **Breaking:** `queryPlanToPrisma` now throws `TypeError` for a call-level `nullAttributeRepresentation` other than `"omitted"` or `"explicit"`, even on unconditional plans.
 
 - Fixed: with `datamodel`, an enum field was left unmapped, so its filter named the attribute's path and Prisma rejected the query. It now maps to its column, and a literal outside the enum's members is settled as matching no row instead of bound. An enum column is translated only in `==`, `!=` and `in` against literals; anything else is refused with `UnsupportedQueryPlanError`.
