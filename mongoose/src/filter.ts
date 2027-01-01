@@ -423,6 +423,9 @@ const holdsNullLiteral = (operand: PlanExpressionOperand): boolean =>
     ? carriesNullOperand(operand.value)
     : isExpression(operand) && operand.operands.some(holdsNullLiteral);
 
+/** The operators `listInBooleanPosition` answers. */
+const LIST_VALUED_OPERATORS = new Set(["filter", "map", "except", "intersect"]);
+
 /** A list where CEL needs a boolean: a runtime type error at the root, refused inside a macro. */
 function listInBooleanPosition(expression: PlanExpression, ctx: TranslateContext): MongooseFilter {
   if (ctx.scope.kind === "collection") {
@@ -597,6 +600,12 @@ const translateNot = (
       getOperandAt(operand.operands, 0, "not operator requires at least one operand"),
       ctx,
     );
+  }
+
+  // A list where CEL needs a boolean is an error under either polarity, which a `$nor` over the
+  // positive filter's `false` would turn into a match.
+  if (isExpression(operand) && LIST_VALUED_OPERATORS.has(operand.operator)) {
+    return buildFilter(operand, ctx);
   }
 
   if (isExpression(operand)) {

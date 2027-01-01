@@ -47,9 +47,10 @@ function setFunction(
   const firstValues = literalValues(first);
   const secondValues = literalValues(second);
 
-  if (firstValues === undefined && secondValues === undefined) return listFunction(called, first, second);
-
-  if (firstValues !== undefined && secondValues !== undefined) return undefined;
+  // A constant that is not a list has no overload, and two constants fold in the planner.
+  if ((firstValues === undefined) === (secondValues === undefined)) {
+    return "value" in first || "value" in second ? undefined : listFunction(called, first, second);
+  }
 
   const flipped = firstValues !== undefined;
   const list = flipped ? second : first;
