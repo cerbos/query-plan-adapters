@@ -254,17 +254,9 @@
       "status": "unsupported",
       "reason": "Request.resource.attr.aString inside a lambda over request.resource.attr.tags: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
     },
-    "collection/except/as-lambda-body": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
     "collection/except/equals-list-literal": {
       "status": "unsupported",
       "reason": "The prisma adapter refuses this planner shape at its existing lowering boundary: Second operand of except must be a lambda expression."
-    },
-    "collection/except/negated-as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
     "collection/except/variable-list-over-empty-list": {
       "status": "unsupported",
@@ -831,14 +823,6 @@
     "principal/exists-one/string-method-beside-resource-attribute": {
       "status": "unsupported",
       "reason": "Exists_one over a literal collection value is not supported. Only exists() and all() can be folded into a flat filter."
-    },
-    "principal/filter/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped filter() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "principal/map/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped map() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
     "principal/map/membership-in-mapped-list": {
       "status": "unsupported",
