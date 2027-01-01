@@ -1,6 +1,5 @@
 package dev.cerbos.queryplan.exposed
 
-import dev.cerbos.queryplan.exposed.sql.IeeeDoubleCast
 import org.jetbrains.exposed.v1.core.CustomFunction
 import org.jetbrains.exposed.v1.core.CustomOperator
 import org.jetbrains.exposed.v1.core.DoubleColumnType

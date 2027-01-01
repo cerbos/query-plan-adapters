@@ -982,18 +982,18 @@ internal class ComparisonTranslator(private val translation: Translation) {
     }
 
     /** Two constant instants, decided here. */
-    private fun constantInstantComparison(operator: String, left: Instant, right: Instant): Op<Boolean> {
-        val comparison = left.compareTo(right)
-        val result = when (operator) {
-            "eq" -> comparison == 0
-            "ne" -> comparison != 0
-            "lt" -> comparison < 0
-            "gt" -> comparison > 0
-            "le" -> comparison <= 0
-            "ge" -> comparison >= 0
-            else -> throw Refusals.internal("Unsupported constant timestamp comparison operator: $operator")
-        }
-        return if (result) Op.TRUE else Op.FALSE
+    private fun constantInstantComparison(operator: String, left: Instant, right: Instant): Op<Boolean> =
+        if (holds(operator, left.compareTo(right))) Op.TRUE else Op.FALSE
+
+    /** Whether [operator] holds of two values whose `compareTo` gave [comparison]. */
+    private fun holds(operator: String, comparison: Int): Boolean = when (operator) {
+        "eq" -> comparison == 0
+        "ne" -> comparison != 0
+        "lt" -> comparison < 0
+        "gt" -> comparison > 0
+        "le" -> comparison <= 0
+        "ge" -> comparison >= 0
+        else -> throw Refusals.internal("Unsupported constant comparison operator: $operator")
     }
 
     /**
@@ -1124,36 +1124,26 @@ internal class ComparisonTranslator(private val translation: Translation) {
      * constant orders false as in CEL.
      */
     fun constantComparison(operator: String, left: Any?, right: Any?): Op<Boolean> {
-        val result: Boolean = if (operator == "eq" || operator == "ne") {
-            val equal = if (left is Number && right is Number) {
-                left.toDouble() == right.toDouble()
-            } else {
-                left == right
+        val result = when {
+            left is Number && right is Number -> {
+                val l = left.toDouble()
+                val r = right.toDouble()
+                when (operator) {
+                    "eq" -> l == r
+                    "ne" -> l != r
+                    "lt" -> l < r
+                    "gt" -> l > r
+                    "le" -> l <= r
+                    "ge" -> l >= r
+                    else -> throw Refusals.internal("Unsupported constant comparison operator: $operator")
+                }
             }
-            (operator == "eq") == equal
-        } else if (left is Number && right is Number) {
-            val l = left.toDouble()
-            val r = right.toDouble()
-            when (operator) {
-                "lt" -> l < r
-                "gt" -> l > r
-                "le" -> l <= r
-                "ge" -> l >= r
-                else -> throw Refusals.internal("Unsupported constant comparison operator: $operator")
-            }
-        } else if (left is String && right is String) {
-            val comparison = left.compareTo(right)
-            when (operator) {
-                "lt" -> comparison < 0
-                "gt" -> comparison > 0
-                "le" -> comparison <= 0
-                "ge" -> comparison >= 0
-                else -> throw Refusals.internal("Unsupported constant comparison operator: $operator")
-            }
-        } else {
+            operator == "eq" -> left == right
+            operator == "ne" -> left != right
+            left is String && right is String -> holds(operator, left.compareTo(right))
             // Ordering two booleans, or a string against a number, has no CEL overload: the
             // planner would have rejected the policy.
-            throw Refusals.malformed(
+            else -> throw Refusals.malformed(
                 "Cannot order constant operands of $operator: " +
                     "${PlanValues.typeName(left)} vs ${PlanValues.typeName(right)}",
             )
@@ -1169,15 +1159,9 @@ internal class ComparisonTranslator(private val translation: Translation) {
     fun compare(operator: String, left: Expression<*>, right: Expression<*>): Op<Boolean> =
         compareRaw(operator, ExactString.of(left, operator), ExactString.of(right, operator))
 
-    private fun compareRaw(operator: String, left: Expression<*>, right: Expression<*>): Op<Boolean> = when (operator) {
-        "eq" -> EqOp(left, right)
-        "ne" -> NeqOp(left, right)
-        "lt" -> LessOp(left, right)
-        "gt" -> GreaterOp(left, right)
-        "le" -> LessEqOp(left, right)
-        "ge" -> GreaterEqOp(left, right)
-        else -> throw Refusals.internal("Unsupported expression comparison operator: $operator")
-    }
+    private fun compareRaw(operator: String, left: Expression<*>, right: Expression<*>): Op<Boolean> =
+        comparisonOp(operator, left, right)
+            ?: throw Refusals.internal("Unsupported expression comparison operator: $operator")
 
     /**
      * Compares two mapped columns directly, or pattern-matches one against another. Operand source
@@ -1259,6 +1243,17 @@ internal class ComparisonTranslator(private val translation: Translation) {
         val COMPARISON_OPERATORS: Set<String> = setOf("eq", "ne", "lt", "le", "gt", "ge")
         private val ORDERING_OPERATORS: Set<String> = setOf("lt", "le", "gt", "ge")
         val STRING_MATCH_OPERATORS: Set<String> = setOf("contains", "startsWith", "endsWith")
+
+        /** The SQL comparison [operator] names, or `null` when it names none. */
+        fun comparisonOp(operator: String, left: Expression<*>, right: Expression<*>): Op<Boolean>? = when (operator) {
+            "eq" -> EqOp(left, right)
+            "ne" -> NeqOp(left, right)
+            "lt" -> LessOp(left, right)
+            "gt" -> GreaterOp(left, right)
+            "le" -> LessEqOp(left, right)
+            "ge" -> GreaterEqOp(left, right)
+            else -> null
+        }
 
         /** CEL's supported instant range: year 1 through year 9999, inclusive. */
         private val MIN_CEL_INSTANT: Instant = Instant.parse("0001-01-01T00:00:00Z")

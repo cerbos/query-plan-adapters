@@ -10,12 +10,8 @@ import org.jetbrains.exposed.v1.core.Alias
 import org.jetbrains.exposed.v1.core.Coalesce
 import org.jetbrains.exposed.v1.core.EqOp
 import org.jetbrains.exposed.v1.core.Expression
-import org.jetbrains.exposed.v1.core.GreaterEqOp
-import org.jetbrains.exposed.v1.core.GreaterOp
 import org.jetbrains.exposed.v1.core.IntegerColumnType
 import org.jetbrains.exposed.v1.core.IsNullOp
-import org.jetbrains.exposed.v1.core.LessEqOp
-import org.jetbrains.exposed.v1.core.LessOp
 import org.jetbrains.exposed.v1.core.Max
 import org.jetbrains.exposed.v1.core.NeqOp
 import org.jetbrains.exposed.v1.core.Op
@@ -203,18 +199,9 @@ internal class SizeTranslator(private val translation: Translation) {
     )
 
     /** A count or a length against the plan's own constant, bound by the VALUE's type. */
-    private fun compare(size: Expression<*>, comparison: Threshold): Op<Boolean> {
-        val constant = Params.of(comparison.value)
-        return when (comparison.operator) {
-            "eq" -> EqOp(size, constant)
-            "ne" -> NeqOp(size, constant)
-            "lt" -> LessOp(size, constant)
-            "le" -> LessEqOp(size, constant)
-            "gt" -> GreaterOp(size, constant)
-            "ge" -> GreaterEqOp(size, constant)
-            else -> throw Refusals.malformed("Unsupported size comparison operator: ${comparison.operator}")
-        }
-    }
+    private fun compare(size: Expression<*>, comparison: Threshold): Op<Boolean> =
+        ComparisonTranslator.comparisonOp(comparison.operator, size, Params.of(comparison.value))
+            ?: throw Refusals.malformed("Unsupported size comparison operator: ${comparison.operator}")
 
     /**
      * What `size()` is applied to. `except()` is called out rather than falling into the generic

@@ -86,32 +86,10 @@ internal class RegexTranslator(private val translation: Translation) {
         if (parts.any(::containsAnchor)) throw unsupported(pattern, "an anchor inside the pattern")
         trimUnanchoredEnds(parts, start, end)
 
-        // ^.{n,m}$ and ^.{n,}$: a length in code points, on one line.
-        val run = parts.singleOrNull()
-        if (start && end && run is Node.Rep && run.node is Node.Dot && run.min > 1) {
-            val length = CountChars(column)
-            val bounds = listOfNotNull(
-                GreaterEqOp(length, intParam(run.min)),
-                if (run.max >= 0) LessEqOp(length, intParam(run.max)) else null,
-            )
-            return TriLogic.and(TriLogic.and(bounds), TriLogic.not(holdsNewline(column)))
-        }
-
-        // ^[set]*$ and ^[set]+$: every character is a member.
-        val only = parts.singleOrNull()
-        if (start && end && only is Node.Rep && only.max < 0 && only.node is Node.Cls && only.min <= 1) {
-            var rest: Expression<*> = column
-            for (member in only.node.members) {
-                rest = CustomFunction<String>(
-                    "REPLACE",
-                    TextColumnType(),
-                    rest,
-                    ExactString.param(String(Character.toChars(member))),
-                    ExactString.param(""),
-                )
-            }
-            val onlyMembers = EqOp(rest, ExactString.param(""))
-            return if (only.min == 0) onlyMembers else TriLogic.and(onlyMembers, NeqOp(column, ExactString.param("")))
+        val run = parts.singleOrNull() as? Node.Rep
+        if (start && end && run != null) {
+            if (run.node is Node.Dot && run.min > 1) return codePointLength(column, run)
+            if (run.max < 0 && run.node is Node.Cls && run.min <= 1) return onlyMembers(column, run.node, run.min)
         }
 
         // Finite segments separated by .* / .+ wildcards.
@@ -135,8 +113,43 @@ internal class RegexTranslator(private val translation: Translation) {
             if (start && end) return TriLogic.or(strings.map { EqOp(column, ExactString.param(it)) })
             return TriLogic.or(strings.map { literalLike(column, it, leadingWildcard = !start, trailingWildcard = !end) })
         }
-
         if (!start || !end) throw unsupported(pattern, "an unanchored .* or .+")
+        return wildcardMatch(column, segments, wildcards, pattern)
+    }
+
+    /** `^.{n,m}$` and `^.{n,}$`: a length in code points, on one line. */
+    private fun codePointLength(column: Expression<*>, run: Node.Rep): Op<Boolean> {
+        val length = CountChars(column)
+        val bounds = listOfNotNull(
+            GreaterEqOp(length, intParam(run.min)),
+            if (run.max >= 0) LessEqOp(length, intParam(run.max)) else null,
+        )
+        return TriLogic.and(TriLogic.and(bounds), TriLogic.not(holdsNewline(column)))
+    }
+
+    /** `^[set]*$` and `^[set]+$`: every character is a member, so removing the members leaves nothing. */
+    private fun onlyMembers(column: Expression<*>, set: Node.Cls, min: Int): Op<Boolean> {
+        var rest: Expression<*> = column
+        for (member in set.members) {
+            rest = CustomFunction<String>(
+                "REPLACE",
+                TextColumnType(),
+                rest,
+                ExactString.param(String(Character.toChars(member))),
+                ExactString.param(""),
+            )
+        }
+        val onlyMembers = EqOp(rest, ExactString.param(""))
+        return if (min == 0) onlyMembers else TriLogic.and(onlyMembers, NeqOp(column, ExactString.param("")))
+    }
+
+    /** Anchored finite [segments] with a `.*` or `.+` between each pair, as one LIKE per combination. */
+    private fun wildcardMatch(
+        column: Expression<*>,
+        segments: List<Set<String>>,
+        wildcards: List<String>,
+        pattern: String,
+    ): Op<Boolean> {
         var likePatterns = listOf("")
         segments.forEachIndexed { index, strings ->
             val next = mutableListOf<String>()
