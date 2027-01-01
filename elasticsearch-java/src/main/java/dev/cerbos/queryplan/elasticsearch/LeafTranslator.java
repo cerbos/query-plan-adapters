@@ -45,6 +45,9 @@ final class LeafTranslator {
     private static final Set<String> SCALAR_OPERAND_OPERATORS = Set.of(
             "eq", "ne", "lt", "gt", "le", "ge", "contains", "startsWith", "endsWith", "matches");
 
+    /** The operators CEL answers over a null value: {@code null != "x"} is true. */
+    private static final Set<String> EQUALITY_FAMILY = Set.of("eq", "ne", "in");
+
     private static final Set<String> STRING_OPERATORS =
             Set.of("contains", "startsWith", "endsWith", "matches");
 
@@ -74,7 +77,6 @@ final class LeafTranslator {
 
     Map<String, Object> applyResolvedLeaf(
             String operator, List<Operand> operands, Scope scope, Polarity polarity) {
-        boolean whenTrue = polarity.holds();
         if (operands.size() != 2) {
             throw malformed(operator + " requires exactly 2 operands, got " + operands.size());
         }
@@ -82,10 +84,32 @@ final class LeafTranslator {
         if (rewritten != null) {
             return rewritten;
         }
+        boolean nullable = EQUALITY_FAMILY.contains(operator) && operands.stream().anyMatch(operand ->
+                operand.getNodeCase() == Operand.NodeCase.VARIABLE
+                        && options.explicitNullAttributes().contains(operand.getVariable()));
+        return fieldLeaf(operator, operands, scope, polarity, nullable);
+    }
+
+    /**
+     * One field against one literal. {@code nullable} says the field is an attribute sent as an
+     * explicit null, read bare by {@code eq}, {@code ne} or {@code in}: CEL compares that null as
+     * a value, so a document without the field is one whose attribute is null. Everywhere else a
+     * document without the field is an error, which denies under both polarities.
+     */
+    private Map<String, Object> fieldLeaf(
+            String operator, List<Operand> operands, Scope scope, Polarity polarity, boolean nullable) {
+        boolean whenTrue = polarity.holds();
         Comparison comparison = resolveComparison(operands.get(0), operands.get(1));
+        boolean variableFirst = comparison.variableFirst();
+        if (nullable && (!(scope instanceof Scope.Root) || PlanWalker.selectsBelowAnAttribute(comparison.variable())
+                || ("in".equals(operator) && !variableFirst)
+                || EQUALITY_FAMILY.stream().anyMatch(options.operatorOverrides()::containsKey))) {
+            // Below another attribute a missing parent is an error, not a null; an override's
+            // clause is the caller's, and may or may not match a document without the field.
+            throw unsafeExplicitNullComparison();
+        }
         String field = scope.field(comparison.variable());
         Object value = comparison.value();
-        boolean variableFirst = comparison.variableFirst();
 
         if (!variableFirst && LITERAL_HAYSTACK_OPERATORS.contains(operator)
                 && value instanceof String haystack) {
@@ -111,11 +135,14 @@ final class LeafTranslator {
             throw unsupported(normalizedOperator + " reads the collection '" + field + "' as a scalar: a "
                     + "term or range query matches any element, where CEL compares the whole list");
         }
+        // Where the comparison is false for every value the field can hold: a null attribute
+        // is a value too, and compares false with it.
+        Map<String, Object> wherePresent = nullable ? Queries.matchAll() : Queries.exists(field);
         if (value == null) {
-            return nullLeafQuery(normalizedOperator, field, variableFirst, whenTrue);
+            return nullLeafQuery(normalizedOperator, field, variableFirst, whenTrue, nullable);
         }
         Map<String, Object> typeMismatch =
-                typeMismatchQuery(normalizedOperator, field, value, operands, whenTrue);
+                typeMismatchQuery(normalizedOperator, field, value, operands, whenTrue, wherePresent);
         if (typeMismatch != null) {
             return typeMismatch;
         }
@@ -124,7 +151,7 @@ final class LeafTranslator {
             if (members.isEmpty()) {
                 // No element has the field's type, so CEL's `in` is false wherever the field is
                 // present.
-                return whenTrue ? Queries.matchNone() : Queries.exists(field);
+                return whenTrue ? Queries.matchNone() : wherePresent;
             }
             value = members;
         }
@@ -149,9 +176,14 @@ final class LeafTranslator {
         }
         if ("in".equals(normalizedOperator) && value instanceof List<?> values
                 && values.stream().anyMatch(Objects::isNull)) {
-            return nullAwareMembershipQuery(field, values, whenTrue);
+            return nullAwareMembershipQuery(field, values, whenTrue, nullable);
         }
 
+        if (nullable && "ne".equals(normalizedOperator) == whenTrue) {
+            // `!=`, or a negated `==` or `in`: the null attribute satisfies it as any other value does.
+            String positiveOperator = "ne".equals(normalizedOperator) ? "eq" : normalizedOperator;
+            return Queries.notOrNull(field, positiveQuery(positiveOperator, field, value));
+        }
         Map<String, Object> positive = positiveQuery(normalizedOperator, field, value);
         return whenTrue ? positive : negatedQuery(normalizedOperator, field, value, positive);
     }
@@ -259,7 +291,7 @@ final class LeafTranslator {
         }
         Operand keyList = Operand.newBuilder()
                 .setValue(Value.newBuilder().setListValue(keys)).build();
-        return applyResolvedLeaf("in", List.of(key, keyList), scope, Polarity.TRUE);
+        return fieldLeaf("in", List.of(key, keyList), scope, Polarity.TRUE, false);
     }
 
     /**
@@ -286,7 +318,7 @@ final class LeafTranslator {
         candidates.forEach(c -> list.addValues(Value.newBuilder().setStringValue(c)));
         Operand variableOperand = Operand.newBuilder().setVariable(variable).build();
         Operand members = Operand.newBuilder().setValue(Value.newBuilder().setListValue(list)).build();
-        return applyResolvedLeaf("in", List.of(variableOperand, members), scope, polarity);
+        return fieldLeaf("in", List.of(variableOperand, members), scope, polarity, false);
     }
 
     /** The distinct strings the operator finds in {@code haystack}, by code point. */
@@ -352,8 +384,8 @@ final class LeafTranslator {
         Operand variantList = Operand.newBuilder()
                 .setValue(Value.newBuilder().setListValue(list)).build();
         boolean holds = "eq".equals(operator) == polarity.holds();
-        return applyResolvedLeaf("in", List.of(variable, variantList), scope,
-                holds ? Polarity.TRUE : Polarity.FALSE);
+        return fieldLeaf("in", List.of(variable, variantList), scope,
+                holds ? Polarity.TRUE : Polarity.FALSE, false);
     }
 
     /**
@@ -451,7 +483,7 @@ final class LeafTranslator {
                 .build();
         List<Operand> rewritten = side == 0
                 ? List.of(timestamp, shiftedLiteral) : List.of(shiftedLiteral, timestamp);
-        Map<String, Object> comparison = applyResolvedLeaf(operator, rewritten, scope, polarity);
+        Map<String, Object> comparison = fieldLeaf(operator, rewritten, scope, polarity, false);
         if (shift.isZero()) {
             return comparison;
         }
@@ -506,8 +538,8 @@ final class LeafTranslator {
                 return holds ? Queries.matchNone() : Queries.exists(field);
             }
             Operand literal = Operand.newBuilder().setValue(Value.newBuilder().setStringValue(stripped)).build();
-            return applyResolvedLeaf("eq", List.of(variable, literal), scope,
-                    holds ? Polarity.TRUE : Polarity.FALSE);
+            return fieldLeaf("eq", List.of(variable, literal), scope,
+                    holds ? Polarity.TRUE : Polarity.FALSE, false);
         }
         if (!(target instanceof List<?> elements)) {
             throw unsupported("in over a string concatenation reduces to membership of the field"
@@ -524,7 +556,7 @@ final class LeafTranslator {
             return polarity.holds() ? Queries.matchNone() : Queries.exists(field);
         }
         Operand list = Operand.newBuilder().setValue(Value.newBuilder().setListValue(members)).build();
-        return applyResolvedLeaf("in", List.of(variable, list), scope, polarity);
+        return fieldLeaf("in", List.of(variable, list), scope, polarity, false);
     }
 
     /** The field's value for the concatenation to equal {@code literal}, or null if none can. */
@@ -651,7 +683,8 @@ final class LeafTranslator {
      * wherever the field exists.
      */
     private Map<String, Object> typeMismatchQuery(String operator, String field, Object value,
-                                                  List<Operand> operands, boolean whenTrue) {
+                                                  List<Operand> operands, boolean whenTrue,
+                                                  Map<String, Object> wherePresent) {
         if (options.operatorOverrides().containsKey(operator)
                 || !SCALAR_OPERAND_OPERATORS.contains(operator)) {
             return null;
@@ -659,7 +692,7 @@ final class LeafTranslator {
         if (bareFieldAgainstTimestamp(operands)) {
             // A document field reaches the PDP as a string, number or boolean, never a timestamp.
             if ("eq".equals(operator) || "ne".equals(operator)) {
-                return "ne".equals(operator) == whenTrue ? Queries.exists(field) : Queries.matchNone();
+                return "ne".equals(operator) == whenTrue ? wherePresent : Queries.matchNone();
             }
             return Queries.matchNone();
         }
@@ -685,8 +718,7 @@ final class LeafTranslator {
             return null;
         }
         if ("eq".equals(operator) || "ne".equals(operator)) {
-            boolean matches = "ne".equals(operator) == whenTrue;
-            return matches ? Queries.exists(field) : Queries.matchNone();
+            return "ne".equals(operator) == whenTrue ? wherePresent : Queries.matchNone();
         }
         return Queries.matchNone();
     }
@@ -944,23 +976,19 @@ final class LeafTranslator {
         };
     }
 
+    /**
+     * A comparison with a {@code null} literal. A field a document holds is never null, so
+     * {@code == null} holds only where a {@code nullable} attribute's field is missing; a missing
+     * field that is not one is an error, which denies.
+     */
     private static Map<String, Object> nullLeafQuery(
-            String operator,
-            String field,
-            boolean variableFirst,
-            boolean whenTrue) {
+            String operator, String field, boolean variableFirst, boolean whenTrue, boolean nullable) {
         return switch (operator) {
-            case "eq" -> {
-                if (whenTrue) {
-                    throw unsafeExplicitNullComparison();
+            case "eq", "ne" -> {
+                if ("ne".equals(operator) == whenTrue) {
+                    yield Queries.exists(field);
                 }
-                yield Queries.exists(field);
-            }
-            case "ne" -> {
-                if (!whenTrue) {
-                    throw unsafeExplicitNullComparison();
-                }
-                yield Queries.exists(field);
+                yield nullable ? Queries.isNull(field) : Queries.matchNone();
             }
             case "in" -> {
                 if (!variableFirst) {
@@ -974,16 +1002,16 @@ final class LeafTranslator {
         };
     }
 
+    /** {@code f in [..., null]}: the null element is the attribute's value only where it is {@code nullable}. */
     private Map<String, Object> nullAwareMembershipQuery(
-            String field, List<?> values, boolean whenTrue) {
-        if (whenTrue) {
-            throw unsafeExplicitNullComparison();
-        }
+            String field, List<?> values, boolean whenTrue, boolean nullable) {
         List<?> nonNull = values.stream().filter(Objects::nonNull).toList();
-        if (nonNull.isEmpty()) {
-            return Queries.exists(field);
+        Map<String, Object> members = nonNull.isEmpty()
+                ? Queries.matchNone() : operatorOrDefault("in").apply(field, nonNull);
+        if (!whenTrue) {
+            return nonNull.isEmpty() ? Queries.exists(field) : Queries.definedAndNot(field, members);
         }
-        return Queries.definedAndNot(field, operatorOrDefault("in").apply(field, nonNull));
+        return nullable ? Queries.boolShould(List.of(members, Queries.isNull(field))) : members;
     }
 
     /** Elasticsearch does not index null, so a null intersection element cannot match. */

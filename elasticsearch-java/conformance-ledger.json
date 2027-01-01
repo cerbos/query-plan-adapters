@@ -1080,10 +1080,6 @@
       "status": "unsupported",
       "reason": "The ternary inside the exists() lambda reads R.attr.aBool in both branches. An Elasticsearch nested query is scoped to one nested document and sees no field of the enclosing document"
     },
-    "conditional/ternary/branch-reads-absent-to-one": {
-      "status": "unsupported",
-      "reason": "Elasticsearch cannot distinguish an explicit null value from a missing field without an indexed null-value sentinel"
-    },
     "conditional/ternary/error-disjunction-in-list-with-null-branch": {
       "status": "unsupported",
       "reason": "Unexpected or expression in leaf operand: a Query DSL leaf compares one document field against a literal, and computing or over a field needs a script."
@@ -1264,33 +1260,13 @@
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL compares a field against a literal only, so the field-to-field operand is rejected before either side's null convention is reached \u2014 the same limitation as field-to-field"
     },
-    "null/equals/negated-explicit-null-against-literal": {
-      "status": "unsupported",
-      "reason": "The negated-equality spelling reaches the same unrepresentable convention as null/not-equals/explicit-null-against-literal"
-    },
-    "null/equals/null-literal": {
-      "status": "unsupported",
-      "reason": "Elasticsearch does not index explicit null scalar values, so positive equality against null cannot distinguish an explicit null attribute (check() allows) from a missing field (CEL error, denies) without an indexed null_value sentinel. The negated forms (null/not-equals/null-literal, null/not-equals/null-literal-value-first, null/equals/negated-null-literal) are expressible as exists and stay in the oracle set"
-    },
-    "null/equals/null-literal-on-missing-attribute": {
-      "status": "unsupported",
-      "reason": "Elasticsearch does not index a JSON null, so `== null` cannot tell a NULL column from a missing field and is refused."
-    },
-    "null/equals/null-literal-on-missing-attribute-under-or": {
-      "status": "unsupported",
-      "reason": "Elasticsearch does not index a JSON null, so scope == null cannot tell a NULL column from a missing field, and the OR cannot absorb the difference: the null comparison is refused."
-    },
     "null/equals/to-one-relation-against-null": {
       "status": "unsupported",
-      "reason": "Elasticsearch cannot distinguish an explicit null value from a missing field without an indexed null-value sentinel"
+      "reason": "The two == null disjuncts translate (a map is never null), but R.attr.peer in [\"x\", null] compares the object field peer with scalars: an object is not a term, so the comparison of a map with a scalar is refused."
     },
     "null/exists-one/negated-null-element": {
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL cannot count nested matches or preserve exists_one null/error semantics without scripts"
-    },
-    "null/exists/negated-explicit-null-in-principal-list": {
-      "status": "unsupported",
-      "reason": "The value-list fold turns the macro into a chain of equalities against the explicit-null attribute, each of which reaches the same unrepresentable convention as null/not-equals/explicit-null-against-literal"
     },
     "null/has-intersection/literal-list-with-null-element": {
       "status": "unsupported",
@@ -1311,18 +1287,6 @@
     "null/has-intersection/literal-list-with-null-element-value-first": {
       "status": "unsupported",
       "reason": "hasIntersection with null requires an explicit null-value mapping"
-    },
-    "null/has/explicit-null-attribute": {
-      "status": "unsupported",
-      "reason": "has() on an attribute sent as an explicit null: Elasticsearch does not index null, so a present null and a missing field are the same document; the adapter refuses."
-    },
-    "null/has/explicit-null-attribute-in-disjunction": {
-      "status": "unsupported",
-      "reason": "has() on an attribute sent as an explicit null: Elasticsearch does not index null, so a present null and a missing field are the same document; the adapter refuses."
-    },
-    "null/has/explicit-null-attribute-negated-disjunction": {
-      "status": "unsupported",
-      "reason": "has() on an attribute sent as an explicit null: Elasticsearch does not index null, so a present null and a missing field are the same document; the adapter refuses."
     },
     "null/has/flat-list-empty": {
       "status": "unsupported",
@@ -1352,14 +1316,6 @@
       "status": "unsupported",
       "reason": "Unexpected exists expression in leaf operand: a Query DSL leaf compares one document field against a literal, and computing exists over a field needs a script."
     },
-    "null/in/literal-list-of-only-null": {
-      "status": "unsupported",
-      "reason": "The planner folds this to positive equality with null, which Elasticsearch cannot distinguish from a missing attribute without an indexed null-value sentinel"
-    },
-    "null/in/literal-list-with-null-element": {
-      "status": "unsupported",
-      "reason": "Elasticsearch does not index explicit null scalar values, so positive membership containing null cannot distinguish an explicit null attribute (true) from a missing attribute (CEL error)"
-    },
     "null/in/missing-attribute-conjunction-in-list-with-null": {
       "status": "unsupported",
       "reason": "Unexpected and expression in leaf operand: a Query DSL leaf compares one document field against a literal, and computing and over a field needs a script."
@@ -1367,10 +1323,6 @@
     "null/in/missing-attribute-in-resource-list": {
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts"
-    },
-    "null/in/negated-explicit-null-in-literal-list": {
-      "status": "unsupported",
-      "reason": "The negated membership reaches the same unrepresentable convention as null/not-equals/explicit-null-against-literal"
     },
     "null/in/negated-missing-attribute-in-resource-list": {
       "status": "unsupported",
@@ -1404,10 +1356,6 @@
       "status": "unsupported",
       "reason": "size comparison requires a finite numeric value."
     },
-    "null/not-equals/explicit-null-against-literal": {
-      "status": "unsupported",
-      "reason": "Elasticsearch does not index a JSON null, so an explicitly-null value and a missing field are the same document to every query the DSL can express. Under the explicit convention CEL holds a null VALUE and allows the row, while every Elasticsearch spelling of `!= \"x\"` either requires the field to exist (dropping it) or matches every document missing the field. Neither is the decision, so the comparison is refused rather than answered narrowly"
-    },
     "null/not-equals/field-to-field-mixed-null-conventions": {
       "status": "unsupported",
       "reason": "The Query DSL cannot compare two document fields without scripts."
@@ -1435,10 +1383,6 @@
     "principal/exists-one/string-method-beside-resource-attribute": {
       "status": "unsupported",
       "reason": "exists_one over a literal list folds only when its body compares the element with one document field for equality: any other body is decided per element, which the Query DSL cannot count"
-    },
-    "principal/exists/list-of-structs-with-null-field": {
-      "status": "unsupported",
-      "reason": "The fold compares aOptionalString with each element's null name, a positive equality with null: Elasticsearch does not index a JSON null, so it cannot distinguish an explicit null attribute (check() allows) from a missing field (CEL error, denies) without an indexed null_value sentinel"
     },
     "principal/filter/as-whole-condition": {
       "status": "unsupported",
@@ -1664,10 +1608,6 @@
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts"
     },
-    "relation/equals/one-hop-null-literal": {
-      "status": "unsupported",
-      "reason": "`parent.aOptionalString == null` is a null-selecting comparison. Elasticsearch does not index a JSON null, so an explicitly-null value and a missing field are the same document, and without a declared convention the adapter refuses every null-selecting direction rather than guess which one the caller sends"
-    },
     "relation/equals/same-table-field-to-field": {
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts: parent.aString and stepParent.aString are two fields of one document"
@@ -1679,10 +1619,6 @@
     "relation/equals/self-relation-string-to-explicit-null-field": {
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts: peer.aOptionalString and owner are two fields of one document."
-    },
-    "relation/equals/two-hops-null-literal": {
-      "status": "unsupported",
-      "reason": "`parent.inner.aOptionalString == null` is a null-selecting comparison. Elasticsearch does not index a JSON null, so an explicitly-null value and a missing field are the same document, and without a declared convention the adapter refuses every null-selecting direction rather than guess which one the caller sends"
     },
     "relation/exists/negated-to-one-chain": {
       "status": "unsupported",
@@ -1724,14 +1660,6 @@
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts"
     },
-    "relation/not-equals/negated-one-hop-null-literal": {
-      "status": "unsupported",
-      "reason": "`parent.aOptionalString == null` is a null-selecting comparison once the negation is pushed into `!= null`. Elasticsearch does not index a JSON null, so an explicitly-null value and a missing field are the same document, and without a declared convention the adapter refuses every null-selecting direction rather than guess which one the caller sends"
-    },
-    "relation/not-equals/negated-two-hops-null-literal": {
-      "status": "unsupported",
-      "reason": "`parent.inner.aOptionalString == null` is a null-selecting comparison once the negation is pushed into `!= null`. Elasticsearch does not index a JSON null, so an explicitly-null value and a missing field are the same document, and without a declared convention the adapter refuses every null-selecting direction rather than guess which one the caller sends"
-    },
     "relation/not-equals/one-hop-against-explicit-null-field": {
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts, so the parent field against owner is refused, as in `comparison/equals/field-to-field`."
@@ -1743,22 +1671,6 @@
     "relation/not-equals/to-many-field-by-to-one-path-in-expression": {
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts"
-    },
-    "relation/or/negated-one-hop-not-null-or-negated-root-attribute": {
-      "status": "unsupported",
-      "reason": "`parent.aOptionalString == null` is a null-selecting comparison once the negation is pushed into `!= null`, and the `||` does not change the leaf. Elasticsearch does not index a JSON null, so an explicitly-null value and a missing field are the same document, and without a declared convention the adapter refuses every null-selecting direction rather than guess which one the caller sends"
-    },
-    "relation/or/negated-two-hops-not-null-or-negated-root-attribute": {
-      "status": "unsupported",
-      "reason": "`parent.inner.aOptionalString == null` is a null-selecting comparison once the negation is pushed into `!= null`, and the `||` does not change the leaf. Elasticsearch does not index a JSON null, so an explicitly-null value and a missing field are the same document, and without a declared convention the adapter refuses every null-selecting direction rather than guess which one the caller sends"
-    },
-    "relation/or/one-hop-null-literal-or-root-attribute": {
-      "status": "unsupported",
-      "reason": "`parent.aOptionalString == null` is a null-selecting comparison, and the `||` does not change the leaf. Elasticsearch does not index a JSON null, so an explicitly-null value and a missing field are the same document, and without a declared convention the adapter refuses every null-selecting direction rather than guess which one the caller sends"
-    },
-    "relation/or/two-hops-null-literal-or-root-attribute": {
-      "status": "unsupported",
-      "reason": "`parent.inner.aOptionalString == null` is a null-selecting comparison, and the `||` does not change the leaf. Elasticsearch does not index a JSON null, so an explicitly-null value and a missing field are the same document, and without a declared convention the adapter refuses every null-selecting direction rather than guess which one the caller sends"
     },
     "relation/size/fractional-not-equals-to-one-chain": {
       "status": "unsupported",
@@ -2102,7 +2014,7 @@
     },
     "type-mismatch/in/null-literal-in-string-field": {
       "status": "unsupported",
-      "reason": "null membership needs an explicit null-value mapping, which the harness's index does not declare."
+      "reason": "Membership of null in the explicit-null attribute owner: Elasticsearch indexes no null, so a query cannot read the attribute as a container holding one, and the adapter refuses."
     },
     "type-mismatch/in/string-field-in-list-of-lists": {
       "status": "unsupported",

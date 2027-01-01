@@ -304,9 +304,13 @@ final class PlanWalker {
         }
         String variable = operands.get(0).getVariable();
         if (options.explicitNullAttributes().contains(variable)) {
-            throw unsupported("has(" + variable + ") over an attribute sent as an explicit null: "
-                    + "Elasticsearch does not index null, so a present null and a missing field are "
-                    + "the same document");
+            if (!(scope instanceof Scope.Root) || selectsBelowAnAttribute(variable)) {
+                throw unsupported("has(" + variable + ") over an attribute sent as an explicit null "
+                        + "below another attribute: Elasticsearch does not index null, so a present "
+                        + "null and a missing parent are the same document");
+            }
+            // Sent with every resource, null or not, so every document has it.
+            return polarity.holds() ? Queries.matchAll() : Queries.matchNone();
         }
         String field = scope.field(variable);
         if (options.nestedPaths().contains(field) || options.collectionFields().contains(field)) {
@@ -343,7 +347,7 @@ final class PlanWalker {
         return present.size() == 1 ? present.get(0) : Queries.boolShould(present);
     }
 
-    private static boolean selectsBelowAnAttribute(String variable) {
+    static boolean selectsBelowAnAttribute(String variable) {
         for (String root : List.of("request.resource.attr.", "request.principal.attr.")) {
             if (variable.startsWith(root)) return variable.indexOf('.', root.length()) >= 0;
         }

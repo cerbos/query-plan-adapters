@@ -102,6 +102,20 @@ final class Queries {
         return boolMust(List.of(exists(field), notQuery(query)));
     }
 
+    /**
+     * Where an attribute sent as an explicit null is null: no indexed value, and none kept
+     * unindexed in {@code _source} ({@code ignore_above}, {@code ignore_malformed}), which
+     * {@code _ignored} lists.
+     */
+    static Map<String, Object> isNull(String field) {
+        return Map.of("bool", Map.of("must_not", List.of(exists(field), term("_ignored", field))));
+    }
+
+    /** Where {@code query} does not hold of a value the index can read, the null among them. */
+    static Map<String, Object> notOrNull(String field, Map<String, Object> query) {
+        return Map.of("bool", Map.of("must_not", List.of(query, term("_ignored", field))));
+    }
+
     static Map<String, Object> nestedQuery(String path, Map<String, Object> query) {
         return Map.of("nested", Map.of("path", path, "query", query));
     }

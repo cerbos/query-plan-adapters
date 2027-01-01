@@ -182,9 +182,17 @@ final class CollectionTranslator {
                 && right.getVariable().equals(variable)
                 && left.getNodeCase() == Operand.NodeCase.VALUE;
         if (!variableFirst && !valueFirst) return null;
+        // A flat array can hold a null element, which no query finds.
+        if (carriesNull((variableFirst ? right : left).getValue())) return null;
         if (valueFirst && "in".equals(body.getOperator())) return null;
         return leaf.applyResolvedLeaf(body.getOperator(), body.getOperandsList(),
                 new Scope.Root(Map.of(variable, field)), Polarity.TRUE);
+    }
+
+    private static boolean carriesNull(Value value) {
+        return value.getKindCase() == Value.KindCase.NULL_VALUE
+                || (value.getKindCase() == Value.KindCase.LIST_VALUE && value.getListValue().getValuesList()
+                        .stream().anyMatch(v -> v.getKindCase() == Value.KindCase.NULL_VALUE));
     }
 
     /**
@@ -217,6 +225,10 @@ final class CollectionTranslator {
             throw unsupported("exists_one over a literal list folds only when its body compares the"
                     + " element with one document field for equality: any other body is decided"
                     + " per element, which the Query DSL cannot count");
+        }
+        if (options.explicitNullAttributes().contains(field.getVariable())) {
+            // A null attribute equals a null element, which the fold below drops.
+            throw Refusals.unsafeExplicitNullComparison();
         }
         Map<Object, Integer> occurrences = new LinkedHashMap<>();
         for (Value element : listOperand.getValue().getListValue().getValuesList()) {

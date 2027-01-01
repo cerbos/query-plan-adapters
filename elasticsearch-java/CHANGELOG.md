@@ -19,6 +19,8 @@
   translate, so they are refused.
 - `ScalarType.INTEGER`, for a number in an `integer`, `short` or `byte` field. A comparison against a constant outside the 32-bit range (`R.attr.count < 3000000000`) is refused with `UnsupportedPlanShapeException`, where Elasticsearch rejected the query; such an element of an `in` list is dropped, as no document holds it. A `switch` over `ScalarType` needs the new case.
 
+- Comparisons with `null` and over `explicitNullAttributes` now translate instead of throwing `UnsupportedPlanShapeException`. For an attribute left out when NULL (the default), `x == null` matches no document and a `null` in an `in` list is inert. For one declared in `explicitNullAttributes`, a document without the field is the null: `x == null` selects it, `x != "a"`, `!(x == "a")` and `!(x in [...])` include it, and `has(x)` holds for every document. Declare an attribute only if every resource carries it, `null` where the column is NULL. A declared attribute below another one, or compared under an `eq`, `ne` or `in` override, is still refused.
+
 ### Fixed
 
 - `!has()` over a field in `nestedPaths` or `collectionFields` granted every row whose collection is empty, and every row at all for a nested path, where CEL denies them; `has()` over one denied them. Both are refused with `UnsupportedPlanShapeException`, since Elasticsearch does not index an empty array.

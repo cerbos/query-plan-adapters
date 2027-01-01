@@ -224,6 +224,8 @@ final class Corpus {
             Map.entry("request.resource.attr.parent.inner.aString", "parent.inner.aString"),
             Map.entry("request.resource.attr.parent.inner.aNumber", "parent.inner.aNumber"),
             Map.entry("request.resource.attr.parent.inner.aOptionalString", "parent.inner.aOptionalString"),
+            // The whole peer: `null/equals/to-one-relation-against-null` reads it as a value.
+            Map.entry("request.resource.attr.peer", "peer"),
             Map.entry("request.resource.attr.peer.aBool", "peer.aBool"),
             Map.entry("request.resource.attr.peer.aString", "peer.aString"),
             Map.entry("request.resource.attr.peer.aNumber", "peer.aNumber"),
@@ -238,7 +240,7 @@ final class Corpus {
      * Attributes the corpus sends to {@code check()} as explicit nulls ({@code resources.json}
      * shows {@code "owner": null}). Every other attribute follows the omitted convention: a NULL
      * column is a missing attribute, which is this adapter's default. Elasticsearch does not index
-     * a JSON null, so declaring these makes the adapter refuse instead of answering.
+     * a JSON null, so the declaration is what tells a null attribute from a missing one.
      */
     static final Set<String> EXPLICIT_NULL_ATTRIBUTES = Set.of(
             "request.resource.attr.owner", "request.resource.attr.coOwner");
