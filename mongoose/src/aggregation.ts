@@ -240,18 +240,19 @@ const logical: AggregationOperator = ({ operator, operands }, mapper) => ({
   [`$${operator}`]: operands.map((op) => build(op, mapper)),
 });
 
-const comparison: AggregationOperator = ({ operator, operands }, mapper) => {
-  // A timestamp or duration against a value of another CEL type: an ordering is an error
-  // (null), and `==` is decided without reading either side.
-  if (temporalMismatch(operands[0], operands[1], mapper)) {
-    return ORDERINGS.has(operator) ? null : operator === "ne";
-  }
+const comparison = (operator: ComparisonOperator): AggregationOperator =>
+  ({ operands }, mapper) => {
+    // A timestamp or duration against a value of another CEL type: an ordering is an error
+    // (null), and `==` is decided without reading either side.
+    if (temporalMismatch(operands[0], operands[1], mapper)) {
+      return ORDERINGS.has(operator) ? null : operator === "ne";
+    }
 
-  return compare(operator as ComparisonOperator, build(operands[0]!, mapper), build(operands[1]!, mapper));
-};
+    return compare(operator, build(operands[0]!, mapper), build(operands[1]!, mapper));
+  };
 
-const arithmetic: AggregationOperator = ({ operator, operands }, mapper) =>
-  buildArithmetic(operator as "sub" | "mult" | "div", operands, mapper);
+const arithmetic = (operator: "sub" | "mult" | "div"): AggregationOperator =>
+  ({ operands }, mapper) => buildArithmetic(operator, operands, mapper);
 
 /** `$$cerbos_item`, an element of one list, is in `list` as CEL's `in` reads it: NaN is in nothing. */
 const itemIn = (list: MongoValue): MongoValue => ({
@@ -282,16 +283,16 @@ const stringPredicate = (test: Parameters<typeof buildStringPredicate>[2]): Aggr
 const AGGREGATION_OPERATORS = {
   and: logical,
   or: logical,
-  eq: comparison,
-  ne: comparison,
-  lt: comparison,
-  le: comparison,
-  gt: comparison,
-  ge: comparison,
+  eq: comparison("eq"),
+  ne: comparison("ne"),
+  lt: comparison("lt"),
+  le: comparison("le"),
+  gt: comparison("gt"),
+  ge: comparison("ge"),
   add: ({ operands }, mapper) => buildAdd(operands, mapper),
-  sub: arithmetic,
-  mult: arithmetic,
-  div: arithmetic,
+  sub: arithmetic("sub"),
+  mult: arithmetic("mult"),
+  div: arithmetic("div"),
   mod: ({ operands }, mapper) => (operands.some(isIntTyped) ? buildIntArithmetic("mod", operands, mapper) : null),
   not: ({ operands }, mapper) => ({
     $not: [build(getOperandAt(operands, 0, "not operator requires an operand"), mapper)],

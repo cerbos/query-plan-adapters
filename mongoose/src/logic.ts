@@ -558,10 +558,10 @@ const elementMapper = (
   return { lookup, nullableDefault, bound: [...outer.bound, variable] };
 };
 
-const TRUTH_OPERATORS: Record<string, (node: PlanExpression, mapper: ScopedMapper, bound: Bound) => MongoValue> = {
+const TRUTH_OPERATORS = {
   exists: macro,
   all: macro,
   exists_one: macro,
   if: ternary,
   has: presence,
-};
+} satisfies Record<string, (node: PlanExpression, mapper: ScopedMapper, bound: Bound) => MongoValue>;

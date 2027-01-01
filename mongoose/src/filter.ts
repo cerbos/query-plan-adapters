@@ -1629,17 +1629,7 @@ const translateHasIntersection = (
     return { $expr: false };
   }
 
-  const firstOperand = getOperandAt(
-    operands,
-    0,
-    "hasIntersection requires a field operand",
-  );
-
-  const secondOperand = getOperandAt(
-    operands,
-    1,
-    "hasIntersection requires a value operand",
-  );
+  const [firstOperand, secondOperand] = pair(operands);
 
   // hasIntersection is commutative and the planner preserves source order, so the constant
   // list arrives FIRST when the policy spells it first. The operands are not
@@ -1653,12 +1643,8 @@ const translateHasIntersection = (
     return translateMapIntersection(leftOperand, rightOperand, ctx, false);
   }
 
-  if (!isVariable(leftOperand) || !isValue(rightOperand)) {
+  if (!isVariable(leftOperand) || !isValue(rightOperand) || !Array.isArray(rightOperand.value)) {
     throw new UnsupportedQueryPlanError("Invalid operands for hasIntersection");
-  }
-
-  if (!Array.isArray(rightOperand.value)) {
-    throw new UnsupportedQueryPlanError("hasIntersection requires an array value");
   }
 
   const values = withoutUnequalConstants(
