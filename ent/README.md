@@ -396,7 +396,7 @@ adversarial cases.
 | --- | --- |
 | core | 45 / 45 |
 | extended | 113 / 124 |
-| adversarial | 615 / 755 |
+| adversarial | 618 / 755 |
 
 Every case that does not pass is either refused with `ErrUnsupported` or a recorded divergence;
 [`conformance-ledger.json`](conformance-ledger.json) lists each one with its reason, and one ledger
@@ -558,7 +558,10 @@ tags := &cerbosent.Relation{
   as a disjunction of memberships; `x in [e1, …]` and `exists()`/`all()` over a list of computed
   elements, UNKNOWN unless every element evaluates; constant map literals, and
   `{"k": v, …}[x] == c`; `m["key"]` as the mapped member `m.key`; `isSubset()` of a stored list
-  against a literal list; `except(a, b) == []` and `intersect(a, b) == []`; `c in` the result of
+  against a literal list; `hasIntersection()` and `isSubset()` (and the `hasAny()`, `hasAll()`,
+  `hasOnly()` and `hasExactly()` that lower to them) between two stored lists, a stored list's
+  `map()` to one field, and a list of attributes such as `[R.attr.owner, "x"]`, as a macro over
+  one list holding an `EXISTS` over the other; `except(a, b) == []` and `intersect(a, b) == []`; `c in` the result of
   `filter()` or `map()`; `upperAscii()` and `lowerAscii()`, as a `REPLACE` per ASCII letter so no
   collation's Unicode case folding applies; and `duration()`, `timestamp() ± duration` and `timeSince()`, folded into
   the constant side of the comparison. `timeSince()` reads the clock at translation, as `check()`

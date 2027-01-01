@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `hasIntersection()` and `isSubset()`, and the `hasAny()`, `hasAll()`, `hasOnly()` and
+  `hasExactly()` that lower to them, are translated between two stored lists, a stored list and
+  its `map()` to one field, and a stored list and a list of attributes (`[R.attr.owner, "x"]`), as
+  a macro over one list holding an `EXISTS` over the other. They were refused unless one side was
+  a literal list. Each list is still evaluated whatever the other holds, so an absent to-one hop,
+  an element missing the projected field or an erroring list element leaves the row out under
+  both polarities (`collection/has-intersection/two-resource-lists`,
+  `collection/except/variable-list-over-empty-list`,
+  `collection/has-only/mapped-names-with-nameless-tag`).
 - `double()` and `int()` over a column declared `ValueNumber` are translated where the result is
   compared or tested for membership: `double()` reads the column, and `int()` truncates it toward
   zero and is UNKNOWN outside int64 (`cast/int/negative-fraction`,

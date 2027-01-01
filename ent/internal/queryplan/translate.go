@@ -921,11 +921,14 @@ func (b *builder) hasIntersection(n *node, m Mapper, negated bool) (Expr, error)
 	if !left.isValue() {
 		listNode, otherNode = right, left
 	}
+	if out, ok, err := b.setPredicate("exists", left, right, m, negated); err != nil || ok {
+		return out, err
+	}
 	// A list() of constants folds to a literal list too.
 	if !listNode.isValue() && (!listNode.isExpr() || listNode.operator != "list") {
-		return nil, fmt.Errorf(
-			"hasIntersection between two stored collections requires a set-valued join that SQL " +
-				"cannot express as a row filter; one side must be a literal list",
+		return nil, errors.New(
+			"hasIntersection translates only a stored list (a relation, or its map() to one field) against " +
+				"a literal list, a list() of elements or another stored list",
 		)
 	}
 

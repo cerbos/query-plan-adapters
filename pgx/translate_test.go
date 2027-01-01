@@ -140,7 +140,7 @@ func TestMalformedPlansReturnErrors(t *testing.T) {
 		{name: "hierarchy operator without hierarchy operands", cond: expr("ancestorOf", val(t, "a"), val(t, "a.b"))},
 		{name: "invalid timestamp literal", cond: expr("gt", expr("timestamp", val(t, "not-a-timestamp")), val(t, 1))},
 		{name: "timestamp over an untyped column", cond: expr("gt", expr("timestamp", variable("request.resource.attr.name")), val(t, 1))},
-		{name: "hasIntersection between two stored collections", cond: expr("hasIntersection", variable("request.resource.attr.tags"), variable("request.resource.attr.tags"))},
+		{name: "hasIntersection with one operand", cond: expr("hasIntersection", variable("request.resource.attr.tags"))},
 		{name: "isSubset with one operand", cond: expr("isSubset", variable("request.resource.attr.tags"))},
 		{name: "index with one operand", cond: expr("eq", expr("index", variable("request.resource.attr.tags")), val(t, "x"))},
 		{name: "upperAscii with two operands", cond: expr("eq", expr("upperAscii", variable("request.resource.attr.name"), val(t, "x")), val(t, "X"))},
