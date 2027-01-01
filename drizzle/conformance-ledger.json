@@ -276,10 +276,6 @@
       "status": "unsupported",
       "reason": "A field read through a to-many relation is a list, or a missing key on one object, never a scalar: compare its elements inside exists() or all(), or test membership with in."
     },
-    "conditional/ternary/error-disjunction-in-list-with-null-branch": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
     "conditional/ternary/negated-in-relation-list-absent-hop": {
       "status": "unsupported",
       "reason": "Comparison operator missing value operand."
@@ -304,14 +300,6 @@
       "status": "unsupported",
       "reason": "Both hierarchies are read from columns, so there is no constant path to expand into prefixes, and splitting a column on a delimiter needs SQL no dialect shares."
     },
-    "logic/and/non-boolean-operand-in-value": {
-      "status": "unsupported",
-      "reason": "`&&` as an operand of `==`: the SQL value-expression walk takes no logical connective as a comparison operand, so the adapter refuses it."
-    },
-    "logic/and/non-boolean-operand-in-value-negated": {
-      "status": "unsupported",
-      "reason": "`&&` as an operand of `==`: the SQL value-expression walk takes no logical connective as a comparison operand, so the adapter refuses it."
-    },
     "logic/bare/list-attribute": {
       "status": "unsupported",
       "reason": "aBoolList is a column declared indexable, which holds the whole list: it can only be read by constant position, membership or hasIntersection, so a list read as a condition is refused."
@@ -320,13 +308,9 @@
       "status": "unsupported",
       "reason": "aBoolList is a column declared indexable, which holds the whole list: it can only be read by constant position, membership or hasIntersection, so a list read as a condition is refused."
     },
-    "logic/or/non-boolean-operand-in-value": {
-      "status": "unsupported",
-      "reason": "`||` as an operand of `==`: the SQL value-expression walk takes no logical connective as a comparison operand, so the adapter refuses it."
-    },
     "membership/in/arithmetic-int-in-fractional-list": {
       "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (arithmetic over two columns) has none, so the comparison is refused."
+      "reason": "The needle is arithmetic over a field reached through a relation, which needs the relation's row in a scalar expression, and the adapter reads relations only through EXISTS subqueries, so it is refused."
     },
     "membership/in/comparison-result-in-bool-list": {
       "status": "unsupported",
@@ -335,10 +319,6 @@
     "membership/in/concatenation-with-missing-to-one-list": {
       "status": "unsupported",
       "reason": "Variable membership requires a scalar collection mapping."
-    },
-    "membership/in/conditional-int-in-fractional-list": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a ternary over two columns) has none, so the comparison is refused."
     },
     "membership/in/function-needle-over-relation-with-null-member": {
       "status": "unsupported",
@@ -392,29 +372,9 @@
       "status": "unsupported",
       "reason": "Relation mapping for 'request.resource.attr.parent.inner' does not define a default field, so the relation cannot be read as a value."
     },
-    "null/in/error-or-boolean-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
-    "null/in/exists-over-error-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
-    "null/in/missing-attribute-conjunction-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
-    "null/in/negated-size-error-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
-    "null/in/size-error-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
     "null/in/ternary-with-error-branch-in-list-with-null": {
       "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
+      "reason": "A ternary needle may be null, so `in [2, null]` keeps its `== null` test, and distributing it over the ternary's constant arm leaves `1 == null`, a comparison of two constant types the adapter does not fold."
     },
     "principal/all/left-unresolved-in-ternary-branch": {
       "status": "unsupported",

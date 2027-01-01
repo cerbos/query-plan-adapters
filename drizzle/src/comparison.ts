@@ -91,6 +91,9 @@ interface ComparisonContext {
 
 /** The operators whose result is always a boolean, so a comparison with `true` / `false` is one. */
 const BOOLEAN_VALUED_OPERATORS = new Set([
+  "and",
+  "or",
+  "not",
   "matches",
   "contains",
   "startsWith",
@@ -122,15 +125,7 @@ const isBooleanExpression = (operand: PlanExpressionOperand, mapper: ResolvedMap
   if (!isExpressionOperand(operand)) return false;
   const { operator, operands } = operand;
 
-  if (
-    isBooleanValued(operand) ||
-    LEAF_COMPARISON_OPERATORS.has(operator) ||
-    operator === "and" ||
-    operator === "or" ||
-    operator === "not"
-  ) {
-    return true;
-  }
+  if (isBooleanValued(operand) || LEAF_COMPARISON_OPERATORS.has(operator)) return true;
 
   return (
     operator === "if" &&

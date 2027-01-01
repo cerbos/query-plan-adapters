@@ -803,8 +803,44 @@ const stringMatch = (operator: "contains" | "startsWith" | "endsWith"): Conditio
   (operands, mapper, options, negated) =>
     withPolarity(buildStringMatchFilter(operator, operands, mapper, options), negated);
 
+/** Operators whose result is never CEL's null, so `== null` over one is false wherever it is not an error. */
+const NEVER_NULL_OPERATORS = new Set([
+  ...Object.keys(ARITHMETIC_OPERATORS), "eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not", "in",
+  "contains", "startsWith", "endsWith", "matches", "size", "exists", "all", "exists_one",
+]);
+
+/**
+ * `e in [c1, c2]` over a computed needle is `e == c1 || e == c2`: CEL's `in` over a list is its
+ * `==` against each element, and every disjunct errors exactly where `e` does. A null element is
+ * dropped where `e` cannot be null. An empty list, or one holding a list or a map, is left refused.
+ */
+const needleEqualities = (
+  needle: PlanExpressionOperand,
+  haystack: PlanExpressionOperand | undefined,
+  options: BuildFilterOptions,
+): PlanExpressionOperand | undefined => {
+  if (!isExpressionOperand(needle) || !haystack || !isValueOperand(haystack) || !Array.isArray(haystack.value)) {
+    return undefined;
+  }
+
+  if (haystack.value.includes(null)) {
+    assertNullOperandTranslatable("a null literal in a list searched for a computed value", options);
+  }
+
+  const constants = NEVER_NULL_OPERATORS.has(needle.operator)
+    ? haystack.value.filter((constant) => constant !== null)
+    : haystack.value;
+
+  if (constants.length === 0 || constants.some(isCompositeValue)) return undefined;
+
+  return { operator: "or", operands: constants.map((value) => ({ operator: "eq", operands: [needle, { value }] })) };
+};
+
 const membership: ConditionBuilder = (operands, mapper, options, negated) => {
   const [member, derived] = operands;
+  const equalities = operands.length === 2 && member ? needleEqualities(member, derived, options) : undefined;
+
+  if (equalities) return buildFilterFromExpression(equalities, mapper, options, negated);
 
   if (
     operands.length === 2 && member !== undefined && isValueOperand(member) && derived !== undefined &&
