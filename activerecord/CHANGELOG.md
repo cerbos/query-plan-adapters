@@ -124,6 +124,7 @@
 
   They previously raised `Cerbos::ActiveRecord::UnsupportedOperatorError`. A non-finite constant is computed in Ruby with IEEE-754, and NaN beside a double stays NaN wherever that value is present. An Infinity beside a column, which might hold the opposite Infinity, and arithmetic between two such values still raise.
 - `lowerAscii()` is translated, as `upperAscii()` is: each ASCII letter is replaced on its own, so `É` stays `É`.
+- `matches()` reads a repeated anchor as RE2 does: `^*a$` is `a$`, and `^+a$` is `^a$`. An alternative whose anchor has text on the wrong side of it (`a$b`, `a^b`) matches nothing, so `a$b|^one$` is `^one$`. Both raised `Cerbos::ActiveRecord::UnsupportedOperatorError`.
 - `timestamp(R.attr.t).getFullYear()` compared with a whole number from 1 to 9998 is translated, as the instants that bound the year in UTC (`t >= <January 1> AND t < <next January 1>`). With a time zone argument, or anywhere but a comparison, it raises `Cerbos::ActiveRecord::UnsupportedOperatorError`.
 
 ### Changed

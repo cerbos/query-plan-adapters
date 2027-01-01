@@ -394,7 +394,9 @@ instead of collapsing it to a boolean. You will see this in the SQL:
   only when its matches are a finite set of literals under its anchors (`=`, or `LIKE` prefix,
   suffix or substring), every character drawn from a small set (`REPLACE` each one away until
   nothing is left), or a prefix and suffix around a run of non-newline characters. `(?i)` folds
-  as RE2 does, including KELVIN SIGN and LONG S. A pattern RE2 rejects is CEL's error, UNKNOWN.
+  as RE2 does, including KELVIN SIGN and LONG S. A repeated anchor is the anchor, or nothing when
+  it may repeat zero times (`^*a$` is `a$`), and an alternative whose anchor has text on the wrong
+  side (`a$b`) matches nothing. A pattern RE2 rejects is CEL's error, UNKNOWN.
   Any other pattern raises; use an operator override for it.
 - Each collection macro becomes a `CASE` with its own error guard: `exists` ignores errors if any
   element is true, `all` if any element is false, `exists_one` never does.
@@ -468,7 +470,7 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 | --- | --- |
 | core | 44 / 45 |
 | extended | 117 / 124 |
-| adversarial | 657 / 755 |
+| adversarial | 660 / 755 |
 
 Every other case is either refused with a `Cerbos::ActiveRecord::Error`, which the harness
 asserts, or listed as a known wrong result. [`conformance-ledger.json`](conformance-ledger.json)
