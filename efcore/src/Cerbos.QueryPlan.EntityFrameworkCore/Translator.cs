@@ -377,7 +377,7 @@ internal sealed partial class Translator
         }
         var text = guid
             ? Expression.Call(Expression.Call(Expression.Convert(body, typeof(Guid)), GuidToString), StringToLower)
-            : DateText(Expression.Convert(body, typeof(DateOnly)));
+            : DateText(Expression.Convert(body, typeof(DateOnly)), _provider == DatabaseProvider.PostgreSql);
         // SQL Server compares the computed text under the database's collation, which may fold case or width.
         if (_provider == DatabaseProvider.SqlServer) text = Ex.Collate(text, "Latin1_General_100_BIN2_UTF8");
         // EF Core translates ToString() of a NULL as the empty string: an explicit null must stay NULL.
@@ -387,8 +387,15 @@ internal sealed partial class Translator
     }
 
     /// <summary>YYYY-MM-DD from the date's parts, since a provider's own cast follows session settings: the digits of 1YYYYMMDD, cut up.</summary>
-    private static Expression DateText(Expression date)
+    private static Expression DateText(Expression date, bool infinities)
     {
+        // Npgsql stores DateOnly.MaxValue and MinValue as infinity and -infinity, which have no parts to read.
+        if (infinities)
+        {
+            Expression Bound(DateOnly bound, string text, Expression otherwise) =>
+                Expression.Condition(Expression.Equal(date, Expression.Constant(bound)), Expression.Constant(text), otherwise);
+            return Bound(DateOnly.MaxValue, "9999-12-31", Bound(DateOnly.MinValue, "0001-01-01", DateText(date, false)));
+        }
         Expression Part(string name, int scale) => Expression.Multiply(Expression.Property(date, name), Expression.Constant(scale));
         var number = Expression.Add(Expression.Add(Expression.Add(Expression.Constant(100000000), Part(nameof(DateOnly.Year), 10000)), Part(nameof(DateOnly.Month), 100)), Part(nameof(DateOnly.Day), 1));
         var digits = Expression.Call(number, IntToString);
