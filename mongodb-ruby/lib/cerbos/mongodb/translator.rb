@@ -689,56 +689,51 @@ module Cerbos
         right = operand_at(operands, 1, "in requires a right operand")
         Aggregation.assert_exact_int_literals("in", [left, right])
 
-        if variable?(left) && value?(right)
-          raise UnsupportedError, "in with a field on the left requires an array value" unless right.value.is_a?(Array)
-
-          elements = right.value
-          if elements.any? { |element| composite?(element) }
-            # A field that declares a scalar value_type never equals a list or a map element.
-            # Undeclared, a query $in against an array field would also match the field's own
-            # elements, which CEL does not.
-            config = mapper.resolve_config(left.name)
-            unless config&.value_type && config.value_parser.nil?
-              raise UnsupportedError, "A list or map element in an `in` list needs the field's scalar value_type declared"
-            end
-
-            elements = elements.reject { |element| composite?(element) }
-          end
-
-          whole = relation_against_scalar(left, false, mapper)
-          return whole if whole
-
-          return value_comparison(
-            mapper, scope, left.name,
-            {"$in" => elements.map { |element| mapper.apply_value_parser(left.name, element) }},
-            elements, "a null element in an `in` list",
-            array: array_answer(left.name, false, mapper, scope)
-          )
-        end
-        if value?(left) && composite?(left.value)
-          return translate_composite_membership(left.value, right, mapper, scope)
-        end
-        if value?(left) && variable?(right)
-          if mapper.relation_of(right.name)&.type == :one
-            raise UnsupportedError,
-              "`in` over a to-one relation tests the related object's keys in CEL, which are the " \
-              "fields its subdocument carries, and the adapter has no filter for a subdocument's field names"
-          end
-
-          # A stored null list matches {$eq: null}, where `null in list` is an error to CEL.
-          comparison = if left.value.nil? && mapper.resolve_field(right.name).relation.nil?
-            {"$elemMatch" => {"$eq" => nil}}
-          else
-            {"$eq" => mapper.apply_value_parser(right.name, left.value)}
-          end
-          return value_comparison(
-            mapper, scope, right.name,
-            comparison,
-            left.value, "a null needle in a mapped-collection `in`"
-          )
-        end
+        return field_in_list(left, right, mapper, scope) if variable?(left) && value?(right)
+        return translate_composite_membership(left.value, right, mapper, scope) if value?(left) && composite?(left.value)
+        return value_in_field(left, right, mapper, scope) if value?(left) && variable?(right)
 
         raise UnsupportedError, "in supports only field-in-value-list or value-in-mapped-collection shapes"
+      end
+
+      def field_in_list(field, list, mapper, scope)
+        raise UnsupportedError, "in with a field on the left requires an array value" unless list.value.is_a?(Array)
+
+        elements = list.value
+        if elements.any? { |element| composite?(element) }
+          # A field that declares a scalar value_type never equals a list or a map element.
+          # Undeclared, a query $in against an array field would also match the field's own
+          # elements, which CEL does not.
+          config = mapper.resolve_config(field.name)
+          unless config&.value_type && config.value_parser.nil?
+            raise UnsupportedError, "A list or map element in an `in` list needs the field's scalar value_type declared"
+          end
+
+          elements = elements.reject { |element| composite?(element) }
+        end
+
+        relation_against_scalar(field, false, mapper) || value_comparison(
+          mapper, scope, field.name,
+          {"$in" => elements.map { |element| mapper.apply_value_parser(field.name, element) }},
+          elements, "a null element in an `in` list",
+          array: array_answer(field.name, false, mapper, scope)
+        )
+      end
+
+      def value_in_field(needle, list, mapper, scope)
+        if mapper.relation_of(list.name)&.type == :one
+          raise UnsupportedError,
+            "`in` over a to-one relation tests the related object's keys in CEL, which are the " \
+            "fields its subdocument carries, and the adapter has no filter for a subdocument's field names"
+        end
+
+        # A stored null list matches {$eq: null}, where `null in list` is an error to CEL.
+        comparison = if needle.value.nil? && mapper.resolve_field(list.name).relation.nil?
+          {"$elemMatch" => {"$eq" => nil}}
+        else
+          {"$eq" => mapper.apply_value_parser(list.name, needle.value)}
+        end
+        value_comparison(mapper, scope, list.name, comparison, needle.value, "a null needle in a mapped-collection `in`")
       end
 
       # `[..] in list`: a list needle, compared whole with each element inside $expr (see
