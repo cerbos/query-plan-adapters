@@ -189,7 +189,7 @@ function toRelationConfig(relation: PreparedRelation): RelationConfig {
 function longestMappedPrefix(
   parts: string[],
   context: TranslationContext
-): { prefix: string; config: PreparedMapperConfig | undefined } {
+) {
   for (let i = parts.length - 1; i >= 0; i--) {
     const prefix = parts.slice(0, i + 1).join(".");
     const config = lookupMapping(context.mapper, prefix);

@@ -97,7 +97,7 @@ const collection: OperatorHandler = (operands, context, operator) =>
 // Every plan operator this adapter translates. Adding an operator is adding an entry here;
 // anything else is refused as unsupported. Each entry calls its handler lazily: the handler
 // modules import this one back.
-const OPERATOR_HANDLERS: Record<string, OperatorHandler> = {
+const OPERATOR_HANDLERS = {
   and: (operands, context) => ({
     AND: operands.map((operand) => buildPrismaFilterFromCerbosExpression(operand, context)),
   }),
@@ -131,7 +131,7 @@ const OPERATOR_HANDLERS: Record<string, OperatorHandler> = {
   ancestorOf: (operands, context) => handleAncestorDescendantOperator(operands, context, "ancestor"),
   descendentOf: (operands, context) =>
     handleAncestorDescendantOperator(operands, context, "descendant"),
-};
+} satisfies Record<string, OperatorHandler>;
 
 /**
  * Builds the filter for `!expr`. Plain field predicates negate correctly with Prisma's NOT

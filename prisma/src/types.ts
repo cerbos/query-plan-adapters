@@ -923,6 +923,7 @@ function comparisonOutcomes(
 
   const leftType = operandType(left, context)?.type;
   const rightType = operandType(right, context)?.type;
+
   const comparable =
     leftType === undefined ||
     rightType === undefined ||

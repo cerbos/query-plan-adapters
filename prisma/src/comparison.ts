@@ -911,7 +911,7 @@ function fieldAndConstant(
   arithOp: string,
   left: ResolvedOperand,
   right: ResolvedOperand
-): { fieldRef: ResolvedFieldReference; constant: Value; fieldIsLeft: boolean } {
+) {
   const fieldIsLeft = isResolvedFieldReference(left);
   const [field, value] = fieldIsLeft ? [left, right] : [right, left];
 
@@ -1030,6 +1030,7 @@ function nestedColumnFunction(
   context: TranslationContext
 ): ColumnFunction | undefined {
   if (expr.operands.length !== 2) return undefined;
+
   const isChain = (operand: PlanExpressionOperand): operand is OperatorOperand =>
     isOperatorOperand(operand) &&
     ARITHMETIC_OPERATORS.has(operand.operator) &&
