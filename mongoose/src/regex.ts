@@ -48,7 +48,7 @@ const PERL_CLASSES = new Set(["d", "D", "w", "W"]);
 const SPACE_MEMBERS = "\\t\\n\\f\\r ";
 
 type Node =
-  | { kind: "atom"; out: string; caseless: boolean }
+  | { kind: "atom"; out: string }
   | { kind: "anchor"; out: string }
   | { kind: "group"; alternatives: Node[][]; capturing: boolean }
   | { kind: "repeat"; sub: Node; out: string; min: number; max: number; counted: boolean };
@@ -232,7 +232,7 @@ class Parser {
       case "[":
         return this.parseClass();
       case ".":
-        return { kind: "atom", out: ".", caseless: true };
+        return { kind: "atom", out: "." };
       case "^":
         return { kind: "anchor", out: "^" };
       case "$":
@@ -259,7 +259,7 @@ class Parser {
 
     this.assertFoldable(c);
 
-    return { kind: "atom", out: isWordChar(c) || c.charCodeAt(0) > 0x7f ? c : `\\${c}`, caseless: true };
+    return { kind: "atom", out: isWordChar(c) || c.charCodeAt(0) > 0x7f ? c : `\\${c}` };
   }
 
   /** Under `(?i)` only ASCII is folded alike: PCRE2's folding of other letters is not proven. */
@@ -321,6 +321,28 @@ class Parser {
       throw new InvalidRe2Pattern("invalid escape sequence: backreference");
     }
 
+    const shorthand = this.shorthandEscape(c, inClass);
+
+    if (shorthand !== undefined) return shorthand;
+
+    const control = lookup(CONTROL_ESCAPES, c);
+
+    if (control !== undefined) {
+      return { kind: "atom", out: control };
+    }
+
+    if (c.charCodeAt(0) < 0x80 && !isWordChar(c)) {
+      return { kind: "atom", out: `\\${c}` };
+    }
+
+    throw new UnsupportedQueryPlanError(
+      `matches supports only literal escapes and \\d \\D \\w \\W \\b \\B in the common RE2/PCRE2 subset` +
+        (inClass ? " (inside a bracket class)" : ""),
+    );
+  }
+
+  /** A word boundary or a Perl class, spelled as RE2 reads it; undefined for any other escape. */
+  private shorthandEscape(c: string, inClass: boolean): Node | undefined {
     // RE2 folds \w under (?i) to hold LONG S and KELVIN SIGN, and \W is its complement;
     // PCRE2's \w and \W stay ASCII without UCP.
     if (this.caseInsensitive && (c === "w" || c === "W")) {
@@ -330,7 +352,7 @@ class Parser {
         );
       }
 
-      return { kind: "atom", out: c === "w" ? "[\\w\u017F\u212A]" : "[^\\w\u017F\u212A]", caseless: false };
+      return { kind: "atom", out: c === "w" ? "[\\w\u017F\u212A]" : "[^\\w\u017F\u212A]" };
     }
 
     // Both engines read a word boundary over ASCII word characters; in a class \b is a backspace.
@@ -339,32 +361,19 @@ class Parser {
     }
 
     if (PERL_CLASSES.has(c)) {
-      return { kind: "atom", out: `\\${c}`, caseless: false };
+      return { kind: "atom", out: `\\${c}` };
     }
 
     // RE2's `\s` holds no vertical tab, PCRE2's does: spelled as RE2's set.
     if (c === "s") {
-      return { kind: "atom", out: inClass ? SPACE_MEMBERS : `[${SPACE_MEMBERS}]`, caseless: false };
+      return { kind: "atom", out: inClass ? SPACE_MEMBERS : `[${SPACE_MEMBERS}]` };
     }
 
     if (c === "S" && !inClass) {
-      return { kind: "atom", out: `[^${SPACE_MEMBERS}]`, caseless: false };
+      return { kind: "atom", out: `[^${SPACE_MEMBERS}]` };
     }
 
-    const control = lookup(CONTROL_ESCAPES, c);
-
-    if (control !== undefined) {
-      return { kind: "atom", out: control, caseless: false };
-    }
-
-    if (c.charCodeAt(0) < 0x80 && !isWordChar(c)) {
-      return { kind: "atom", out: `\\${c}`, caseless: false };
-    }
-
-    throw new UnsupportedQueryPlanError(
-      `matches supports only literal escapes and \\d \\D \\w \\W \\b \\B in the common RE2/PCRE2 subset` +
-        (inClass ? " (inside a bracket class)" : ""),
-    );
+    return undefined;
   }
 
   /**
@@ -394,7 +403,7 @@ class Parser {
       if (c === "]" && !first) {
         this.pos += 1;
 
-        return { kind: "atom", out: `${out}]`, caseless: true };
+        return { kind: "atom", out: `${out}]` };
       }
 
       first = false;
