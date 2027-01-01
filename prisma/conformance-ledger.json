@@ -605,14 +605,6 @@
       "status": "unsupported",
       "reason": "Eq requires scalar values: Prisma cannot compare list or map elements."
     },
-    "comparison/equals/number-list-against-scalar": {
-      "status": "unsupported",
-      "reason": "Cannot compare request.resource.attr.aNumberList as a column: CEL compares the whole list or map it holds."
-    },
-    "comparison/equals/projected-list-against-scalar": {
-      "status": "unsupported",
-      "reason": "Cannot compare request.resource.attr.tagNames as a column: CEL compares the whole list or map it holds."
-    },
     "comparison/equals/whole-list-literal": {
       "status": "unsupported",
       "reason": "Prisma scalar comparison and membership inputs cannot bind list or map elements; the translator refuses before constructing a filter."
@@ -624,14 +616,6 @@
     "comparison/equals/whole-list-literal-through-to-one-chain": {
       "status": "unsupported",
       "reason": "Eq requires scalar values: Prisma cannot compare list or map elements."
-    },
-    "comparison/less-than/number-list-against-scalar": {
-      "status": "unsupported",
-      "reason": "Cannot compare request.resource.attr.aNumberList as a column: CEL compares the whole list or map it holds."
-    },
-    "comparison/not-equals/bool-list-against-scalar": {
-      "status": "unsupported",
-      "reason": "Cannot compare request.resource.attr.aBoolList as a column: CEL compares the whole list or map it holds."
     },
     "comparison/not-equals/explicit-null-against-concatenation": {
       "status": "unsupported",
@@ -761,15 +745,7 @@
       "status": "unsupported",
       "reason": "Cannot translate has(request.resource.attr.obj.aString): the attribute is not mapped to a field, so no column says whether it is present."
     },
-    "null/in/error-or-boolean-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "in requires a field member and literal list, or a literal member and field collection."
-    },
     "null/in/exists-over-error-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "in requires a field member and literal list, or a literal member and field collection."
-    },
-    "null/in/missing-attribute-conjunction-in-list-with-null": {
       "status": "unsupported",
       "reason": "in requires a field member and literal list, or a literal member and field collection."
     },
@@ -780,14 +756,6 @@
     "null/in/negated-missing-attribute-in-resource-list": {
       "status": "unsupported",
       "reason": "The prisma adapter refuses this planner shape at its existing lowering boundary: Membership between two database attributes is not supported: Prisma cannot compare a related element column with an outer scalar column."
-    },
-    "null/in/negated-size-error-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "in requires a field member and literal list, or a literal member and field collection."
-    },
-    "null/in/size-error-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "in requires a field member and literal list, or a literal member and field collection."
     },
     "null/in/ternary-with-error-branch-in-list-with-null": {
       "status": "unsupported",

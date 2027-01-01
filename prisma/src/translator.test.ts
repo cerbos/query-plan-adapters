@@ -221,7 +221,9 @@ describe("nullAttributeRepresentation", () => {
         // index operator has no Prisma filter form under either representation. A null inside a
         // whole-list literal is an element too, and comparing a list is refused under either, as
         // is an `in` over a computed member. A null arithmetic operand has no CEL overload, so its
-        // fold is refused under either.
+        // fold is refused under either. A boolean expression's membership in a list holding a
+        // null is the expression itself, whose lambda body reading a column of the row is refused
+        // under either.
         const message = String(error);
 
         return message.includes("missing-attribute error") ||
@@ -229,7 +231,8 @@ describe("nullAttributeRepresentation", () => {
           message.includes("in requires a field member and literal list") ||
           message.includes("Prisma cannot compare list or map elements") ||
           message.includes("in over a scalar is a CEL error") ||
-          message.includes("operator requires string or number operands")
+          message.includes("operator requires string or number operands") ||
+          message.includes("a Prisma relation filter reads only the fields of the element it iterates")
           ? []
           : [`${golden.id} (${message})`];
       }

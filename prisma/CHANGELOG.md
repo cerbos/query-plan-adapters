@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A mapped list compared with a string, number or boolean literal (`R.attr.tagNames == "public"`, `R.attr.aNumberList < 3.0`) is now settled as CEL decides it, `==` false, `!=` true and an ordering an error, where it was refused with `UnsupportedQueryPlanError`. A list reached through a to-one relation is still refused.
+
+- `b in [true, null]` over a boolean expression `b` (a comparison, `&&`, `||`, a macro) is now translated as `b`, and `b in [false, ...]` as `!b`, where the membership was refused. `size()` of a number or boolean column as the member is settled as CEL's error.
+
 - Fixed: `hasIntersection`, `hasAny`, `hasAll` and `in` reading a string, number or boolean column through a to-one relation as their list (`R.attr.parent.name.hasAny(["a"])`, `"a" in R.attr.parent.name`) were translated as an equality on that column, which returned rows the PDP denies: CEL has no such overload and raises an error on every row. They are now settled as that error.
 
 - More CEL type errors are settled as the error decides the row, where they were refused with `UnsupportedQueryPlanError`: `hasIntersection` (and `hasAny`, `hasAll`) with a scalar column or a string or map literal on either side, `in` over a scalar column, and a comparison over arithmetic CEL has no overload for (`R.attr.aString * 0.0 == 0.0`, `R.attr.aBool + R.attr.n == 6.0`, `null + "x"`) or over a ternary whose condition is not a boolean.
