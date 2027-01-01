@@ -6,6 +6,7 @@
 - `in` with a computed needle against a literal list (`(R.attr.aBool ? R.attr.aNumber : R.attr.parent.aNumber) in [2.5, 5.0]`, `size(R.attr.aString) in [1, 2]`) and a logical connective compared with a boolean (`(R.attr.a && R.attr.b) == false`) now translate. They threw `UnsupportedQueryPlanError`.
 - `size()` of a string or a list column divided by, or taken modulo, a non-zero whole constant (`size(R.attr.aString) / 2 > 1`) now translates as CEL's truncating int arithmetic. It threw `UnsupportedQueryPlanError`.
 - `matches()` reads a repeated anchor (`^*a$`), a branch an anchor makes unmatchable (`a$b|^one$`) and anchors inside a pattern's only group (`(^o|e$)`). They threw `UnsupportedQueryPlanError`.
+- Arithmetic, string concatenation, `upperAscii()` and `lowerAscii()` over a field read through a to-one relation (`R.attr.parent.aNumber - 0.5 != 2.5`) now translate when compared. They threw `UnsupportedQueryPlanError`.
 - `double()` over a number column (`double(R.attr.parent.aNumber) >= 51.0`), `lowerAscii()` and the deprecated `has_intersection` spelling now translate. They threw `UnsupportedQueryPlanError`.
 
 ## v0.8.0

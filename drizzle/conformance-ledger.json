@@ -81,14 +81,6 @@
       "status": "unsupported",
       "reason": "Cannot translate 'mult' of an int with a whole number from 2^53: the plan carries numbers as doubles, so the int the policy wrote is not known."
     },
-    "arithmetic/subtract/negated-relation-field-minus-constant-not-equals": {
-      "status": "unsupported",
-      "reason": "Arithmetic over a field reached through a relation needs the relation's row in a scalar expression, and the adapter reads relations only through EXISTS subqueries, so it is refused."
-    },
-    "arithmetic/subtract/relation-field-minus-constant-not-equals": {
-      "status": "unsupported",
-      "reason": "Arithmetic over a field reached through a relation needs the relation's row in a scalar expression, and the adapter reads relations only through EXISTS subqueries, so it is refused."
-    },
     "cast/double/malformed-string": {
       "status": "unsupported",
       "reason": "double() cast over a string column \u2014 same whole-string-versus-leading-digits divergence as the int() cast over a string: Cannot translate double(): SQL CAST does not reproduce CEL conversion semantics \u2014 it reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero. The adapter rejects the shape instead of returning rows the PDP denies."
@@ -296,10 +288,6 @@
       "status": "unsupported",
       "reason": "aBoolList is a column declared indexable, which holds the whole list: it can only be read by constant position, membership or hasIntersection, so a list read as a condition is refused."
     },
-    "membership/in/arithmetic-int-in-fractional-list": {
-      "status": "unsupported",
-      "reason": "The needle is arithmetic over a field reached through a relation, which needs the relation's row in a scalar expression, and the adapter reads relations only through EXISTS subqueries, so it is refused."
-    },
     "membership/in/comparison-result-in-bool-list": {
       "status": "unsupported",
       "reason": "Comparison operator missing value operand."
@@ -447,18 +435,6 @@
     "string/concatenate/negated-null-principal-attribute": {
       "status": "unsupported",
       "reason": "add(null, \"canary\") has no column operand to say which dialect spells concatenation (|| is logical OR on MySQL), so it is refused; CEL has no overload for it either."
-    },
-    "string/concatenate/negated-to-one-relation-plus-literal": {
-      "status": "unsupported",
-      "reason": "Cannot use relation 'request.resource.attr.parent.aString' as a scalar value expression."
-    },
-    "string/concatenate/negated-two-to-one-hops": {
-      "status": "unsupported",
-      "reason": "Cannot use relation 'request.resource.attr.parent.aString' as a scalar value expression."
-    },
-    "string/concatenate/two-to-one-hops": {
-      "status": "unsupported",
-      "reason": "Cannot use relation 'request.resource.attr.parent.aString' as a scalar value expression."
     },
     "string/contains/nul-needle": {
       "status": "unsupported",

@@ -245,6 +245,10 @@ still reads that column by position.
   `pred == true` is for every other predicate.
 - `size(x) / 2` and `size(x) % 3` are CEL int arithmetic, as `int(<integer column>)` is: the
   division truncates, over a string or a list held in one column and a non-zero whole constant.
+- Arithmetic, string `+` and the ASCII case folds over a field read through a to-one relation
+  (`R.attr.parent.aNumber - 0.5 != 2.5`, `R.attr.parent.aString + R.attr.peer.aString == "ab"`) are
+  compared inside that relation's subquery, over one or two relations. An absent hop, or a NULL
+  column on it, is UNKNOWN under both polarities.
 - `double(x)` over a number column is `x`: an attribute reaches CEL from JSON, where every number
   is already a double. `double()` of a string still throws.
 - A two-variable macro (`L.exists(i, v, ...)`) throws: an element's index or a map's key is not a
@@ -544,7 +548,7 @@ case in the tier; planner-divergence cases are skipped, not run, and count as no
 | --- | --- |
 | core | 45 / 45 |
 | extended | 117 / 124 |
-| adversarial | 613 / 755 |
+| adversarial | 619 / 755 |
 
 Every case that runs and does not pass is refused with `UnsupportedQueryPlanError`; none returns
 wrong rows on 0.58.0. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its

@@ -1144,12 +1144,53 @@ const compareConversions: ComparisonStage = (context, left, right) => {
   return undefined;
 };
 
+const SCALAR_OPERATORS = new Set([...Object.keys(ARITHMETIC_OPERATORS), "lowerAscii", "upperAscii"]);
+
+/**
+ * The to-one relation chains the fields of two scalar expressions are read through, when there
+ * are one or two and the expressions are arithmetic, concatenation and case folds over fields and
+ * constants. The comparison is then evaluated inside those relations' subqueries, where the
+ * related columns are in scope, and is UNKNOWN where a hop is absent, as CEL's missing path is.
+ */
+const toOneChains = (
+  operands: PlanExpressionOperand[],
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+): RelationMapping[][] | undefined => {
+  const chains: RelationMapping[][] = [];
+
+  const visit = (operand: PlanExpressionOperand): boolean => {
+    if (isValueOperand(operand)) return true;
+
+    if (!isNameOperand(operand)) {
+      return isExpressionOperand(operand) && SCALAR_OPERATORS.has(operand.operator) && operand.operands.every(visit);
+    }
+
+    const chain = resolveFieldReference(operand.name, mapper).relations;
+    const open = chain.filter((relation) => !options.skipRelations?.has(relation));
+
+    if (open.length > 0 && !chains.some((known) => known.length === chain.length && known.every((relation, i) => relation === chain[i]))) {
+      chains.push(chain);
+    }
+
+    return open.every((relation) => relation.type === "one");
+  };
+
+  return operands.every(visit) && chains.length > 0 && chains.length <= 2 ? chains : undefined;
+};
+
 const compareExpressions = (
-  { operator, mapper, options }: ComparisonContext,
+  { operator, mapper, options: outer }: ComparisonContext,
   left: PlanExpressionOperand,
   right: PlanExpressionOperand,
   ordersStrings: boolean,
 ): SQL => {
+  const chains = toOneChains([left, right], mapper, outer);
+
+  const options = chains
+    ? { ...outer, skipRelations: new Set([...(outer.skipRelations ?? []), ...chains.flat()]) }
+    : outer;
+
   const leftExpr = buildValueExpression(left, mapper, options);
   const rightExpr = buildValueExpression(right, mapper, options);
 
@@ -1161,7 +1202,11 @@ const compareExpressions = (
     isNameOperand(operand) &&
     mappingNullRepresentation(resolveFieldReference(operand.name, mapper).mapping) === "explicit";
 
-  return applyComparisonWithExpression(operator, l, r, explicitNull(left), explicitNull(right));
+  const comparison = applyComparisonWithExpression(operator, l, r, explicitNull(left), explicitNull(right));
+
+  return chains
+    ? wrapCombinedRelations(comparison, chains[0]!, chains[1] ?? [], "scalar expression", outer)
+    : comparison;
 };
 
 const compareScalars = (
