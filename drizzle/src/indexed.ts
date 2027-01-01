@@ -179,10 +179,13 @@ export function indexedMembership({
   column,
   indexable,
   values,
+  every = false,
 }: {
   column: AnyColumn;
   indexable: Indexable;
   values: readonly Value[];
+  /** `list.isSubset(values)`: every element equals one of `values`, so an empty list passes. */
+  every?: boolean;
 }): SQL {
   const scalars = values.map((value): Scalar => {
     if (
@@ -206,23 +209,20 @@ export function indexedMembership({
       ? sql`false`
       : sql`(${sql.join(equalities, sql` or `)})`;
 
-  if (indexable === "pgArray") {
-    assertPgArrayColumn(column);
-
-    return postgresMembership(sql`to_jsonb(${column})`, scalars, anyOf);
-  }
-
-  if (indexable !== "json") {
+  if (indexable !== "pgArray" && indexable !== "json") {
     throw new Error("Unknown indexable storage shape");
   }
 
+  const { isArray } = listProbes(column, indexable);
+  let elements: SQL;
+  let match: SQL;
+
   if (is(column, PgColumn)) {
-    assertPgJsonColumn(column);
+    const source = indexable === "pgArray" ? sql`to_jsonb(${column})` : sql`cast(${column} as jsonb)`;
 
-    return postgresMembership(sql`cast(${column} as jsonb)`, scalars, anyOf);
-  }
-
-  if (is(column, MySqlColumn)) {
+    elements = sql`jsonb_array_elements(${source}) as cerbos_element(v)`;
+    match = anyOf(scalars.map((value) => postgresElementEquality(sql.raw("cerbos_element.v"), value)));
+  } else if (is(column, MySqlColumn)) {
     if (dataTypeOf(column) !== "json") {
       throw new Error('indexable: "json" requires a MySQL JSON column');
     }
@@ -233,32 +233,27 @@ export function indexedMembership({
     // confuse it with, and every other comparison against that NULL leaves the row out.
     const element = sql.raw("cerbos_element.v");
 
-    const match = anyOf(
+    elements = sql`json_table(${column}, '$[*]' columns (v json path '$')) as cerbos_element`;
+    match = anyOf(
       scalars.map((value) =>
         value === null ? sql`${element} is null` : mysqlElementEquality(element, value),
       ),
     );
-
-    return sql`(case when json_type(${column}) = 'ARRAY' then exists (select 1 from json_table(${column}, '$[*]' columns (v json path '$')) as cerbos_element where ${match}) end)`;
-  }
-
-  if (is(column, SQLiteColumn)) {
-    assertSqliteJsonColumn(column);
-
-    const match = anyOf(
+  } else {
+    elements = sql`json_each(${column}) as cerbos_element`;
+    match = anyOf(
       scalars.map((value) =>
-        sqliteElementEquality(
-          sql.raw("cerbos_element.type"),
-          sql.raw("cerbos_element.value"),
-          value,
-        ),
+        sqliteElementEquality(sql.raw("cerbos_element.type"), sql.raw("cerbos_element.value"), value),
       ),
     );
-
-    return sql`(case when json_type(${column}) = 'array' then exists (select 1 from json_each(${column}) as cerbos_element where ${match}) end)`;
   }
 
-  throw new Error("Indexed JSON columns require PostgreSQL, SQLite or MySQL");
+  // `IS NOT TRUE` counts the element MySQL reads back as NULL, which equals no literal.
+  const found = every
+    ? sql`not exists (select 1 from ${elements} where ${match} is not true)`
+    : sql`exists (select 1 from ${elements} where ${match})`;
+
+  return sql`(case when ${isArray} then ${found} end)`;
 }
 
 /**
@@ -429,17 +424,6 @@ function postgresEquality(source: SQL, index: number, value: Scalar): SQL {
   const equality = postgresElementEquality(element, value);
 
   return sql`(case when jsonb_typeof(${source}) = 'array' and ${element} is not null then ${equality} end)`;
-}
-
-function postgresMembership(
-  source: SQL,
-  values: readonly Scalar[],
-  anyOf: (equalities: SQL[]) => SQL,
-): SQL {
-  const element = sql.raw("cerbos_element.v");
-  const match = anyOf(values.map((value) => postgresElementEquality(element, value)));
-
-  return sql`(case when jsonb_typeof(${source}) = 'array' then exists (select 1 from jsonb_array_elements(${source}) as cerbos_element(v) where ${match}) end)`;
 }
 
 /** One jsonb element against a literal: a number by its double value, anything else as jsonb. */

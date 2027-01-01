@@ -1,13 +1,15 @@
 import type { PlanExpressionOperand, Value } from "@cerbos/core";
 
-import { getMappingEntry } from "./mapper";
+import { dataTypeOf } from "./compat";
+import { resolveIndexedMembership } from "./indexed";
+import { getMappingEntry, isColumn, isMappingConfig, resolveFieldReference } from "./mapper";
 import {
   isExpressionOperand,
   isNameOperand,
   isOperatorCall,
   isValueOperand,
 } from "./operands";
-import type { ExpressionOperand } from "./operands";
+import type { ExpressionOperand, NamedOperand } from "./operands";
 import type { ResolvedMapper } from "./types";
 import { isBoolean, isString, lookup, pair, single, triple, typeofValue } from "./narrowing";
 
@@ -151,12 +153,24 @@ const liftConstantTernary = (node: ExpressionOperand): PlanExpressionOperand => 
  * and `L.isSubset(K)` is `L.all(e, e in K)`: each is true exactly when every element of `L` passes,
  * is true over an empty `L`, and errors exactly where reading `L` does. `!=` is the negation.
  */
-const rewriteListFunction = (node: ExpressionOperand): PlanExpressionOperand => {
+const isIndexedList = (reference: string, mapper: ResolvedMapper): boolean => {
+  try {
+    return resolveIndexedMembership(reference, mapper, { nullRepresentation: "omitted" }) !== undefined;
+  } catch {
+    return false;
+  }
+};
+
+const rewriteListFunction = (node: ExpressionOperand, mapper: ResolvedMapper): PlanExpressionOperand => {
   const membershipOver = (
-    list: PlanExpressionOperand,
+    list: NamedOperand,
     constants: (string | number | boolean)[],
     negate: boolean,
   ) => {
+    // A list held in one declared column has no relation for all() to range over: it is read
+    // whole, as `isSubset`, which `filter.ts` lowers over that storage.
+    if (!negate && isIndexedList(list.name, mapper)) return call("isSubset", list, value(constants));
+
     // An or of equalities, not `in`: CEL's `==` is false for a null element, never an error.
     const body =
       constants.length === 0
@@ -267,6 +281,29 @@ const rewriteConstantKeyIndex = (node: ExpressionOperand, mapper: ResolvedMapper
   if (getMappingEntry(receiver.name, mapper) !== undefined) return node;
 
   return getMappingEntry(dotted, mapper) !== undefined ? { name: dotted } : node;
+};
+
+// -- double() of a number column --------------------------------------------------------------------
+
+/**
+ * `double(R.attr.n)` over a number column is `R.attr.n`: an attribute reaches CEL from JSON, where
+ * every number is already a double, so the conversion is the identity and errors exactly where
+ * reading the attribute does. A string column, a transform and a lambda variable are left alone.
+ */
+const rewriteDoubleOfNumber = (node: ExpressionOperand, mapper: ResolvedMapper): PlanExpressionOperand => {
+  if (node.operator !== "double" || node.operands.length !== 1) return node;
+  const [operand] = single(node.operands);
+
+  if (!isNameOperand(operand)) return node;
+
+  try {
+    const { mapping } = resolveFieldReference(operand.name, mapper);
+    const column = isMappingConfig(mapping) ? (mapping.transform ?? mapping.valueType) === undefined && mapping.column : isColumn(mapping) && mapping;
+
+    return column && dataTypeOf(column) === "number" ? operand : node;
+  } catch {
+    return node;
+  }
 };
 
 // -- timestamps shifted by a constant duration -------------------------------------------------------
@@ -403,8 +440,9 @@ export const rewritePlan = (
 
   for (const rewrite of [
     (candidate: ExpressionOperand) => rewriteConstantKeyIndex(candidate, mapper),
+    (candidate: ExpressionOperand) => rewriteDoubleOfNumber(candidate, mapper),
     liftConstantTernary,
-    rewriteListFunction,
+    (candidate: ExpressionOperand) => rewriteListFunction(candidate, mapper),
     rewriteMembership,
     rewriteShiftedTimestamp,
   ]) {

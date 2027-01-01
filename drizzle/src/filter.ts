@@ -31,6 +31,7 @@ import {
 } from "./mapper";
 import {
   assertPlannerOperators,
+  extractArrayValue,
   extractLambdaComponents,
   isExpressionOperand,
   isNameOperand,
@@ -932,6 +933,21 @@ export const buildFilterFromExpression = (
         }),
         negated,
       );
+    case "isSubset": {
+      // What `rewrite.ts` leaves of `L.isSubset(K)` over a list held in one declared column.
+      const [list, constants] = operands;
+      const values = constants && extractArrayValue(constants);
+
+      const indexed =
+        operands.length === 2 && list && isNameOperand(list) && values
+          ? resolveIndexedMembership(list.name, mapper, options)
+          : undefined;
+
+      if (!indexed || !values) throw new UnsupportedQueryPlanError(`Unsupported operator: ${operator}`);
+
+      return withPolarity(indexedMembership({ ...indexed, values, every: true }), negated);
+    }
+
     case "ancestorOf":
     case "descendentOf":
     case "overlaps":

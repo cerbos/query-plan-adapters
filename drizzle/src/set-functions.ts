@@ -20,7 +20,10 @@ export function rewriteSetFunctions(expr: PlanExpressionOperand): PlanExpression
 
   const operands = expr.operands.map(rewriteSetFunctions);
 
-  return setFunction(expr.operator, operands) ?? call(expr.operator, operands);
+  // The deprecated spelling of hasIntersection, which the planner passes through unchanged.
+  const operator = expr.operator === "has_intersection" ? "hasIntersection" : expr.operator;
+
+  return setFunction(operator, operands) ?? call(operator, operands);
 }
 
 function setFunction(

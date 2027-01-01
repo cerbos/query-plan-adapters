@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `isSubset`, `hasOnly`, `hasExactly` and `L.except(K) == []` against a literal list now translate over a list held in one `indexable` column (`R.attr.aNumberList.hasOnly([2, 3])`). They threw `UnsupportedQueryPlanError`.
+- `double()` over a number column (`double(R.attr.parent.aNumber) >= 51.0`), `lowerAscii()` and the deprecated `has_intersection` spelling now translate. They threw `UnsupportedQueryPlanError`.
+
 ## v0.8.0
 
 - Fixed an over-grant: a non-boolean attribute as a ternary condition (`R.attr.aNumber ? A : B`) took branch `B`. It is CEL's type error, which now denies every row.

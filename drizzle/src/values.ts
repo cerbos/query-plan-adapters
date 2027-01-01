@@ -1044,21 +1044,22 @@ export const buildValueExpression = (
       return buildSizeExpression(operands[0]!, mapper, options);
     case "timestamp":
       return buildTimestampExpression(operands, mapper, options);
+    case "lowerAscii":
     case "upperAscii": {
-      // CEL's upperAscii folds the 26 ASCII letters and nothing else. UPPER follows the
-      // store's own Unicode case mapping (PostgreSQL and MySQL fold é to É), so the fold is
-      // spelled as 26 byte-exact REPLACEs, which every dialect evaluates identically.
+      // CEL's lowerAscii and upperAscii fold the 26 ASCII letters and nothing else. LOWER and
+      // UPPER follow the store's own Unicode case mapping (PostgreSQL and MySQL fold é to É), so
+      // the fold is spelled as 26 byte-exact REPLACEs, which every dialect evaluates identically.
       const [receiver] = operands;
 
       if (operands.length !== 1 || receiver === undefined) {
-        throw new UnsupportedQueryPlanError("'upperAscii' operator requires exactly one operand");
+        throw new UnsupportedQueryPlanError(`'${operator}' operator requires exactly one operand`);
       }
 
       const receiverColumn = columnForOperand(receiver, mapper);
 
       if (receiverColumn !== undefined && dataTypeOf(receiverColumn) !== "string") {
         throw new UnsupportedQueryPlanError(
-          "Cannot translate upperAscii() over a column that is not a string column",
+          `Cannot translate ${operator}() over a column that is not a string column`,
         );
       }
 
@@ -1066,7 +1067,11 @@ export const buildValueExpression = (
 
       for (let code = 97; code <= 122; code++) {
         const lower = String.fromCharCode(code);
-        folded = sql`replace(${folded}, ${lower}, ${lower.toUpperCase()})`;
+        const upper = lower.toUpperCase();
+
+        folded = operator === "upperAscii"
+          ? sql`replace(${folded}, ${lower}, ${upper})`
+          : sql`replace(${folded}, ${upper}, ${lower})`;
       }
 
       return folded;
