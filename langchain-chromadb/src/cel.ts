@@ -466,6 +466,13 @@ export const parseRfc3339Timestamp = (
   return checkedTimestamp(timestampNanos);
 };
 
+/** The UTC calendar year, as cel-go's `getFullYear()` without a time zone reads it. */
+export const utcYear = ({ nanos }: CelTimestamp): number => {
+  const millis = nanos / 1_000_000n - (nanos % 1_000_000n < 0n ? 1n : 0n);
+
+  return new Date(Number(millis)).getUTCFullYear();
+};
+
 /** cel-go's range check on every timestamp it makes: years 1 to 9999. */
 const checkedTimestamp = (nanos: bigint): CelTimestamp | EvaluationError =>
   nanos < MIN_TIMESTAMP_NANOS || nanos > MAX_TIMESTAMP_NANOS

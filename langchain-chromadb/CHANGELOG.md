@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Under `allowPostFilter`, the post-filter now answers shapes it used to refuse with
+  `UnsupportedOperatorError`:
+  - arithmetic between a stored number and an integral literal (`R.attr.x + 1.0 > 2.0`,
+    `R.attr.x / 2.0`), read as double arithmetic. The planner emits the same plan for
+    `R.attr.x + 1`, which the PDP's `check()` answers with an error on every record
+    ([#544](https://github.com/cerbos/query-plan-adapters/issues/544)): write the fractional
+    literal. Arithmetic between two integral literals is still refused;
+  - a divisor that reads, and `string()` of, a key declared `numericType: "integer"`, which holds
+    no -0.0 for the client's JSON to lose;
+  - `lowerAscii()`, `timestamp.getFullYear()` (UTC; the time zone overload is refused) and
+    `dyn()`;
+  - `hasAll`, `hasAny`, `hasOnly` and `hasExactly` between two lists neither of which is a
+    literal, and the deprecated `has_intersection` spelling of `hasIntersection`, which also
+    becomes a `$contains` filter over a `listElements` key;
+  - arithmetic and casts over an element indexed out of a literal list (`int(x) / [1, 2][i]`).
+
 ## v0.5.0
 
 - **Breaking:** `queryPlanToChromaDB` now throws `TypeError` for a non-boolean `allowPostFilter`, even on unconditional plans.

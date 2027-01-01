@@ -231,6 +231,7 @@ function postFilterFields(
       declared(reference) || resolveField(reference).jsonPath !== undefined,
     metadataKey: (reference) => resolveField(reference).name,
     isBoolean: (reference) => resolveField(reference).valueType === "boolean",
+    isInteger: (reference) => resolveField(reference).numericType === "integer",
     jsonPath: (reference) => resolveField(reference).jsonPath,
     jsonPresence: (reference) => {
       const field = resolveField(reference);

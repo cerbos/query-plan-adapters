@@ -27,6 +27,7 @@ import {
   temporalArithmetic,
   timeSince,
   toHierarchy,
+  utcYear,
   valuesEqual,
 } from "./cel";
 import type { CelMap, CelValue, ComparisonOperator } from "./cel";
@@ -61,6 +62,8 @@ export interface PostFilterFields {
   metadataKey: (reference: string) => string;
   /** Whether the mapping declares every value stored under the reference a boolean. */
   isBoolean: (reference: string) => boolean;
+  /** Whether the mapping declares every value stored under the reference an integer. */
+  isInteger: (reference: string) => boolean;
   /**
    * For a reference resolved through a key declared `valueType: "json"`, the path from the
    * document the key holds to the value; `undefined` for a scalar key.
@@ -513,6 +516,11 @@ const stringTest = (
       : EVALUATION_ERROR,
   );
 
+const asciiFold = (letters: RegExp, fold: (letters: string) => string): Compiler =>
+  strict(1, "other", ([receiver]) =>
+    isString(receiver) ? receiver.replace(letters, fold) : EVALUATION_ERROR,
+  );
+
 // -- arithmetic ----------------------------------------------------------------------------------
 
 type ArithmeticOperator = "add" | "sub" | "mult" | "div" | "mod";
@@ -565,15 +573,10 @@ function arithmeticMode(
     return "error";
   }
 
-  // Next to a certain double, an integral literal can only be a double: an int would not type-check.
-  if (has("double")) return "dynamic";
-
-  if (has("ambiguous") && has("attribute")) {
-    throw new UnsupportedOperatorError(
-      operator,
-      `${operator} meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so \`R.attr.x + 1\` is an error where \`R.attr.x + 1.0\` is not`,
-    );
-  }
+  // Next to a certain double or a stored number, which is a double, an integral literal can only
+  // be a double: an int would not type-check. The planner drops the literal's type, so the int
+  // spelling has the same plan (cerbos/query-plan-adapters#544).
+  if (has("double") || has("attribute")) return "dynamic";
 
   if (left === "ambiguous" && right === "ambiguous") {
     throw new UnsupportedOperatorError(
@@ -627,15 +630,19 @@ function temporalType(
 /**
  * Why the sign of a stored zero is unknown. The chromadb JS client sends metadata as JSON, and
  * `JSON.stringify(-0)` is `"0"`, so a -0.0 the PDP saw as an attribute reads back from Chroma as 0.
- * Only an operation that can observe a zero's sign is affected: a divisor, and `string()`.
+ * Only an operation that can observe a zero's sign is affected: a divisor, and `string()`. A key
+ * declared `numericType: "integer"` holds no -0.0 to lose.
  */
 const SIGNED_ZERO =
   "the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost";
 
-/** Whether the operand's value can depend on a metadata read (a reference that is not a lambda variable). */
+/**
+ * Whether the operand's value can depend on a metadata read that may have lost a zero's sign: a
+ * reference that is neither a lambda variable nor a key declared an integer.
+ */
 function readsMetadata(operand: PlanExpressionOperand, ctx: Context): boolean {
   if (isVariable(operand)) {
-    return !ctx.bindings.has(operand.name.split(".")[0]!);
+    return !ctx.bindings.has(operand.name.split(".")[0]!) && !ctx.fields.isInteger(operand.name);
   }
 
   if (isExpression(operand)) {
@@ -708,7 +715,7 @@ const arithmetic =
     ) {
       throw new UnsupportedOperatorError(
         "div",
-        `div by a value read from metadata: ${SIGNED_ZERO}, and IEEE division by a zero gives the infinity of its sign`,
+        `div by a value read from metadata not declared numericType: "integer": ${SIGNED_ZERO}, and IEEE division by a zero gives the infinity of its sign`,
       );
     }
 
@@ -1113,11 +1120,8 @@ const OPERATORS = {
   startsWith: stringTest((receiver, prefix) => receiver.startsWith(prefix)),
   endsWith: stringTest((receiver, suffix) => receiver.endsWith(suffix)),
   // cel-go's strings extension: only the 26 ASCII letters are folded, every other code point kept.
-  upperAscii: strict(1, "other", ([receiver]) =>
-    isString(receiver)
-      ? receiver.replace(/[a-z]+/g, (letters) => letters.toUpperCase())
-      : EVALUATION_ERROR,
-  ),
+  upperAscii: asciiFold(/[a-z]+/g, (letters) => letters.toUpperCase()),
+  lowerAscii: asciiFold(/[A-Z]+/g, (letters) => letters.toLowerCase()),
   matches: (operands, ctx) => {
     const [receiver, pattern] = pair(exactly(operands, 2, "matches"));
 
@@ -1205,6 +1209,9 @@ const OPERATORS = {
   div: arithmetic("div"),
   mod: arithmetic("mod"),
 
+  // `dyn()` changes what the type checker accepts, never the value.
+  dyn: (operands, ctx) => single(compileAll(operands, 1, ctx))[0],
+
   // A list literal the plan builds from expressions: an element that errors makes the whole list one.
   list: (operands, ctx) => {
     const compiled = operands.map((op) => compile(op, ctx));
@@ -1215,7 +1222,10 @@ const OPERATORS = {
   index: (operands, ctx) => {
     const [target, key] = pair(exactly(operands, 2, "index"));
 
-    return indexInto(compile(target, ctx), compile(key, ctx));
+    const collection = compile(target, ctx);
+
+    // An element of a literal list is as certain, and as inexact, as the list.
+    return { ...collection, ...indexInto(collection, compile(key, ctx)), type: elementType(target) };
   },
   struct: (operands, ctx) => compileMapLiteral(operands, ctx),
   "get-field": (operands, ctx) => {
@@ -1280,7 +1290,7 @@ const OPERATORS = {
     ) {
       throw new UnsupportedOperatorError(
         "string",
-        `string() over a number read from metadata: ${SIGNED_ZERO}, and string() renders -0.0 as "-0"`,
+        `string() over a number read from metadata not declared numericType: "integer": ${SIGNED_ZERO}, and string() renders -0.0 as "-0"`,
       );
     }
 
@@ -1327,6 +1337,19 @@ const OPERATORS = {
     (value) =>
       isString(value) ? parseGoDuration(value) : EVALUATION_ERROR,
   ),
+  // `timestamp.getFullYear()`: the UTC year, a CEL int.
+  getFullYear: (operands, ctx) => {
+    if (operands.length !== 1) {
+      throw new UnsupportedOperatorError(
+        "getFullYear",
+        "getFullYear() with a time zone: the post-filter evaluates the UTC overload only",
+      );
+    }
+
+    return strict(1, "int", ([value]) =>
+      value instanceof CelTimestamp ? utcYear(value) : EVALUATION_ERROR,
+    )(operands, ctx);
+  },
   timeSince: (operands, ctx) => {
     const [operand] = single(compileAll(operands, 1, ctx));
     // Cerbos evaluates `timeSince` against one clock reading per request. The plan carries none, so

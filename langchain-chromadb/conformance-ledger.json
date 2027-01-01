@@ -1,38 +1,6 @@
 {
   "adapter": "langchain-chromadb",
   "cases": {
-    "arithmetic/add/absorbed-by-large-double-equals": {
-      "status": "unsupported",
-      "reason": "add meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
-    "arithmetic/add/absorbed-by-large-double-not-equals": {
-      "status": "unsupported",
-      "reason": "add meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
-    "arithmetic/add/constant-plus-field-value-first": {
-      "status": "unsupported",
-      "reason": "add meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
-    "arithmetic/add/field-at-int32-max-plus-constant": {
-      "status": "unsupported",
-      "reason": "Same refusal as arithmetic/add/field-plus-constant: the post-filter cannot tell whether the integral literal was written as an int or a double, which decides whether CEL errors."
-    },
-    "arithmetic/add/field-plus-constant": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "arithmetic/add/on-both-sides": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "arithmetic/add/self-division-plus-constant-greater-than": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the divisor reads metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and IEEE division by zero gives the infinity of that sign."
-    },
-    "arithmetic/add/self-division-plus-constant-not-equals": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the divisor reads metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and IEEE division by zero gives the infinity of that sign."
-    },
     "arithmetic/add/size-plus-int-past-2-53": {
       "status": "unsupported",
       "reason": "Add meets an int with a whole literal at or past 2^53, which the plan carries as a double that may round a different int the policy wrote."
@@ -41,109 +9,17 @@
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: `+` over a ternary whose arms are a stored number and int() has a CEL type the plan does not carry, and CEL has no int/double overload."
     },
-    "arithmetic/add/value-first": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "arithmetic/divide/column-by-to-one-field": {
-      "status": "unsupported",
-      "reason": "Div by a value read from metadata: the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost, and IEEE division by a zero gives the infinity of its sign."
-    },
     "arithmetic/divide/field-by-field": {
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the divisor reads metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and IEEE division by zero gives the infinity of that sign."
-    },
-    "arithmetic/divide/fractional-quotient": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "arithmetic/divide/fractional-threshold": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "arithmetic/divide/int-by-list-index": {
-      "status": "unsupported",
-      "reason": "The post-filter refuses division beside an operand whose CEL type the plan does not carry, here an element of a literal list: an int element divides with truncation and a double one is an error."
-    },
-    "arithmetic/divide/negated-different-offsets": {
-      "status": "unsupported",
-      "reason": "The post-filter refuses subtraction of a whole-number literal from a stored number. The plan loses the distinction between an int and a double literal, which changes whether CEL can subtract them."
-    },
-    "arithmetic/divide/negated-same-offsets": {
-      "status": "unsupported",
-      "reason": "The post-filter refuses subtraction of a whole-number literal from a stored number. The plan loses the distinction between an int and a double literal, which changes whether CEL can subtract them."
-    },
-    "arithmetic/divide/negated-self-division-equals": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the divisor reads metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and IEEE division by zero gives the infinity of that sign."
-    },
-    "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
-      "status": "unsupported",
-      "reason": "div meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
-    "arithmetic/divide/negative-zero-divisor": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
     },
     "arithmetic/divide/nested-division-divisor": {
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the divisor reads metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and IEEE division by zero gives the infinity of that sign."
     },
-    "arithmetic/divide/positive-zero-divisor": {
-      "status": "unsupported",
-      "reason": "div meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
-    "arithmetic/divide/self-division-greater-than": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the divisor reads metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and IEEE division by zero gives the infinity of that sign."
-    },
-    "arithmetic/divide/self-division-not-equals": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the divisor reads metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and IEEE division by zero gives the infinity of that sign."
-    },
-    "arithmetic/divide/zero-divisor-in-list-literal": {
-      "status": "unsupported",
-      "reason": "div meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
-    "arithmetic/divide/zero-divisor-in-map-literal": {
-      "status": "unsupported",
-      "reason": "div meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
-    "arithmetic/multiply/inexact-fraction-equals": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "arithmetic/multiply/nan-times-zero-plus-column": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the divisor reads metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and IEEE division by zero gives the infinity of that sign."
-    },
-    "arithmetic/multiply/negative-multiplier": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "arithmetic/multiply/nested-sum": {
-      "status": "unsupported",
-      "reason": "add meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
     "arithmetic/multiply/size-int64-overflow": {
       "status": "unsupported",
       "reason": "Mult meets an int with a whole literal at or past 2^53, which the plan carries as a double that may round a different int the policy wrote."
-    },
-    "arithmetic/subtract/chained": {
-      "status": "unsupported",
-      "reason": "sub meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
-    "arithmetic/subtract/constant-minus-field": {
-      "status": "unsupported",
-      "reason": "sub meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
-    "arithmetic/subtract/field-minus-constant": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "arithmetic/subtract/field-minus-constant-solved-past-int32": {
-      "status": "unsupported",
-      "reason": "sub meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
     },
     "cast/int/literal-past-double-precision": {
       "status": "unsupported",
@@ -173,14 +49,6 @@
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: `string()` reads a number from metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and `string()` renders -0.0 as \"-0\"."
     },
-    "cast/string/integer-column-negative-zero": {
-      "status": "unsupported",
-      "reason": "String() over a number read from metadata: the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost, and string() renders -0.0 as \"-0\"."
-    },
-    "cast/string/integer-column-past-a-million": {
-      "status": "unsupported",
-      "reason": "String() over a number read from metadata: the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost, and string() renders -0.0 as \"-0\"."
-    },
     "cast/string/negated-explicit-null": {
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: `string()` reads a number from metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and `string()` renders -0.0 as \"-0\"."
@@ -192,26 +60,6 @@
     "cast/string/negated-missing-attribute": {
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: `string()` reads a number from metadata, and the chromadb client stores metadata through JSON, which writes -0.0 as 0. A stored zero's sign is lost, and `string()` renders -0.0 as \"-0\"."
-    },
-    "collection/except/as-lambda-body": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "collection/except/negated-as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "collection/exists/arithmetic-on-outer-attribute": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "collection/has-intersection/deprecated-snake-case": {
-      "status": "unsupported",
-      "reason": "The planner passes the deprecated has_intersection spelling through unchanged, and the adapter translates only hasIntersection."
-    },
-    "comparison/equals/list-holding-nan": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: `aDouble / 0.0` divides a stored number by an integral literal the plan ships without saying whether it was an int or a double."
     },
     "comparison/greater-or-equal/infinity-from-ternary": {
       "status": "unsupported",
@@ -277,14 +125,6 @@
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the ternary multiplies two integral literals (-1 * 0), and the plan does not carry whether each was written as an int or a double."
     },
-    "hierarchy/overlaps/computed-path": {
-      "status": "unsupported",
-      "reason": "String() over a number read from metadata: the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost, and string() renders -0.0 as \"-0\"."
-    },
-    "logic/not/deep-mixed-nesting": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
     "principal/all/left-unresolved-in-ternary-branch": {
       "status": "unsupported",
       "reason": "The planner leaves the principal list unresolved in this ternary branch, so the plan names request.principal.attr.allowedTags, which is not a value the adapter can bind and not a field of any store. The adapter refuses the reference."
@@ -292,14 +132,6 @@
     "principal/equals/left-unresolved-beside-field-in-ternary-branch": {
       "status": "unsupported",
       "reason": "The planner leaves P.attr.context unresolved in this ternary branch, so the plan compares owner with the variable request.principal.attr.context, which no store holds. The adapter refuses it."
-    },
-    "principal/filter/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped filter() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "principal/map/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped map() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
     "type-mismatch/equals/negated-on-missing-attribute": {
       "status": "unsupported",
@@ -309,25 +141,9 @@
       "status": "unsupported",
       "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the ternary divides two integral literals, and the plan does not carry whether each was written as an int or a double: `0 / 0` is an error where `0.0 / 0.0` is NaN, and the two select different rows."
     },
-    "type-mismatch/less-than/negated-string-field-against-arithmetic": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "type-mismatch/less-than/string-field-against-arithmetic": {
-      "status": "unsupported",
-      "reason": "No `Where` clause holds a computed operand, so the shape reaches the post-filter, which refuses it: the arithmetic meets an integral literal next to a stored number, and the plan does not carry whether the policy wrote it as an int or a double. CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error on every row where `R.attr.x + 1.0` is not; write a fractional literal or cast the attribute."
-    },
-    "type-mismatch/multiply/string-times-zero": {
-      "status": "unsupported",
-      "reason": "mult meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
-    },
     "type-mismatch/string/number-list-attribute": {
       "status": "unsupported",
       "reason": "string() over a number read from metadata: the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost, and string() renders -0.0 as \"-0\"."
-    },
-    "type-mismatch/subtract/negated-string-minus-number": {
-      "status": "unsupported",
-      "reason": "sub meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so `R.attr.x + 1` is an error where `R.attr.x + 1.0` is not."
     }
   }
 }
