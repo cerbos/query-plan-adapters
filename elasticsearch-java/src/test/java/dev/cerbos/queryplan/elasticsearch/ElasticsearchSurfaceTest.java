@@ -288,6 +288,13 @@ class ElasticsearchSurfaceTest {
         return ex;
     }
 
+    /** Asserts a corpus case is refused under options that declare less than the corpus mapping. */
+    private static void assertRefusedUnder(String caseId, Options options) {
+        assertThrows(UnsupportedPlanShapeException.class,
+                () -> ElasticsearchQueryPlanAdapter.toElasticsearchQuery(Corpus.plan(caseId), options),
+                caseId);
+    }
+
     // -- hand-built plans -----------------------------------------------------------------------
     //
     // Used only where no golden plan has the shape needed. The executed clause is still the one
@@ -401,7 +408,7 @@ class ElasticsearchSurfaceTest {
     /**
      * Elasticsearch does not index an empty array, so {@code []} and a missing collection look the
      * same to every query. CEL tells them apart, so polarities that would read a missing collection
-     * as an allow are refused.
+     * as an allow are refused, unless the caller declares that every document carries the list.
      */
     @Test
     void anEmptyArrayAndAMissingArrayAreTheSameDocument() throws Exception {
@@ -420,9 +427,17 @@ class ElasticsearchSurfaceTest {
         assertEquals(List.of("empty", "missing", "present"), search(SEMANTIC_SAFETY_INDEX,
                 notInScenario("collection", Map.of("exists", Map.of("field", "tags")))));
 
-        // So these corpus cases are refused.
-        assertRefusedAsLedgered("collection/all/empty-collection", UnsupportedPlanShapeException.class);
-        assertRefusedAsLedgered("collection/exists/negated", UnsupportedPlanShapeException.class);
+        // So these corpus cases are refused for a collection a resource may lack...
+        Options mayBeMissing = Corpus.OPTIONS.withPresentCollections(Set.of());
+        assertRefusedUnder("collection/all/empty-collection", mayBeMissing);
+        assertRefusedUnder("collection/exists/negated", mayBeMissing);
+        // ...and where the caller declares every resource carries the list, as the corpus mapping
+        // does, a document without elements is the empty list. The missing document, which that
+        // declaration rules out, is answered as the empty one.
+        Map<String, String> tags = Map.of(
+                "request.resource.attr.tags", "tags");
+        assertEquals(List.of("empty", "missing", "present"), search(SEMANTIC_SAFETY_INDEX,
+                inScenario("collection", clauseFor("collection/all/empty-collection", tags))));
     }
 
     /**
@@ -472,18 +487,29 @@ class ElasticsearchSurfaceTest {
 
     /**
      * Elasticsearch does not index a JSON null, so an explicit null and an absent field look the
-     * same. Under the explicit-null convention CEL can tell them apart.
+     * same. Under the explicit-null convention CEL can tell them apart, so an attribute is declared
+     * under it only when every resource carries it, and a document without the field is the null.
      */
     @Test
     void anExplicitNullAndAMissingFieldAreTheSameDocument() throws Exception {
         assertEquals(List.of("explicit-null-owner", "missing-owner"), search(SEMANTIC_SAFETY_INDEX,
                 notInScenario("null", Map.of("exists", Map.of("field", "owner")))));
 
-        // The null-selecting direction is refused...
-        assertRefusedAsLedgered("null/equals/null-literal", UnsupportedPlanShapeException.class);
+        Map<String, String> owner = Map.of("request.resource.attr.owner", "owner");
+        // `owner` is sent as an explicit null in the corpus mapping, so the null-selecting direction
+        // selects both documents without the field...
+        assertEquals(List.of("explicit-null-owner", "missing-owner"), search(SEMANTIC_SAFETY_INDEX,
+                inScenario("null", clauseFor("null/equals/null-literal", owner))));
         // ...and the presence-selecting one translates to `exists`.
         assertEquals(List.of("other-owner"), search(SEMANTIC_SAFETY_INDEX, inScenario("null",
-                clauseFor("null/not-equals/null-literal", Map.of("request.resource.attr.owner", "owner")))));
+                clauseFor("null/not-equals/null-literal", owner))));
+        // For an attribute left out when it is NULL, no resource holds a null: `== null` is false
+        // on a document with the field and an error on one without it.
+        Options leftOut = Corpus.OPTIONS.withFieldMap(owner).withScalarTypes(SCALAR_TYPES)
+                .withExplicitNullAttributes(Set.of());
+        assertEquals(List.of(), search(SEMANTIC_SAFETY_INDEX, inScenario("null", clauseOf(
+                "null/equals/null-literal", ElasticsearchQueryPlanAdapter.toElasticsearchQuery(
+                        Corpus.plan("null/equals/null-literal"), leftOut)))));
     }
 
     /**
