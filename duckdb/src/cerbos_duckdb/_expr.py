@@ -163,6 +163,7 @@ class Call(Expr):
 class Cast(Expr):
     x: Expr
     to: str
+    try_: bool = False
 
 
 @dataclass(frozen=True)

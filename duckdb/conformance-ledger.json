@@ -1,25 +1,13 @@
 {
   "adapter": "duckdb",
   "cases": {
-    "arithmetic/add/int-at-int32-max-plus-one": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
     "arithmetic/add/int-beside-double-field": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/add/int-of-string-plus-constant": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/add/int-plus-size": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Arithmetic between an int, such as size(), and a double is a CEL no-overload error, and Cerbos sends every attribute number as a double."
     },
     "arithmetic/add/negated-int-beside-double-field": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Arithmetic between an int, such as size(), and a double is a CEL no-overload error, and Cerbos sends every attribute number as a double."
     },
     "arithmetic/add/negated-size-plus-double-attribute": {
       "status": "unsupported",
@@ -31,7 +19,7 @@
     },
     "arithmetic/add/ternary-selecting-double-beside-int": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Arithmetic between an int, such as size(), and a double is a CEL no-overload error, and Cerbos sends every attribute number as a double."
     },
     "arithmetic/divide/column-by-to-one-field": {
       "status": "unsupported",
@@ -43,31 +31,11 @@
     },
     "arithmetic/divide/int-by-list-index": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/divide/int-by-ternary": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/divide/int-truncates": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/divide/int-truncates-toward-zero": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Index() translates only a constant string key into a map attribute whose member is mapped, or a constant position into a LIST column: a map literal indexed by an attribute has no SQL lookup."
     },
     "arithmetic/divide/negated-different-offsets": {
       "status": "unsupported",
       "reason": "The differences have distinct offsets. The translator refuses a computed divisor when the result depends on the sign of zero, which SQL equality cannot distinguish."
-    },
-    "arithmetic/divide/negated-int-by-ternary": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/divide/negated-int-truncates": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
     },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
@@ -85,37 +53,13 @@
       "status": "unsupported",
       "reason": "a map literal translates only with constant values."
     },
-    "arithmetic/modulo/column-divisor-at-int32-max": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/modulo/column-divisor-negative-and-zero": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/modulo/literal-zero-divisor-negated": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
     "arithmetic/modulo/negated-double-operand": {
       "status": "unsupported",
       "reason": "modulus over an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double and CEL's % is integer-only, so the PDP denies every row."
     },
-    "arithmetic/modulo/negative-dividend": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/multiply/int-overflow-past-int64": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
     "arithmetic/multiply/nan-times-zero-plus-column": {
       "status": "unsupported",
       "reason": "arithmetic combines a non-finite value with a column, which SQL cannot carry."
-    },
-    "arithmetic/multiply/negated-int-of-double-overflows": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
     },
     "arithmetic/multiply/negated-size-times-double": {
       "status": "unsupported",
@@ -127,51 +71,19 @@
     },
     "cast/double/malformed-string": {
       "status": "unsupported",
-      "reason": "'double()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Double() over a string has no exact lowering: DuckDB's CAST reads ' 12 ', which CEL rejects."
     },
     "cast/double/negated-malformed-string": {
       "status": "unsupported",
-      "reason": "'double()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/int/double-truncation-bounds": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Double() over a string has no exact lowering: DuckDB's CAST reads ' 12 ', which CEL rejects."
     },
     "cast/int/literal-past-double-precision": {
       "status": "unsupported",
       "reason": "Int literal 9007199254740992.0 is at or past 2^53: the plan carries it as a double, so its exact value is already lost."
     },
-    "cast/int/malformed-string": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/int/negated-malformed-string": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/int/negative-fraction": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/int/out-of-range-beside-relation": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/int/signed-string-before-nul": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
     "cast/int/string-beyond-double-precision": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/string/from-int-beyond-double-precision": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/string/from-int-past-exponent-threshold": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Int literal 9007199254740992.0 is at or past 2^53: the plan carries it as a double, so its exact value is already lost."
     },
     "cast/string/from-integral-ternary": {
       "status": "unsupported",
@@ -185,17 +97,9 @@
       "status": "unsupported",
       "reason": "string() over a number compared with \"0\": CEL spells 0.0 \"0\" and -0.0 \"-0\", and SQL cannot read the sign of a stored zero."
     },
-    "cast/string/from-ternary-with-int-branch": {
-      "status": "unsupported",
-      "reason": "string() over a numeric constant cannot be lowered: the plan ships an int and a double constant as the same number, which CEL renders differently (\"1000000\" and \"1e+06\")."
-    },
     "cast/string/integer-column-negative-zero": {
       "status": "unsupported",
       "reason": "String() over a number compared with \"-0\": CEL spells 0.0 \"0\" and -0.0 \"-0\", and SQL cannot read the sign of a stored zero."
-    },
-    "cast/string/negated-from-int-past-exponent-threshold": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
     },
     "cast/string/negated-from-integral-ternary": {
       "status": "unsupported",

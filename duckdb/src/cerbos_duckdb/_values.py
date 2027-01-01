@@ -209,6 +209,8 @@ def scalar_kind(v: Any) -> str:
         return scalar_kind(v.v)
     if isinstance(v, Concat):
         return "string"
+    if isinstance(v, Cast):
+        return _CAST_KIND.get(v.to, "")
     if isinstance(v, Arith):
         if scalar_kind(v.l) == "number" or scalar_kind(v.r) == "number":
             return "number"
@@ -218,6 +220,9 @@ def scalar_kind(v: Any) -> str:
         if kinds is not None and len(kinds) == 1:
             return next(iter(kinds))
     return ""
+
+
+_CAST_KIND = {"DOUBLE": "number", "BIGINT": "number", "HUGEINT": "number"}
 
 
 def case_arm_kinds(c: Case) -> set[str] | None:

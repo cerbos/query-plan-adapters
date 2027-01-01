@@ -218,14 +218,22 @@ in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 45 / 45 |
-| extended | 114 / 124 |
-| adversarial | 637 / 755 |
+| extended | 116 / 124 |
+| adversarial | 659 / 755 |
 
-Every case that does not pass is either refused with `UnsupportedPlanError` (105 cases) or is skipped
+Every case that does not pass is either refused with `UnsupportedPlanError` (90 cases) or is skipped
 because its golden file records a planner divergence (3 extended and 11 adversarial cases), which no
 adapter can pass. [`conformance-ledger.json`](conformance-ledger.json) lists each refused case with
-the mechanism that rules it out. The largest group is `int()` and `double()`: DuckDB's `CAST` reads
-`'1e3'`, `' 12 '` and `'1_000'` as integers where CEL raises, and rounds where CEL truncates.
+the mechanism that rules it out. The largest groups are a `ValueType.FLOAT` column beside a
+constant a float cannot hold, arithmetic between an int and a double attribute, and a to-one
+relation read as a map.
+
+`int()` over a `NUMBER` or `STRING` value and `double()` over a `NUMBER` value are translated: the
+conversion is `TRY_CAST` behind a guard for what CEL rejects (`' 12 '`, a double at or past 2^63),
+int arithmetic runs in `HUGEINT` and is UNKNOWN where CEL's 64-bit result overflows, and division
+truncates toward zero. `double()` over a string is refused: DuckDB's `CAST` reads `'1_000'` where
+CEL raises. An `int()` value compared with a double attribute is refused too, since DuckDB would
+compare them as doubles.
 
 The harness also checks that every fragment is self-delimiting, that translating the same plan in
 another process gives the same SQL, and that every operator the planner cannot emit is refused.

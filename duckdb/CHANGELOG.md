@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `int()` over a `NUMBER` or `STRING` value and `double()` over a `NUMBER` value are now translated
+  instead of refused. Int arithmetic (`+`, `-`, `*`, `/`, `%` beside `int()` or `size()`) is exact
+  in 64 bits and UNKNOWN where CEL raises: an overflow, a zero divisor, a malformed string.
+  `string()` of an int spells it as CEL does. `double()` over a string, and an `int()` value
+  compared with a double attribute, stay refused.
 - **Breaking:** fixed over-grants. A computed value (arithmetic, `size()`, `upperAscii()`, a
   ternary whose condition is UNKNOWN) compared with `null` matched the rows where CEL raises, and
   is now UNKNOWN there. `%` over a double expression such as `(x + 1.0) % 2` was computed where

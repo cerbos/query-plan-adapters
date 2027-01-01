@@ -55,7 +55,10 @@ _ARITH = {
     ArithOp.MOD: "%",
 }
 _TRUTH = {Truth.TRUE: "IS TRUE", Truth.FALSE: "IS FALSE", Truth.UNKNOWN: "IS NULL"}
-_FUNCTIONS = frozenset({"len", "length", "nullif", "translate"})
+_FUNCTIONS = frozenset(
+    {"len", "length", "nullif", "regexp_full_match", "translate", "trunc"}
+)
+_CAST_TYPES = frozenset({"VARCHAR", "DOUBLE", "BIGINT", "HUGEINT"})
 
 
 def quote(name: str) -> str:
@@ -142,9 +145,9 @@ class Renderer:
                 raise Unsupported(f'cannot render function "{e.name}"')
             return f"{e.name}({', '.join(self.render(a) for a in e.args)})"
         if isinstance(e, Cast):
-            if e.to not in ("VARCHAR", "DOUBLE", "BIGINT"):
+            if e.to not in _CAST_TYPES:
                 raise Unsupported(f'cannot render cast to "{e.to}"')
-            return f"CAST({self.render(e.x)} AS {e.to})"
+            return f"{'TRY_CAST' if e.try_ else 'CAST'}({self.render(e.x)} AS {e.to})"
         if isinstance(e, Subquery):
             return self.subquery(e)
         raise Unsupported(f"cannot render expression of type {type(e).__name__}")

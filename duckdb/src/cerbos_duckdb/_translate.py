@@ -488,6 +488,7 @@ class Builder:
 
         if any(map(_yields_int, n.operands)):
             _refuse_inexact_int_literal(n)
+            _refuse_int_beside_double(n)
         self._admit_float_comparison(n, m)
         lifted = _lift_list_ternary(n)
         if lifted is not None:
@@ -948,13 +949,15 @@ class Builder:
                 temporal = entry is not None and entry.value_type == ValueType.TIMESTAMP
             return parse_timestamp(self.value(operand, m), temporal)
         if op in ("double", "int"):
-            raise Unsupported(
-                f"'{op}()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects "
-                "('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() "
-                "truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)"
+            _arity(n, 1)
+            return _convert(
+                op, _yields_int(n.operands[0]), self.value(n.operands[0], m)
             )
         if op == "string":
             _arity(n, 1)
+            if _yields_int(n.operands[0]):
+                v = self.value(n.operands[0], m)
+                return Cast(Cast(as_expr(v), "BIGINT"), "VARCHAR")
             if _renders_numeric_constant(n.operands[0]):
                 raise Unsupported(
                     "string() over a numeric constant cannot be lowered: the plan ships an int and a "
@@ -1106,13 +1109,12 @@ class Builder:
             )
         if any(map(_yields_int, n.operands)):
             _refuse_inexact_int_literal(n)
-            if not all(_yields_int(o) or o.is_value for o in n.operands):
+            if not all(map(_int_operand, n.operands)):
                 raise Unsupported(
                     "arithmetic between an int, such as size(), and a double is a CEL no-overload error, "
                     "and Cerbos sends every attribute number as a double"
                 )
-            if op == ArithOp.DIV:
-                return _int_div(lv, rv)
+            return _int_arith(op, lv, rv)
         if op == ArithOp.DIV:
             return float_div(lv, rv)
         if op == ArithOp.ADD:
@@ -1858,9 +1860,30 @@ def _yields_int(n: Node) -> bool:
         return False
     if n.operator in ("size", "int"):
         return True
-    return n.operator in ("add", "sub", "mult", "div", "mod") and any(
-        map(_yields_int, n.operands)
-    )
+    if n.operator == "if":
+        return len(n.operands) == 3 and any(map(_yields_int, n.operands[1:]))
+    return n.operator in _ARITHMETIC and any(map(_yields_int, n.operands))
+
+
+def _converts_to_int(n: Node) -> bool:
+    if not n.is_expr or n.operator == "size":
+        return False
+    return n.operator == "int" or any(map(_converts_to_int, n.operands))
+
+
+def _exact_int(v: Any) -> bool:
+    return is_float(v) and v == math.trunc(v) and abs(v) < 2**53
+
+
+def _int_operand(n: Node) -> bool:
+    if n.is_value:
+        return True
+    if n.is_expr and n.operator == "if" and len(n.operands) == 3:
+        return all(
+            _exact_int(arm.value) if arm.is_value else _int_operand(arm)
+            for arm in n.operands[1:]
+        )
+    return _yields_int(n)
 
 
 def _refuse_inexact_int_literal(n: Node) -> None:
@@ -1874,17 +1897,93 @@ def _refuse_inexact_int_literal(n: Node) -> None:
                 )
 
 
-def _int_div(lv: Any, rv: Any) -> Any:
-    lv, rv = _integral(lv), _integral(rv)
-    if rv == 0:
-        raise Unsupported("integer division by zero is a CEL error")
-    if isinstance(lv, int) and isinstance(rv, int):
-        q = abs(lv) // abs(rv)
-        return float(q if (lv < 0) == (rv < 0) else -q)
-    divisor = Cast(as_expr(rv), "BIGINT")
-    if not isinstance(rv, int):
-        divisor = Call("nullif", (divisor, Lit(0)))
-    return Arith(ArithOp.INT_DIV, Cast(as_expr(lv), "BIGINT"), divisor)
+def _refuse_int_beside_double(n: Node) -> None:
+    if any(map(_converts_to_int, n.operands)) and not all(
+        map(_int_operand, n.operands)
+    ):
+        raise Unsupported(
+            "an int() value is compared only with an int or a constant: DuckDB compares a BIGINT "
+            "with a DOUBLE as doubles, which cannot tell integers past 2^53 apart"
+        )
+
+
+_INT64_MIN = -(2**63)
+_INT_ERROR = Cast(Lit(None), "BIGINT", True)
+
+
+def _convert(op: str, from_int: bool, v: Any) -> Any:
+    if from_int:
+        return v if op == "int" or is_float(v) else Cast(as_expr(v), "DOUBLE")
+    kind = scalar_kind(v)
+    if kind == "number" and op == "double":
+        return v
+    if kind == "number" and is_float(v):
+        if not math.isfinite(v) or abs(v) >= 2**53:
+            raise Unsupported(f"int({v!r}) is past 2^53 or is a CEL range error")
+        return float(math.trunc(v))
+    if kind == "number":
+        d = as_float_expr(v)
+        # CEL raises at or below -2^63 and at or above 2^63; TRY_CAST rejects only the latter.
+        in_range = Cmp(CmpOp.GT, d, Lit(float(_INT64_MIN)))
+        return Cast(when(in_range, Call("trunc", (d,))), "BIGINT", True)
+    if kind == "string" and op == "int":
+        s = Cast(as_expr(v), "VARCHAR")
+        # TRY_CAST alone reads ' 12 ', which CEL rejects.
+        digits = Call("regexp_full_match", (s, Lit("[+-]?[0-9]+")))
+        return Cast(when(digits, s), "BIGINT", True)
+    if kind == "string":
+        raise Unsupported(
+            "double() over a string has no exact lowering: DuckDB's CAST reads ' 12 ', which CEL "
+            "rejects"
+        )
+    raise Unsupported(
+        f"'{op}()' translates only over an operand declared ValueType.NUMBER"
+        + (" or ValueType.STRING" if op == "int" else "")
+    )
+
+
+def _int_arith(op: ArithOp, lv: Any, rv: Any) -> Any:
+    """CEL int arithmetic: exact in 64 bits, and an error on overflow or a zero divisor."""
+    divides = op in (ArithOp.DIV, ArithOp.MOD)
+    if divides and is_float(rv) and rv == 0:
+        return _INT_ERROR
+    if is_float(lv) and is_float(rv):
+        l, r = _integral(lv), _integral(rv)
+        return float(_integral(float(_INT_FOLD[op](l, r))))
+    le, re_ = (Cast(_int_expr(v), "HUGEINT") for v in (lv, rv))
+    if not divides:
+        return Cast(Arith(op, le, re_), "BIGINT", True)
+    if not is_float(rv):
+        re_ = Call("nullif", (re_, Lit(0)))
+    if op == ArithOp.DIV:
+        return Cast(Arith(ArithOp.INT_DIV, le, re_), "BIGINT", True)
+    out: Expr = Arith(op, le, re_)
+    if not is_float(rv) or rv == -1:
+        # CEL raises on the one modulus whose quotient overflows.
+        overflows = and_(
+            Cmp(CmpOp.EQ, le, Lit(_INT64_MIN)), Cmp(CmpOp.EQ, re_, Lit(-1))
+        )
+        out = when(Not(overflows), out)
+    return Cast(out, "BIGINT", True)
+
+
+_INT_FOLD: dict[ArithOp, Callable[[int, int], Any]] = {
+    ArithOp.ADD: lambda l, r: l + r,
+    ArithOp.SUB: lambda l, r: l - r,
+    ArithOp.MULT: lambda l, r: l * r,
+    ArithOp.DIV: lambda l, r: abs(l) // abs(r) * (1 if (l < 0) == (r < 0) else -1),
+    ArithOp.MOD: math.fmod,
+}
+
+
+def _int_expr(v: Any) -> Expr:
+    if is_float(v):
+        return Lit(_integral(v))
+    if not isinstance(v, Expr):
+        raise Unsupported(
+            "int arithmetic over a string, boolean, null or list operand is a CEL no-overload error"
+        )
+    return v
 
 
 def _integral(v: Any) -> Any:
@@ -1892,7 +1991,8 @@ def _integral(v: Any) -> Any:
         return v
     if v != math.trunc(v) or abs(v) >= 2**53:
         raise Unsupported(
-            f"integer division and modulus require an integer operand, got {v}"
+            f"int arithmetic requires an integer operand below 2^53, got {v}: CEL has no overload "
+            "between an int and a double, and the plan carries a larger int inexactly"
         )
     return int(v)
 
