@@ -16,6 +16,7 @@ import jakarta.persistence.criteria.Predicate;
 import com.google.protobuf.Value;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * Translates {@code size(x) op N}: string length of a column, element count of a relation
@@ -198,9 +199,31 @@ final class SizeTranslator {
         return matchingElementCount(ref, arg.filter(), threshold, scope);
     }
 
-    /** {@code LENGTH(column) op N}. */
-    private Predicate stringLength(SizeArgument arg, Scope.ResolvedScalar scalar,
-                                   Threshold threshold, Scope scope) {
+    /**
+     * {@code size(...)} as an operand of int arithmetic: a bigint expression that is NULL where
+     * CEL errors (a NULL string, an absent to-one parent), or {@code null} when CEL errors on
+     * every row. Only a string column and a whole collection are counted this way.
+     */
+    Supplier<Expression<Long>> count(PlanResourcesFilter.Expression sizeExpr, Scope scope) {
+        SizeArgument arg = SizeArgument.parse(sizeExpr);
+        if (arg.filter() != null) {
+            throw Refusals.unsupported("size(filter(...)) inside an arithmetic comparison"
+                    + " operand is not supported");
+        }
+        Scope.Resolution resolved = scope.resolve(arg.variable());
+        if (resolved instanceof Scope.ResolvedRelation ref) {
+            return () -> subqueries.requireLeadingHops(scope, ref,
+                    subqueries.countSubquery(scope, ref).sub(), Long.class);
+        }
+        Path<?> path = measuredString(arg, (Scope.ResolvedScalar) resolved, scope);
+        return path == null ? null : () -> cb.toLong(length(path));
+    }
+
+    /**
+     * The String column {@code size()} measures, or {@code null} for a column of another type,
+     * over which {@code size()} is a CEL error.
+     */
+    private Path<?> measuredString(SizeArgument arg, Scope.ResolvedScalar scalar, Scope scope) {
         // A bare lambda element also resolves as a scalar, but its mapping is a Relation and
         // has no string length.
         if (!(scalar.mapping() instanceof AttributeMapping.Field)) {
@@ -216,7 +239,21 @@ final class SizeTranslator {
             throw Refusals.unsupported("size() of a timestamp column is not supported: CEL"
                     + " measures the string the PDP received, which the column does not keep");
         }
-        if (!String.class.equals(path.getJavaType())) {
+        return String.class.equals(path.getJavaType()) ? path : null;
+    }
+
+    private Expression<Integer> length(Path<?> path) {
+        return RegisteredFunctions.isRegistered(cb, H2CodePointLengthFunctionContributor.FUNCTION_NAME)
+                ? cb.function(H2CodePointLengthFunctionContributor.FUNCTION_NAME,
+                        Integer.class, path.as(String.class))
+                : cb.length(path.as(String.class));
+    }
+
+    /** {@code LENGTH(column) op N}. */
+    private Predicate stringLength(SizeArgument arg, Scope.ResolvedScalar scalar,
+                                   Threshold threshold, Scope scope) {
+        Path<?> path = measuredString(arg, scalar, scope);
+        if (path == null) {
             return tri.unknown();
         }
         // A decided arm must stay UNKNOWN for a NULL column (a missing attribute, which CEL
@@ -242,12 +279,7 @@ final class SizeTranslator {
                         "Unsupported size comparison operator: " + threshold.op());
             };
         }
-        Expression<Integer> length =
-                RegisteredFunctions.isRegistered(cb, H2CodePointLengthFunctionContributor.FUNCTION_NAME)
-                        ? cb.function(H2CodePointLengthFunctionContributor.FUNCTION_NAME,
-                                Integer.class, path.as(String.class))
-                        : cb.length(path.as(String.class));
-        return compareCount(length, threshold.op(), (int) threshold.value());
+        return compareCount(length(path), threshold.op(), (int) threshold.value());
     }
 
     /**

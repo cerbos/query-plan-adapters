@@ -67,7 +67,7 @@ final class ComparisonTranslator {
         this.ternary = ternary;
         this.sizes = sizes;
         this.walker = walker;
-        this.arithmetic = new ArithmeticTranslator(cb, tri, leaf, this);
+        this.arithmetic = new ArithmeticTranslator(cb, tri, leaf, this, sizes);
     }
 
     /** Translates an operator {@link PlanWalker#traverseExpression} does not handle by name: ternary first, then field-first. */
@@ -170,6 +170,12 @@ final class ComparisonTranslator {
          */
         record IntOfField(String variable) implements Resolved {}
 
+        /**
+         * {@code double(variable)}. Only a numeric column compared with a number is translated
+         * ({@link #doubleOfFieldComparison}).
+         */
+        record DoubleOfField(String variable) implements Resolved {}
+
         /** {@code string(int(variable))} ({@link #stringOfIntOfFieldComparison}). */
         record StringOfIntOfField(String variable) implements Resolved {}
 
@@ -256,6 +262,10 @@ final class ComparisonTranslator {
                 if ("int".equals(exprOp) && e.getOperandsCount() == 1
                         && e.getOperands(0).getNodeCase() == Operand.NodeCase.VARIABLE) {
                     yield new Resolved.IntOfField(e.getOperands(0).getVariable());
+                }
+                if ("double".equals(exprOp) && e.getOperandsCount() == 1
+                        && e.getOperands(0).getNodeCase() == Operand.NodeCase.VARIABLE) {
+                    yield new Resolved.DoubleOfField(e.getOperands(0).getVariable());
                 }
                 if (!ArithmeticTranslator.ARITHMETIC_OPS.contains(exprOp)) {
                     yield new Resolved.Opaque();
@@ -545,6 +555,11 @@ final class ComparisonTranslator {
                     && c.value() instanceof Number n) {
                 return intOfFieldComparison(op, intField, n.doubleValue(), operands, scope);
             }
+            if (left instanceof Resolved.DoubleOfField doubleField
+                    && right instanceof Resolved.Constant c
+                    && c.value() instanceof Number n) {
+                return doubleOfFieldComparison(op, doubleField, n, operands, scope);
+            }
             // `field op add(value, value)`: strings concatenate, as in CEL.
             if (left instanceof Resolved.Field f && right instanceof Resolved.ConstantAdd ca) {
                 return leaf.applyLeaf(op, scope.path(f.variable()), ca.fold());
@@ -818,6 +833,26 @@ final class ComparisonTranslator {
         return tri.baseUnlessUnknown(
                 intBounds(op, c, m -> atLeast(d, m), m -> atMost(d, m)),
                 () -> cb.or(cb.isNull(path), cb.le(d, -INT64_LIMIT), cb.ge(d, INT64_LIMIT)));
+    }
+
+    /** The column types a Cerbos attribute holds as a number, which {@code double()} leaves as it is. */
+    private static final Set<Class<?>> NUMBER_COLUMNS = Set.of(
+            Byte.class, byte.class, Short.class, short.class, Integer.class, int.class,
+            Long.class, long.class, Double.class, double.class);
+
+    /**
+     * {@code double(column) op c} over a numeric column: the PDP received the attribute as a
+     * double, so the conversion changes nothing and the column is compared as it is. A NULL
+     * column is UNKNOWN under either null convention, since {@code double(null)} is a CEL error.
+     * A String column is refused: SQL has no cast that fails as CEL's parse does.
+     */
+    private Predicate doubleOfFieldComparison(String op, Resolved.DoubleOfField field, Number c,
+                                              List<Operand> operands, Scope scope) {
+        Path<?> path = scope.path(field.variable());
+        if (!NUMBER_COLUMNS.contains(path.getJavaType())) {
+            throw leafOperandError(op, operands);
+        }
+        return leaf.applyLeaf(op, path, c);
     }
 
     /** {@code int(x) op c} from the integral bounds {@code int(x) >= m} and {@code <= m}. */

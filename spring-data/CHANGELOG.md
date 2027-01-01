@@ -13,6 +13,10 @@
 
 ### Added
 
+- Through the jpa core, `size()` of a `String` column or of a whole collection translates as an
+  operand of int arithmetic (`size(R.attr.aString) / 2 > 1`), and `double(column)` over a numeric
+  column translates when compared with a number. Both were refused.
+
 - `hasAll`, `hasAny`, `hasOnly` and `hasExactly` (CEL list functions from Cerbos 0.58) translate
   through the jpa core, which lowers them to `hasIntersection` and `isSubset`.
 

@@ -457,12 +457,12 @@ consulted.
 
 | Construct | Example CEL | Overridable | Notes |
 |---|---|---|---|
-| `int()` arithmetic whose result may overflow int64, or over a `String` column | `int(R.attr.a) * int(R.attr.b) > 1`, `int(R.attr.aString) + 1 > 1` | no | CEL errors on an int64 overflow; the adapter guards the overflow a constant operand can cause and refuses the rest. `int(R.attr.x) / 2`, `%` and `+ - *` over `Integer`, `Long` and `Double` columns translate, truncating toward zero as CEL does. A bare `R.attr.x % 2` or `int(R.attr.x) + R.attr.d` is a CEL type error on every row, translated as UNKNOWN (denies), not refused |
+| `int()` arithmetic whose result may overflow int64, or over a `String` column | `int(R.attr.a) * int(R.attr.b) > 1`, `int(R.attr.aString) + 1 > 1` | no | CEL errors on an int64 overflow; the adapter guards the overflow a constant operand can cause and refuses the rest. `int(R.attr.x) / 2`, `%` and `+ - *` over `Integer`, `Long` and `Double` columns translate, truncating toward zero as CEL does. `size()` of a `String` column or of a whole collection is an int operand too (`size(R.attr.aString) / 2 > 1`, `int(R.attr.n) + size(R.attr.tags) <= 16`); `size(filter(...))` inside arithmetic is refused. A bare `R.attr.x % 2` or `int(R.attr.x) + R.attr.d` is a CEL type error on every row, translated as UNKNOWN (denies), not refused |
 | Regex match `LIKE` cannot spell exactly | `R.attr.aString.matches("^[^x]+")`, `matches("a.b")` | yes (`matches`) | No portable RE2 predicate; override per dialect (`regexp_like`, `~`, `REGEXP`) if its regex means the same as RE2 for your patterns |
 | Ordering a string against a literal holding a character at or above U+D800 | `R.attr.s < "h\u00e9llo\uFFFD"` | yes | CEL orders strings by code point; H2 compares UTF-16 code units, which put a surrogate pair before U+E000–U+FFFF |
 | `exists_one` over a map-valued attribute, or a macro over one with a key mapped as a `relation` | `R.attr.parent.exists_one(k, k == "inner")` | no | Only `exists` and `all` fold over the mapped keys ([Map-valued attributes](#map-valued-attributes)); a relation's rows cannot say whether the caller sent the key |
 | List indexing without a declared order | `R.attr.tags[0] == "x"` | no | JPA collections are unordered; declare `withPositionField(...)` on the relation |
-| Type casts (`double()`, `timestamp()` over a string, `int()` other than over a `Double`/`Integer`/`String` column compared with a number or in arithmetic, `string()` other than `==`/`!=` a string constant over a string, boolean or numeric column, over `int(column)`, or over a boolean expression; `string()` of a bare whole-number literal, including a ternary branch no other branch types) | `double(R.attr.aString) > 0`, `string(R.attr.aBool ? 1000000 : 0) == "1000000"` | no | No portable `CAST` in Criteria; `string(x) == "0"`, `"-0"`, `"NaN"` and `"±Inf"` are refused too, since SQL cannot tell the value CEL renders that way from its neighbours, and the plan does not say whether a whole literal is the int `1000000` or the double `1e+06` |
+| Type casts (`double()` other than over a numeric column compared with a number, `timestamp()` over a string, `int()` other than over a `Double`/`Integer`/`String` column compared with a number or in arithmetic, `string()` other than `==`/`!=` a string constant over a string, boolean or numeric column, over `int(column)`, or over a boolean expression; `string()` of a bare whole-number literal, including a ternary branch no other branch types) | `double(R.attr.aString) > 0`, `string(R.attr.aBool ? 1000000 : 0) == "1000000"` | no | No portable `CAST` in Criteria; `string(x) == "0"`, `"-0"`, `"NaN"` and `"±Inf"` are refused too, since SQL cannot tell the value CEL renders that way from its neighbours, and the plan does not say whether a whole literal is the int `1000000` or the double `1e+06` |
 | `eq(map(...), [...])` | `R.attr.tags.map(t, t.id) == ["a", "b"]` | no | Use `hasIntersection(map(...), [...])` |
 | Timestamp on an ambiguous column type | `timestamp(R.attr.createdAt) < now() - duration("24h")`, `createdAt` a `LocalDateTime`/`Date`/`String` | yes (the comparison operator) | These types don't pin an absolute instant; the override receives the parsed `Instant` |
 | Other timestamp shapes | `timestamp(R.attr.a) < timestamp(R.attr.b)`, `timestamp()` in other arithmetic | no | Only `timestamp(field)`, shifted by a constant duration or under `timeSince()`, vs a constant is translated |
@@ -483,8 +483,8 @@ total but not as passed:
 | Tier | Passed / total |
 | --- | --- |
 | core | 35 / 45 |
-| extended | 114 / 124 |
-| adversarial | 607 / 755 |
+| extended | 115 / 124 |
+| adversarial | 611 / 755 |
 
 Every case that does not pass is listed with its reason in
 [`conformance-ledger.json`](conformance-ledger.json): 21 are `unsupported`, where the adapter

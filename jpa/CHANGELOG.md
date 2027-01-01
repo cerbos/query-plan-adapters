@@ -15,6 +15,16 @@
 
 ### Added
 
+- Translates `size()` of a `String` column or of a whole collection as an operand of int
+  arithmetic: `size(R.attr.aString) / 2 > 1`, `size(R.attr.aString) % 3 == 1`,
+  `int(R.attr.aNumber) + size(R.attr.tags) <= 16`. It was refused with
+  `UnsupportedPlanShapeException`. A NULL string, a zero divisor and an int64 overflow stay CEL
+  errors, which deny the row under both polarities.
+- Translates `double(column)` compared with a number when the column is a `Byte`, `Short`,
+  `Integer`, `Long` or `Double`: the PDP received the attribute as a double, so the column is
+  compared as it is, and a NULL column is UNKNOWN. `double()` over a `String` column is still
+  refused.
+
 - Translates `hasAll`, `hasAny`, `hasOnly` and `hasExactly` (CEL list functions from Cerbos
   0.58) against a literal list, as the `hasIntersection` and `isSubset` the adapter already
   lowers. A shape that rewrites to one the adapter refuses is refused the same way.

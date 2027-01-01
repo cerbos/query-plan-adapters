@@ -58,9 +58,12 @@ final class IntArithmetic {
     private final LeafTranslator leaf;
     private final ArithmeticTranslator doubles;
     private final ComparisonTranslator comparisons;
+    private final SizeTranslator sizes;
 
     IntArithmetic(CriteriaBuilder cb, TriPredicate tri, LeafTranslator leaf,
-                  ArithmeticTranslator doubles, ComparisonTranslator comparisons) {
+                  ArithmeticTranslator doubles, ComparisonTranslator comparisons,
+                  SizeTranslator sizes) {
+        this.sizes = sizes;
         this.cb = cb;
         this.tri = tri;
         this.leaf = leaf;
@@ -347,6 +350,11 @@ final class IntArithmetic {
                 String op = e.getOperator();
                 yield switch (op) {
                     case "int" -> conversion(e, scope);
+                    case "size" -> {
+                        Supplier<Expression<Long>> count = sizes.count(e, scope);
+                        yield count == null ? new IntNode.Error() : new IntNode.Sql(count,
+                                BigInteger.ZERO, BigInteger.valueOf(Integer.MAX_VALUE));
+                    }
                     case "add", "sub", "mult", "div", "mod" -> {
                         if (e.getOperandsCount() != 2) {
                             throw Refusals.malformed(op + " requires exactly 2 operands");

@@ -10,10 +10,6 @@
       "status": "unsupported",
       "reason": "int() inside arithmetic is lowered only over an Integer, Long or Double column: 'request.resource.attr.aString' is String."
     },
-    "arithmetic/add/int-plus-size": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
-    },
     "arithmetic/add/size-plus-int-past-2-53": {
       "status": "unsupported",
       "reason": "Unexpected size() expression inside an arithmetic comparison operand."
@@ -38,10 +34,6 @@
       "status": "unsupported",
       "reason": "Arithmetic operands are typed from int(), size(), attributes and literals; a ternary inside an arithmetic comparison is not, so the int division by it is refused."
     },
-    "arithmetic/divide/negated-size-truncates": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
-    },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
       "reason": "`in` is lowered only with a mapped attribute as its needle; a computed list needle has no SQL value to test against the list."
@@ -50,10 +42,6 @@
       "status": "unsupported",
       "reason": "The divisor aDouble / aNumber is zero with the sign of aDouble's zero, and CEL's quotient is an infinity of that sign; SQL cannot read the sign of a stored zero (-0.0 = 0.0 holds), so a comparison the two infinities decide differently is refused."
     },
-    "arithmetic/divide/size-truncates": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
-    },
     "arithmetic/divide/zero-divisor-in-list-literal": {
       "status": "unsupported",
       "reason": "A list built from a computed element has no SQL value to compare with a literal."
@@ -61,14 +49,6 @@
     "arithmetic/divide/zero-divisor-in-map-literal": {
       "status": "unsupported",
       "reason": "A map built from a computed element has no SQL value to compare with a literal."
-    },
-    "arithmetic/modulo/by-size-of-empty-string": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
-    },
-    "arithmetic/modulo/size-of-string": {
-      "status": "unsupported",
-      "reason": "size() inside arithmetic has no lowering here: % is translated only over int() of a numeric column."
     },
     "arithmetic/multiply/nan-times-zero-plus-column": {
       "status": "unsupported",

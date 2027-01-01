@@ -42,12 +42,12 @@ final class ArithmeticTranslator {
     private Operand guardedDivision;
 
     ArithmeticTranslator(CriteriaBuilder cb, TriPredicate tri, LeafTranslator leaf,
-                         ComparisonTranslator comparisons) {
+                         ComparisonTranslator comparisons, SizeTranslator sizes) {
         this.cb = cb;
         this.tri = tri;
         this.leaf = leaf;
         this.comparisons = comparisons;
-        this.ints = new IntArithmetic(cb, tri, leaf, this, comparisons);
+        this.ints = new IntArithmetic(cb, tri, leaf, this, comparisons, sizes);
     }
 
     /**
