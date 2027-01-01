@@ -134,9 +134,45 @@
       "status": "unsupported",
       "reason": "size() requires a string operand, got a ternary."
     },
+    "collection/has-all/list-holding-attribute": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAll is translated only against a list of constants; a list built from an attribute is read per row."
+    },
+    "collection/has-any/bool-list-against-number-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAny is translated only against a list of constants, not between two associations."
+    },
+    "collection/has-exactly/mapped-names-against-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasExactly is translated only against a list of constants, not between a projected association and an association."
+    },
+    "collection/has-intersection/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "The element of the list is an attribute on the omitted null convention beside members on the explicit one: one side must answer NULL definitely and the other UNKNOWN, and no one predicate does both."
+    },
+    "collection/has-intersection/negated-two-resource-lists-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only against a list literal, not between two associations."
+    },
     "collection/has-intersection/two-resource-lists": {
       "status": "unsupported",
       "reason": "hasIntersection is translated only against a literal list, not between a stored collection and a map() projection."
+    },
+    "collection/has-only/attribute-list-receiver": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasOnly is translated only against a list of constants; a list built from an attribute is read per row."
     },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
@@ -148,6 +184,10 @@
     "collection/index/positional-read-of-joined-list-inside-list-index": {
       "status": "unsupported",
       "reason": "An association has no order, so indexing a list mapped to one is refused at `index`."
+    },
+    "collection/is-subset/two-resource-lists": {
+      "status": "unsupported",
+      "reason": "isSubset is translated only over an association of scalar members and a list of constants, not against a projected association."
     },
     "column/equals/float-exact": {
       "status": "unsupported",
@@ -297,6 +337,10 @@
       "status": "unsupported",
       "reason": "matches() is lowered only for a constant pattern, which is parsed as RE2 before translation; a pattern read from a row would reach the database's own regex dialect, which is not RE2."
     },
+    "regex/matches/lazy-repetition": {
+      "status": "unsupported",
+      "reason": "A lazy repetition of a group matches an unbounded set of strings. The adapter lowers only patterns whose matches are a finite set of literals under anchors, every character from a small set, or a prefix and suffix around non-newline characters, because no store's regex dialect is RE2."
+    },
     "regex/matches/negated-case-fold-perl-word-class": {
       "status": "unsupported",
       "reason": "Under (?i), \\w also matches U+017F and U+212A, so ^\\w+$ matches every string over 65 characters, more than the small character sets the lowering spells exactly."
@@ -372,6 +416,10 @@
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "SQL temporal columns preserve instants but discard the RFC-3339 spelling compared by bare CEL attributes; timestamp wrappers are required."
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "timestamp() over a string column: the adapter compares instants using the database's own temporal type, so the attribute must map to a datetime column, and createdBy is text."
     },
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",

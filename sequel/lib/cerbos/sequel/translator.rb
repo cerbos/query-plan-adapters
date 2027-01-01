@@ -492,9 +492,10 @@ module Cerbos
       # - A list arm, which SQL has no value for.
       # - An int arm beside one that is not: arithmetic over the ternary is a CEL error only on
       #   the rows that select the arm of the other type.
+      # - An arm CEL can hold as null: the CASE is NULL for it and for an error alike.
       def held_arms?(arms)
         kinds = arms.map { |arm| scalar_kind(arm) }
-        arms.any? { |arm| cel_error?(arm) || deferred_value?(arm) || arm.is_a?(Array) } ||
+        arms.any? { |arm| cel_error?(arm) || deferred_value?(arm) || arm.is_a?(Array) || arm.nil? || null_convention(arm) == :explicit } ||
           (kinds.uniq.length == 2 && kinds.all? { |kind| %i[string number].include?(kind) }) ||
           (arms.any? { |arm| cel_type(arm) == :int } && !arms.all? { |arm| cel_int?(arm) })
       end

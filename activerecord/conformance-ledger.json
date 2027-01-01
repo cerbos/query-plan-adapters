@@ -254,6 +254,10 @@
       "status": "unsupported",
       "reason": "matches() is lowered only for a constant pattern, which is parsed as RE2 before translation; a pattern read from a row would reach the database's own regex dialect, which is not RE2."
     },
+    "regex/matches/lazy-repetition": {
+      "status": "unsupported",
+      "reason": "A lazy repetition of a group matches an unbounded set of strings. The adapter lowers only patterns whose matches are a finite set of literals under anchors, every character from a small set, or a prefix and suffix around non-newline characters, because no store's regex dialect is RE2."
+    },
     "regex/matches/negated-class": {
       "status": "unsupported",
       "reason": "A negated character class matches an unbounded set of characters, which the lowering to literals and LIKE cannot enumerate, so the pattern is refused."
@@ -301,6 +305,10 @@
     "timestamp/equals/field-to-field-without-conversion": {
       "reason": "SQL temporal columns preserve instants but discard the RFC-3339 spelling compared by bare CEL attributes; timestamp wrappers are required.",
       "status": "unsupported"
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "timestamp() over a string column: the adapter compares instants using the database's own temporal type, so the attribute must map to a datetime column, and createdBy is text."
     },
     "timestamp/greater-than/shifted-past-year-9999": {
       "status": "unsupported",

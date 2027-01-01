@@ -503,10 +503,11 @@ module Cerbos
       # compares the operand with one branch and errors on the other, per row, where one CASE
       # would compare both through a single coercion. SQL has no value for a list arm: `in`,
       # `==` and `+` take each arm. And arithmetic over an int arm beside one that is not is a
-      # CEL error only on the rows that select the arm of the other type.
+      # CEL error only on the rows that select the arm of the other type. An arm CEL can hold as
+      # null is one more: the CASE is NULL for it and for an error alike.
       def held_arms?(arms)
         kinds = arms.map { |arm| scalar_kind(arm) }
-        arms.any? { |arm| deferred_value?(arm) || arm.is_a?(Array) } ||
+        arms.any? { |arm| deferred_value?(arm) || arm.is_a?(Array) || arm.nil? || null_convention(arm) == :explicit } ||
           (kinds.uniq.length == 2 && kinds.all? { |kind| %i[string number].include?(kind) }) ||
           (arms.any? { |arm| cel_type(arm) == :int } && !arms.all? { |arm| cel_int?(arm) })
       end

@@ -22,6 +22,9 @@
 
 ### Fixed
 
+- Fixed an under-grant: a ternary whose arm can be null, compared with null (`(R.attr.aBool ?
+  R.attr.owner : "b") == null`), matched no row. The comparison is now made arm by arm, so a row
+  that selects a null arm is returned and one whose condition is missing stays denied.
 - **Breaking:** a column under the `enum` or `serialization` plugin (and so `column_encryption`)
   raises `Cerbos::Sequel::UnmappedAttributeError`. The filter compared the stored integer or
   encoded text with the name or decoded value the application sends, so `!=` and negated `in`
