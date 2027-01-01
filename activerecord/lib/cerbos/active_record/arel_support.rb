@@ -267,10 +267,9 @@ module Cerbos
       # Inside an AND, a conjunct may be NULL only where an `IS NOT NULL` before it is false.
       def never_null?(node, known = [])
         case node
-        when Arel::Nodes::Grouping then never_null?(node.expr, known)
+        when Arel::Nodes::Grouping, Arel::Nodes::Not then never_null?(node.expr, known)
         when Arel::Nodes::SqlLiteral then node.equal?(TRUE_SQL) || node.equal?(FALSE_SQL)
         when Arel::Nodes::Exists then true
-        when Arel::Nodes::Not then never_null?(node.expr, known)
         when Arel::Nodes::And
           known = known.dup
           node.children.all? do |child|
