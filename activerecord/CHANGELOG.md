@@ -12,6 +12,7 @@
 - A string literal holding a NUL character no longer fails the query on SQLite; on PostgreSQL, whose text cannot hold one, `==`, `!=` and `in` against it treat it as equal to no stored value, and other uses raise `Cerbos::ActiveRecord::UnsupportedOperatorError` instead of an `ArgumentError`.
 - Fixed an over-grant: a timestamp compared across a duration on a row whose shifted column leaves years 1 to 9999 is CEL's overflow error, UNKNOWN under both polarities, where the comparison was made on the moved literal.
 - Fixed an over-grant on MySQL and MariaDB: `upperAscii()` of a column compared against a list of literals or a relation's values compares under `utf8mb4_0900_bin`, where the default collation matched other spellings.
+- A duration, `timeSince()` or a timestamp shifted by a duration used where only a comparison can resolve it (as a condition, under `string()`, in `hasIntersection`, divided, or tested for membership in a relation) raises `Cerbos::ActiveRecord::UnsupportedOperatorError`, where it raised a `TypeError` or `ArgumentError`.
 - `int(...) % 0` no longer fails the whole query on PostgreSQL with a division by zero; it is UNKNOWN, as CEL's error denies the row under either polarity.
 
 ### Changed
@@ -122,6 +123,8 @@
 - `+`, `-` and `*` over a division that may be NaN or Infinity (`x / x + 1`), carried into the division's branches ([#577](https://github.com/cerbos/query-plan-adapters/issues/577))
 
   They previously raised `Cerbos::ActiveRecord::UnsupportedOperatorError`. A non-finite constant is computed in Ruby with IEEE-754, and NaN beside a double stays NaN wherever that value is present. An Infinity beside a column, which might hold the opposite Infinity, and arithmetic between two such values still raise.
+- `lowerAscii()` is translated, as `upperAscii()` is: each ASCII letter is replaced on its own, so `É` stays `É`.
+- `timestamp(R.attr.t).getFullYear()` compared with a whole number from 1 to 9998 is translated, as the instants that bound the year in UTC (`t >= <January 1> AND t < <next January 1>`). With a time zone argument, or anywhere but a comparison, it raises `Cerbos::ActiveRecord::UnsupportedOperatorError`.
 
 ### Changed
 

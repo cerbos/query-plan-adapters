@@ -329,21 +329,9 @@
       "status": "unsupported",
       "reason": "The RE2 lowering does not read \\b, which has no LIKE equivalent, so the pattern is refused."
     },
-    "relation/equals/negated-to-one-chain-field": {
-      "status": "unsupported",
-      "reason": "\"request.resource.attr.mainCategory.name\" reads \"name\" from relation :categories, which maps it to a scalar field. Every step of a path through a relation must name a nested relation mapping."
-    },
-    "relation/greater-than/negated-ordering-through-to-one-chain": {
-      "status": "unsupported",
-      "reason": "\"request.resource.attr.mainCategory.name\" reads \"name\" from relation :categories, which maps it to a scalar field. Every step of a path through a relation must name a nested relation mapping."
-    },
     "relation/in/field-of-to-many-relation": {
       "status": "unsupported",
       "reason": "\"request.resource.attr.categories.name\" reads \"name\" from relation :categories, which maps it to a scalar field. Every step of a path through a relation must name a nested relation mapping."
-    },
-    "relation/not-equals/to-many-field-by-to-one-path-in-expression": {
-      "status": "unsupported",
-      "reason": "\"request.resource.attr.mainCategory.name\" reads \"name\" from relation :categories, which maps it to a scalar field. Every step of a path through a relation must name a nested relation mapping."
     },
     "relation/starts-with/field-of-to-many-relation": {
       "status": "unsupported",

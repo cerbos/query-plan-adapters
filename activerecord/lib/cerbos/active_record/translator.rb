@@ -148,9 +148,11 @@ module Cerbos
         "overlaps" => Operator.new(2, ->(left, right) { overlaps(left, right) }),
         "intersect" => Operator.new(2, ->(left, right) { set_operation("intersect", left, right) }),
         "isSubset" => Operator.new(2, ->(left, right) { is_subset(left, right) }),
-        "upperAscii" => Operator.new(1, ->(value) { upper_ascii(value) }),
+        "upperAscii" => Operator.new(1, ->(value) { ascii_fold("upperAscii", value, [*"a".."z"], [*"A".."Z"]) }),
+        "lowerAscii" => Operator.new(1, ->(value) { ascii_fold("lowerAscii", value, [*"A".."Z"], [*"a".."z"]) }),
         "duration" => Operator.new(1, ->(value) { duration(value) }),
-        "timeSince" => Operator.new(1, ->(value) { time_since(value) })
+        "timeSince" => Operator.new(1, ->(value) { time_since(value) }),
+        "getFullYear" => Operator.new(1..2, ->(value, zone = nil) { full_year(value, zone) })
       }.freeze
 
       # Operand counts from OPERATORS. Kept for compatibility with code that used it before.
@@ -423,6 +425,7 @@ module Cerbos
         return cel_type_error if NON_BOOLEAN_COLUMN_TYPES.include?(column_type(value))
 
         reject_double_text("a condition", value)
+        reject_temporal("a condition", [value])
 
         # A bare boolean column is valid CEL, but `where` rejects a bare column and PostgreSQL
         # wants a boolean expression. `= TRUE` gives the same result, NULL included.
@@ -572,6 +575,7 @@ module Cerbos
         reject_map_literals(operator, values, override)
         # Only the built-in eq and ne can resolve string() of a double.
         values.each { |value| reject_double_text(operator, value) } if override || !%w[eq ne].include?(operator)
+        reject_temporal(operator, values) unless override
         plain = override ? override.call(*values) : dispatch(operator, values)
 
         guard_positions(values, with_null_conventions(operator, values, plain, overridden: !override.nil?))
@@ -755,6 +759,7 @@ module Cerbos
         when Values::SetOperation then "#{value.kind}() of a relation"
         when Values::Duration then "a duration"
         when Values::TimeSince then "timeSince()"
+        when Values::TimestampYear then "getFullYear()"
         when Values::ShiftedTimestamp then "a timestamp shifted by a duration"
         when Values::ConditionalValue then "a ternary"
         else "#{value.inspect} (#{value.class})"

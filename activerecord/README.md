@@ -410,8 +410,10 @@ subqueries for relation sizes and `exists_one`, arithmetic and string length com
 database, and plain correlated predicates for model-to-model comparisons. `intersect`, `except`
 and `isSubset` over a relation of scalar members become `EXISTS` and `COUNT` subqueries; `in` over a
 list built with `+`, `filter()` or `map()` tests each part; a duration (`timeSince()`,
-`timestamp(x) + duration(...)`) moves onto the constant side, as `x < now - d`; and `upperAscii()`
-replaces each ASCII letter on its own, since SQL `UPPER` also folds `é`.
+`timestamp(x) + duration(...)`) moves onto the constant side, as `x < now - d`;
+`timestamp(x).getFullYear()` compared with a whole number becomes the instants that bound the year,
+as `x >= <January 1> AND x < <next January 1>`; and `upperAscii()` and `lowerAscii()` replace each
+ASCII letter on its own, since SQL `UPPER` and `LOWER` also fold `é`.
 
 Three shapes need a word on how they stay exact:
 
@@ -466,7 +468,7 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 | --- | --- |
 | core | 44 / 45 |
 | extended | 117 / 124 |
-| adversarial | 654 / 755 |
+| adversarial | 657 / 755 |
 
 Every other case is either refused with a `Cerbos::ActiveRecord::Error`, which the harness
 asserts, or listed as a known wrong result. [`conformance-ledger.json`](conformance-ledger.json)

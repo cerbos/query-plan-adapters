@@ -22,14 +22,14 @@ module Cerbos
           matcher.match(receiver, needle, **STRING_MATCHES.fetch(operator))
         end
 
-        # CEL's `upperAscii()` folds only `a`-`z`. SQL `UPPER` follows the database's locale
-        # and folds `é` to `É` too, so each ASCII letter is replaced on its own; `REPLACE`
-        # matches exactly, whatever the column's collation.
-        def upper_ascii(value)
-          require_string_operand("upperAscii", value)
-          return value.tr("a-z", "A-Z") if value.is_a?(::String)
+        # CEL's `upperAscii()` and `lowerAscii()` fold only the 26 ASCII letters. SQL `UPPER` and
+        # `LOWER` follow the database's locale and fold `é` and `É` too, so each ASCII letter is
+        # replaced on its own; `REPLACE` matches exactly, whatever the column's collation.
+        def ascii_fold(operator, value, from, to)
+          require_string_operand(operator, value)
+          return value.tr(from.join, to.join) if value.is_a?(::String)
 
-          folded = ("a".."z").reduce(value) { |text, letter| ArelSupport.function("REPLACE", [text, letter, letter.upcase]) }
+          folded = from.zip(to).reduce(value) { |text, pair| ArelSupport.function("REPLACE", [text, *pair]) }
           # MySQL gives REPLACE the column's case-folding collation.
           folded = ArelSupport.exact_mysql(folded) if dialect.mysql?
           record_cel_type(folded, :string)
