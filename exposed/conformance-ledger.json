@@ -22,10 +22,6 @@
       "status": "unsupported",
       "reason": "Cannot translate int(): SQL CAST reads the numeric prefix of a string where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero, so the cast would admit rows the PDP denies."
     },
-    "arithmetic/add/negated-size-plus-double-attribute": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
-    },
     "arithmetic/add/size-plus-int-past-2-53": {
       "status": "unsupported",
       "reason": "Cannot translate int arithmetic or comparison against 9.007199254740992E15: the plan carries a number as a double, which past 2^53 no longer says which int the policy wrote."
@@ -50,10 +46,6 @@
       "status": "unsupported",
       "reason": "Exposed refuses computed floating-point divisors because SQL cannot portably read the sign of a zero. The adapter does not prove the sign of zero after subtraction."
     },
-    "arithmetic/divide/negated-size-truncates": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
-    },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
       "reason": "In is applied to a pair this adapter cannot read as one mapped operand against a constant list; the supported shapes are in(collection-attribute, [values]), in(map(collection, lambda), [values]) and in(attribute, collection-attribute)."
@@ -61,10 +53,6 @@
     "arithmetic/divide/nested-division-divisor": {
       "status": "unsupported",
       "reason": "A division as the DIVISOR: the inner division can be a zero-denominator NaN or infinity, SQL has no literal for either, and against a column the sign of the result depends on that column. Refused rather than binding a non-finite double, which PostgreSQL orders above every number"
-    },
-    "arithmetic/divide/size-truncates": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
     },
     "arithmetic/divide/zero-divisor-in-list-literal": {
       "status": "unsupported",
@@ -93,10 +81,6 @@
     "arithmetic/multiply/nan-times-zero-plus-column": {
       "status": "unsupported",
       "reason": "arithmetic between a column and the NaN or infinity a zero denominator produces is not supported: SQL has no literal for either value, and neither folds to one constant against a column, because an infinity times or divided by a column depends on that column's sign. Compare the division itself, or keep the composition constant."
-    },
-    "arithmetic/multiply/negated-size-times-double": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
     },
     "arithmetic/multiply/size-int64-overflow": {
       "status": "unsupported",
@@ -357,33 +341,13 @@
       "status": "unsupported",
       "reason": "A date column has no CEL reading this adapter translates: the store parses a string constant (\"2024-1-5\") where CEL compares the YYYY-MM-DD string, so a comparison over one is refused."
     },
-    "comparison/equals/bool-equals-equality-result": {
-      "status": "unsupported",
-      "reason": "Unexpected eq() expression in leaf operand of eq."
-    },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",
       "reason": "Cannot compare a column with a list() value: a mapped column holds one scalar, which SQL equality cannot compare with a list."
     },
-    "comparison/equals/number-list-against-scalar": {
-      "status": "unsupported",
-      "reason": "request.resource.attr.aNumberList is mapped as a relation, but this position needs a scalar column."
-    },
-    "comparison/equals/projected-list-against-scalar": {
-      "status": "unsupported",
-      "reason": "request.resource.attr.tagNames is mapped as a relation, but this position needs a scalar column."
-    },
     "comparison/equals/whole-list-literal-through-to-one-chain": {
       "status": "unsupported",
       "reason": "eq comparison against a list of 1 element constant is not supported for attribute request.resource.attr.mainCategory.subNames. Whole-list equality is not translatable to a scalar column comparison; map the attribute as a relation and use in/hasIntersection, or compare elements individually."
-    },
-    "comparison/less-than/number-list-against-scalar": {
-      "status": "unsupported",
-      "reason": "request.resource.attr.aNumberList is mapped as a relation, but this position needs a scalar column."
-    },
-    "comparison/not-equals/bool-list-against-scalar": {
-      "status": "unsupported",
-      "reason": "request.resource.attr.aBoolList is mapped as a relation, but this position needs a scalar column."
     },
     "comparison/not-equals/whole-list-literal-through-to-one-chain": {
       "status": "unsupported",
@@ -404,14 +368,6 @@
     "hierarchy/overlaps/field-to-field": {
       "status": "unsupported",
       "reason": "Both hierarchies are read from columns, so there is no constant path to expand into prefixes, and an Exposed expression cannot split a column on a delimiter to compare it segment by segment."
-    },
-    "membership/in/arithmetic-int-in-fractional-list": {
-      "status": "unsupported",
-      "reason": "`in` is applied to a pair this adapter cannot read as one mapped operand against a constant list: the member is arithmetic over two columns, not a mapped attribute."
-    },
-    "membership/in/comparison-result-in-bool-list": {
-      "status": "unsupported",
-      "reason": "`in` is applied to a pair this adapter cannot read as one mapped operand against a constant list; the supported shapes are in(collection-attribute, [values]), in(map(collection, lambda), [values]) and in(attribute, collection-attribute)."
     },
     "membership/in/concatenation-with-missing-to-one-list": {
       "status": "unsupported",
@@ -561,10 +517,6 @@
       "status": "unsupported",
       "reason": "eq compares 'request.resource.attr.createdAt' against a String constant, but it maps to a JavaInstantColumnType column. CEL decides a comparison between those from the values alone — equality is false and an ordering raises a no-overload error — while SQL coerces one side, and MySQL coerces the column, so the filter returns rows the PDP denies. Compare it against a value of the column's own type, or map the attribute onto one of the kinds this adapter compares: text, integer, floating-point, decimal or boolean. A temporal column is compared by wrapping both sides in timestamp()."
     },
-    "timestamp/equals/bare-attribute-against-timestamp-literal": {
-      "status": "unsupported",
-      "reason": "A bare attribute compared with timestamp() is refused: CEL sees the attribute as its RFC 3339 string, which never equals a timestamp, and an Exposed datetime column compares instants."
-    },
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "Two instant columns compared WITHOUT timestamp(): CEL compares their RFC 3339 STRINGS, so one instant written two ways is unequal, while SQL compares instants. The operand-type guard refuses two temporal columns under a plain comparison"
@@ -576,10 +528,6 @@
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
       "reason": "lt compares 'request.resource.attr.createdAt' against a String constant, but it maps to a JavaInstantColumnType column. CEL decides a comparison between those from the values alone — equality is false and an ordering raises a no-overload error — while SQL coerces one side, and MySQL coerces the column, so the filter returns rows the PDP denies. Compare it against a value of the column's own type, or map the attribute onto one of the kinds this adapter compares: text, integer, floating-point, decimal or boolean. A temporal column is compared by wrapping both sides in timestamp()."
-    },
-    "timestamp/not-equals/bare-attribute-against-timestamp-literal": {
-      "status": "unsupported",
-      "reason": "A bare attribute compared with timestamp() is refused: CEL sees the attribute as its RFC 3339 string, which never equals a timestamp, and an Exposed datetime column compares instants."
     },
     "type-mismatch/subtract/negated-string-minus-number": {
       "status": "unsupported",

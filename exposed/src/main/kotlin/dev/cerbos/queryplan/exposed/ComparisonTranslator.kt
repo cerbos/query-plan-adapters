@@ -400,16 +400,19 @@ internal class ComparisonTranslator(private val translation: Translation) {
         }
         // An attribute is never a CEL timestamp: check() receives JSON values, so a string,
         // number, bool, list or map ordered against a timestamp has no overload and raises,
-        // whatever the mapped column's type. The comparison is UNKNOWN on every row.
+        // whatever the mapped column's type. The ordering is UNKNOWN on every row.
         val bareField = (left as? Resolved.Field) ?: (right as? Resolved.Field)
-        if (operator in ORDERING_OPERATORS && bareField != null &&
-            (left is Resolved.TimestampConstant || right is Resolved.TimestampConstant)
-        ) {
-            // Resolved for its refusal: an unmapped attribute is still the caller's to fix.
-            scope.resolve(bareField.variable)
-            return TriLogic.unknown()
+        val literal = (left as? Resolved.TimestampConstant) ?: (right as? Resolved.TimestampConstant)
+        if (bareField == null || literal == null) return null
+        // Resolved for its refusal: an unmapped attribute is still the caller's to fix.
+        val resolution = scope.resolve(bareField.variable)
+        if (operator in ORDERING_OPERATORS) return TriLogic.unknown()
+        // Equality between a JSON value and a timestamp is a definite false, once the literal parses.
+        literal.instant()
+        return when (resolution) {
+            is Resolution.Scalar -> translation.leaf.typeMismatch(operator, listOf(resolution))
+            is Resolution.Collection -> listAgainstScalar(operator, resolution)
         }
-        return null
     }
 
     /** Two operands of which one concatenates strings, compared as text. */
@@ -601,7 +604,8 @@ internal class ComparisonTranslator(private val translation: Translation) {
 
     /**
      * Whether an arithmetic operand raises on every row: Cerbos sends attribute numbers as doubles, so
-     * `attr % n` and `int(...) + attr` have no overload. Only a bare attribute is known to be a double.
+     * `attr % n`, `int(...) + attr` and `size(...) + attr` have no overload. Only a bare attribute is
+     * known to be a double.
      */
     private fun alwaysRaises(operand: Operand): Boolean {
         if (operand.nodeCase != Operand.NodeCase.EXPRESSION) return false
@@ -609,7 +613,7 @@ internal class ComparisonTranslator(private val translation: Translation) {
         val operands = expression.operandsList
         val attribute = operands.any { it.nodeCase == Operand.NodeCase.VARIABLE }
         val intConversion = operands.any {
-            it.nodeCase == Operand.NodeCase.EXPRESSION && it.expression.operator == "int"
+            it.nodeCase == Operand.NodeCase.EXPRESSION && (it.expression.operator == "int" || it.expression.operator == "size")
         }
         return when (expression.operator) {
             "mod" -> attribute || operands.any(::alwaysRaises)
@@ -717,12 +721,12 @@ internal class ComparisonTranslator(private val translation: Translation) {
         }
     }
 
-    /** An int chain (`int(x) / 2`, `int(x) * 2 + 1`) against a number. */
+    /** An int chain (`int(x) / 2`, `size(s) * 2 + 1`) against a number. */
     private fun intChainComparison(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean>? {
         for (side in 0..1) {
             val chain = IntChain.of(operands[side]) ?: continue
             val bound = numberOf(operands[1 - side])
-            if (operands[side].expression.operator == "int" || bound == null || !bound.isFinite()) continue
+            if (operands[side].expression.operator in IntChain.BASES || bound == null || !bound.isFinite()) continue
             PlanValues.requireExactInt(bound)
             val fieldOperator = if (side == 0) operator else NormalizedBinary.mirror(operator)
             return chain.compare(fieldOperator, java.math.BigDecimal(bound), scope)
@@ -785,7 +789,22 @@ internal class ComparisonTranslator(private val translation: Translation) {
             }
             return translation.leaf.applyLeaf(operator, resolution, value)
         }
+        val resolution = scope.resolve(field.variable)
+        if (resolution is Resolution.Collection && value != null && operator in COMPARISON_OPERATORS) {
+            return listAgainstScalar(operator, resolution)
+        }
         return translation.leaf.applyLeaf(operator, scope.scalar(field.variable), value)
+    }
+
+    /**
+     * A relation-mapped attribute against a scalar: CEL compares the list whole, which equals no
+     * scalar and has no ordering against one. UNKNOWN where a to-one hop on the way to it is absent.
+     */
+    private fun listAgainstScalar(operator: String, collection: Resolution.Collection): Op<Boolean> {
+        if (operator != "eq" && operator != "ne") return TriLogic.unknown()
+        val present = translation.subqueries.leadingHopsExist(collection)
+        val equal = if (present == null) Op.FALSE else TriLogic.baseUnlessUnknown(Op.FALSE, TriLogic.not(present))
+        return if (operator == "eq") equal else TriLogic.not(equal)
     }
 
     /** `timestamp(field) op timestamp(constant)`. [operator] is already field-first; a NULL column is UNKNOWN. */

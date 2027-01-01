@@ -77,6 +77,7 @@ internal class PlanWalker(private val translation: Translation) {
                         ?: PlanRewrites.differenceEmptiness(operator, operands, scope)
                     )?.let { traverse(it, scope) }
                 ?: mapLiteralLookup(operator, operands, scope)
+                ?: comparedWithCondition(operator, operands, scope)
                 ?: translation.comparisons.translate(operator, operands, scope)
         }
     }
@@ -107,6 +108,10 @@ internal class PlanWalker(private val translation: Translation) {
             return overComputedList(elements, elements.map { PlanRewrites.expression("eq", operands[0], it) }, true, scope)
         }
         computedNeedle(operands[0], haystack)?.let { return traverse(it, scope) }
+        // `(a < b) in list`: the condition picks which boolean is looked for.
+        if (isCondition(operands[0]) && operands[1].nodeCase == Operand.NodeCase.VARIABLE) {
+            return selectedByCondition(operands[0], scope) { PlanRewrites.expression("in", it, operands[1]) }
+        }
         return translation.membership.translateIn(operands, scope)
     }
 
@@ -118,7 +123,10 @@ internal class PlanWalker(private val translation: Translation) {
         if (needle.nodeCase != Operand.NodeCase.EXPRESSION || haystack !is List<*>) return null
         val operator = needle.expression.operator
         val boolean = operator in BOOLEAN_OPERATORS
-        if (!boolean && operator != "size" && operator != "if") return null
+        val arithmetic = operator in ArithmeticTranslator.ARITHMETIC_OPS
+        if (!boolean && !arithmetic && operator != "size" && operator != "if") return null
+        // `+` also concatenates, and a string element is what a concatenation could equal.
+        if (arithmetic && haystack.any { it is String }) return null
         val terms = haystack.mapNotNull { element ->
             when {
                 element == null -> null
@@ -127,7 +135,7 @@ internal class PlanWalker(private val translation: Translation) {
                     false -> PlanRewrites.expression("not", needle)
                     else -> null
                 }
-                operator == "size" && element !is Number -> null
+                (operator == "size" || arithmetic) && element !is Number -> null
                 else -> PlanRewrites.expression("eq", needle, PlanRewrites.constant(PlanValues.toValue(element) ?: return null))
             }
         }.distinct()
@@ -254,6 +262,28 @@ internal class PlanWalker(private val translation: Translation) {
         val translated = traverse(condition, scope)
         return if (expected == (operator == "eq")) translated else TriLogic.not(translated)
     }
+
+    /**
+     * `attribute == (a < b)`: the condition is a bool or an error, so it picks which boolean the
+     * attribute is compared with. `null` when the node is not that shape.
+     */
+    private fun comparedWithCondition(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean>? {
+        if ((operator != "eq" && operator != "ne") || operands.size != 2) return null
+        val condition = operands.lastOrNull(::isCondition) ?: return null
+        val other = operands.first { it !== condition }
+        if (other.nodeCase != Operand.NodeCase.VARIABLE) return null
+        return selectedByCondition(condition, scope) { PlanRewrites.expression(operator, other, it) }
+    }
+
+    /** `condition ? shape(true) : shape(false)`, UNKNOWN where the condition raises. */
+    private fun selectedByCondition(condition: Operand, scope: Scope, shape: (Operand) -> Operand): Op<Boolean> {
+        fun given(value: Boolean) =
+            traverse(shape(PlanRewrites.constant(com.google.protobuf.Value.newBuilder().setBoolValue(value).build())), scope)
+        return TriLogic.ternary(traverse(condition, scope), given(true), given(false))
+    }
+
+    private fun isCondition(operand: Operand): Boolean =
+        operand.nodeCase == Operand.NodeCase.EXPRESSION && operand.expression.operator in BOOLEAN_OPERATORS
 
     /** `string(condition) ==/!= "literal"`: the condition, its negation, or FALSE, keeping its UNKNOWN. `null` otherwise. */
     private fun textOfConditionCompared(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean>? {

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- These shapes now translate instead of throwing `UnsupportedPlanShapeException` or
+  `UnmappedAttributeException`:
+  - int arithmetic over one `size()` of a text column and constants (`size(R.attr.aString) / 2 > 1`),
+    solved for the length as `int()` chains are. `size(...)` combined with an attribute number
+    (`size(R.attr.aString) + R.attr.aNumber > 0`) has no CEL overload and is UNKNOWN.
+  - a relation-mapped attribute compared with a scalar (`R.attr.tagNames == "public"`,
+    `R.attr.aNumberList < 3`): CEL compares the list whole, so `==` is false, `!=` is true and an
+    ordering is UNKNOWN.
+  - a bare attribute `==` or `!=` a `timestamp()` literal: the attribute is a JSON value, never a
+    timestamp, so `==` is false and `!=` is true where it is present.
+  - an attribute compared with a condition (`R.attr.aBool == (R.attr.aString == R.attr.owner)`)
+    and a condition looked for in a list attribute (`(R.attr.aNumber > 2) in R.attr.aBoolList`).
+  - arithmetic `in` a list of numbers (`(R.attr.aNumber - R.attr.parent.aNumber) in [3.25, 10]`).
 - **Breaking:** a single-precision `float` column is compared only against constants a float holds
   exactly (`0.5`, `3`); `R.attr.aFloat > 0.1`, arithmetic over it and a comparison with a double
   column now throw `UnsupportedPlanShapeException`. `!= 0.1` returned the row holding `0.1f`, which
