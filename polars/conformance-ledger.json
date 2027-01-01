@@ -85,18 +85,6 @@
       "status": "unsupported",
       "reason": "string() of a double is not translated: CEL formats it as Go does, which Polars' cast to string does not reproduce."
     },
-    "cast/timestamp/malformed-string": {
-      "status": "unsupported",
-      "reason": "timestamp() over a string column is not translated: store the attribute in a Datetime column."
-    },
-    "cast/timestamp/negated-malformed-string": {
-      "status": "unsupported",
-      "reason": "timestamp() over a string column is not translated: store the attribute in a Datetime column."
-    },
-    "cast/timestamp/non-timestamp-string-not-equal": {
-      "status": "unsupported",
-      "reason": "timestamp() over a string column is not translated: store the attribute in a Datetime column."
-    },
     "collection/all/membership-in-ternary-list-body": {
       "status": "unsupported",
       "reason": "A ternary over list or map literals is not translated."

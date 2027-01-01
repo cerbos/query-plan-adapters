@@ -17,8 +17,14 @@
   `Datetime` column translate instead of raising `UnsupportedPlanError`.
 - `timestamp()` over a millisecond or microsecond `Datetime` column, and a timestamp literal outside
   1677 to 2262, translate exactly instead of raising `UnsupportedPlanError`.
+- `timestamp()` over a string column translates instead of raising `UnsupportedPlanError`: the
+  string is read as Go's `time.Parse(time.RFC3339, s)` reads it, and one it rejects is an error.
 
 ### Fixed
+
+- A timestamp literal Go parses and the adapter did not (a one-digit hour, a comma before the
+  fraction, more than nine fraction digits, a zone of `+24:00`) is no longer an error on every row,
+  and one written in non-ASCII digits, which Go rejects, now is.
 
 - A `Float32` column compared with a constant a float does not hold exactly, such as
   `R.attr.score > 0.1`, raises `UnsupportedPlanError`: an application reading the column as text

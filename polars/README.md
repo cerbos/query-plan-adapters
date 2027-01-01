@@ -138,7 +138,8 @@ kinds of null never meet in one column.
   column keeps its exact nanoseconds, so it compares correctly past the 1677 to 2262 range a
   nanosecond `Datetime` holds.
 - `timestamp()` and `duration()` are nanosecond `Datetime` and `Duration`, checked against CEL's
-  year 0001 to 9999 range.
+  year 0001 to 9999 range. `timestamp()` of a string column or literal reads RFC 3339 as Go's
+  `time.Parse` does, and a string it rejects is an error.
 
 ### Regular expressions
 
@@ -158,8 +159,8 @@ its own Unicode tables. A pattern that is not a literal is refused.
 
 - **Polars >= 2.2.** Earlier versions reject a column read inside `list.eval`, so a macro whose body
   reads an attribute fails when the frame is collected, rather than filtering wrongly.
-- **Timestamps.** `timestamp()` over a column reads a `Datetime` of any time unit; a naive one is
-  read as UTC. A `Datetime` column read outside `timestamp()` raises: CEL sees the string your
+- **Timestamps.** `timestamp()` over a column reads a `Datetime` of any time unit, or an RFC 3339
+  string; a naive `Datetime` is read as UTC. A `Datetime` column read outside `timestamp()` raises: CEL sees the string your
   application sent, which the column no longer spells. `timeSince()` is measured from the moment
   `get_filter` runs.
 - **Struct columns.** A struct holds every field on every row. A field your application leaves out
@@ -181,10 +182,10 @@ its own Unicode tables. A pattern that is not a literal is refused.
 | `==` between a list and a list literal | length and each position |
 | `x[i]`, `m["key"]`, `{"k": v}[x]`, `has(x.f)` | `list.get`, `struct.field`, a `when` chain, `is_not_null` |
 | `"key" in m` over a struct column | `has(m.key)`: the field is non-null |
-| `timestamp()`, `duration()`, `timeSince()`, `± duration` | nanosecond `Datetime` and `Duration` |
+| `timestamp()`, `duration()`, `timeSince()`, `± duration` | nanosecond `Datetime` and `Duration`; a string column is parsed as Go parses RFC 3339 |
 | `hierarchy()`: `ancestorOf`, `descendentOf`, `overlaps` | prefix tests on the delimited string |
 | A lambda body reading the element of an enclosing lambda | refused: an inner `list.eval` cannot reach an outer element |
-| `string()` of a double, `double()` of a string, `timestamp()` of a string column | refused: Go's formatting and parsing differ from Polars' casts |
+| `string()` of a double, `double()` of a string | refused: Go's formatting and parsing differ from Polars' casts |
 | Division by a literal zero | refused: the HTTP SDK reads `-0.0` as the integer `0`, losing the infinity's sign |
 | Two-variable comprehensions, macros over a map's keys, `matches()` with a computed pattern | refused |
 
@@ -201,7 +202,7 @@ recorded in that tier:
 | --- | --- |
 | core | 45 / 45 |
 | extended | 113 / 124 |
-| adversarial | 667 / 755 |
+| adversarial | 670 / 755 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` or skipped because its
 golden file records a planner divergence, which no adapter can pass.

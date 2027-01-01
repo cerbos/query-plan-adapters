@@ -19,7 +19,6 @@ import struct
 import time
 from collections.abc import Callable, Container
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
 from typing import Any
 
 import polars as pl
@@ -261,30 +260,57 @@ def _exact_int(op: Op) -> None:
         )
 
 
-def _parse_timestamp(text: str) -> int | None:
-    """RFC 3339 as Go's ``time.Parse(time.RFC3339, s)`` reads it, in Unix nanoseconds."""
-    m = re.fullmatch(
-        r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})",
-        text,
+_RFC3339 = (
+    r"\A([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{1,2}):([0-9]{2}):([0-9]{2})"
+    r"(?:[.,]([0-9]+))?(?:Z|([+-])([0-9]{2}):([0-9]{2}))\z"
+)
+
+
+def _rfc3339_nanos(text: pl.Expr) -> pl.Expr:
+    """Int128 Unix nanoseconds of an RFC 3339 string, or null where CEL's timestamp() errors.
+
+    Go's ``time.Parse(time.RFC3339, s)`` decides what parses: it also takes a one-digit hour,
+    a comma before the fraction, digits past the ninth, and a zone of up to 24:60.
+    """
+    groups = text.str.extract_groups(_RFC3339).struct
+    year, month, day, hour, minute, second, _, _, zone_hour, zone_minute = (
+        groups.field(str(i)).cast(pl.Int64) for i in range(1, 11)
     )
-    if not m:
-        return None
-    year, month, day, hour, minute, second = (int(m.group(i)) for i in range(1, 7))
-    try:
-        base = datetime(year, month, day, hour, minute, second, tzinfo=UTC)
-    except ValueError:
-        return None
-    fraction = m.group(7)
-    nanos = int((fraction[1:] + "000000000")[:9]) if fraction else 0
-    zone = m.group(8)
-    offset = 0
-    if zone != "Z":
-        hours, minutes = int(zone[1:3]), int(zone[4:6])
-        if hours > 23 or minutes > 59:
-            return None
-        offset = (hours * 3600 + minutes * 60) * (1 if zone[0] == "+" else -1)
-    seconds = int((base - datetime(1970, 1, 1, tzinfo=UTC)).total_seconds()) - offset
-    return seconds * 10**9 + nanos
+    leap = (year % 4 == 0) & ((year % 100 != 0) | (year % 400 == 0))
+    month_days = (
+        pl.when(month == 2)
+        .then(28 + leap.cast(pl.Int64))
+        .otherwise(30 + (month + (month > 7).cast(pl.Int64)) % 2)
+    )
+    valid = (
+        month.is_between(1, 12)
+        & day.is_between(1, month_days)
+        & (hour < 24)
+        & (minute < 60)
+        & (second < 60)
+        & (zone_hour.fill_null(0) <= 24)
+        & (zone_minute.fill_null(0) <= 60)
+    )
+    # Days since 1970-01-01 of a proleptic Gregorian date, counting years from March, 400
+    # years on so that no term is negative.
+    shifted = year + 400 - (month < 3).cast(pl.Int64)
+    of_era = shifted % 400
+    of_year = (153 * ((month + 9) % 12) + 2) // 5 + day - 1
+    days = (
+        (shifted // 400 - 1) * 146097
+        + of_era * 365
+        + of_era // 4
+        - of_era // 100
+        + of_year
+        - 719468
+    )
+    offset = (zone_hour * 60 + zone_minute).fill_null(0) * 60
+    offset = pl.when(groups.field("8") == "-").then(-offset).otherwise(offset)
+    seconds = days * 86400 + hour * 3600 + minute * 60 + second - offset
+    fraction = (groups.field("7").fill_null("") + "000000000").str.slice(0, 9)
+    nanos = seconds.cast(pl.Int128) * 10**9 + fraction.cast(pl.Int64)
+    in_range = (nanos >= _CEL_TS_MIN) & (nanos <= _CEL_TS_MAX)
+    return pl.when(valid & in_range).then(nanos)
 
 
 def _parse_duration(text: str) -> int | None:
@@ -1149,15 +1175,8 @@ class Translator:
         if a.kind == "timestamp":
             return a
         if a.is_const and isinstance(a.const, str):
-            nanos = _parse_timestamp(a.const)
+            nanos = pl.select(_rfc3339_nanos(pl.lit(a.const, dtype=pl.String))).item()
             if nanos is None:
-                return Op(
-                    pl.lit(None, dtype=pl.Datetime("ns", "UTC")),
-                    "timestamp",
-                    pl.Datetime("ns", "UTC"),
-                    unit="ns",
-                )
-            if not _CEL_TS_MIN <= nanos <= _CEL_TS_MAX:
                 return Op(
                     pl.lit(None, dtype=pl.Datetime("ns", "UTC")),
                     "timestamp",
@@ -1192,10 +1211,8 @@ class Translator:
             nanos = expr.dt.epoch(unit).cast(pl.Int128) * _NANOS_PER[unit]
             return _held_timestamp(nanos, a.depth)
         if a.kind == "string":
-            raise _refuse(
-                "timestamp() over a string column is not translated: store the attribute "
-                "in a Datetime column"
-            )
+            assert a.expr is not None
+            return _held_timestamp(_rfc3339_nanos(a.expr), a.depth)
         if a.kind in ("null", "bool", "double", "list", "map"):
             return Op(
                 pl.lit(None, dtype=pl.Datetime("ns", "UTC")),
