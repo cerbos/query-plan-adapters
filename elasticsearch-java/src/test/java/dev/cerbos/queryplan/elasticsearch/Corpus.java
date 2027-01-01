@@ -264,7 +264,7 @@ final class Corpus {
      * {@code size(aString)} from {@code size(tagNames)} by itself, so it refuses {@code size()} on
      * a field declared neither here nor in {@link #NESTED_PATHS}.
      */
-    static final Set<String> COLLECTION_FIELDS = Set.of("tagNames", "aNumberList", "aBoolList");
+    static final Set<String> COLLECTION_FIELDS = Set.of("tagNames", "aNumberList", "aBoolList", "mainCategory.subNames");
 
     /**
      * The CEL scalar type of every scalar field in the corpus index, keyed by Elasticsearch field

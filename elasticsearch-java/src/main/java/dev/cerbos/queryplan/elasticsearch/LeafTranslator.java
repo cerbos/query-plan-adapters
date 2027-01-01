@@ -112,6 +112,12 @@ final class LeafTranslator {
             return literalHaystack(operator, comparison.variable(), field, haystack, scope, polarity);
         }
         String normalizedOperator = normalizeLeafOperator(operator, variableFirst);
+        boolean readsCollection = "hasIntersection".equals(normalizedOperator)
+                || ("in".equals(normalizedOperator) && !variableFirst);
+        boolean emptyList = value instanceof List<?> list && list.isEmpty();
+        if (readsCollection && !emptyList && scope instanceof Scope.Root) {
+            rejectUndeclaredCollection(normalizedOperator, field);
+        }
         if ("in".equals(normalizedOperator) && !variableFirst) {
             return elementOfField(field, value, operands, whenTrue);
         }
@@ -173,6 +179,24 @@ final class LeafTranslator {
                 && !PlanWalker.selectsBelowAnAttribute(comparison.variable())
                 && (comparison.variableFirst() || !"in".equals(operator))
                 && EQUALITY_FAMILY.stream().noneMatch(options.operatorOverrides()::containsKey);
+    }
+
+    /**
+     * A term query matches a scalar field as it matches an array holding the value, where CEL has
+     * no {@code in} or {@code hasIntersection} overload for a scalar. Only a declaration tells
+     * the two apart; an override's clause is the caller's.
+     */
+    private void rejectUndeclaredCollection(String operator, String field) {
+        if (options.operatorOverrides().containsKey(operator)
+                || options.collectionFields().contains(field)
+                || options.nestedPaths().contains(field)
+                || options.presentCollections().contains(field)
+                || options.nestedPaths().stream().anyMatch(path -> field.startsWith(path + "."))) {
+            return;
+        }
+        throw unsupported(operator + " reads '" + field + "' as a list, and the field is declared in"
+                + " neither collectionFields nor nestedPaths, nor below a nested path: a term query also matches a scalar"
+                + " field, which CEL has no " + operator + " overload for");
     }
 
     private void rejectCollectionReadAsScalar(String operator, String field) {

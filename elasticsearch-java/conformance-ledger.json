@@ -194,6 +194,10 @@
       "status": "unsupported",
       "reason": "The Query DSL has no arithmetic without painless scripts, so a computed leaf operand is refused outright \u2014 mod is not in the leaf resolver at all, and here the divisor is itself computed from a document field"
     },
+    "arithmetic/modulo/double-expression-operand": {
+      "status": "unsupported",
+      "reason": "Modulo over a sum of fields is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
+    },
     "arithmetic/modulo/literal-zero-divisor-negated": {
       "status": "unsupported",
       "reason": "A Query DSL leaf compares one document field against a literal; computing % over a field needs a script."
@@ -270,9 +274,21 @@
       "status": "unsupported",
       "reason": "double() over a string field is a computed operand; the Query DSL cannot cast a field without scripts."
     },
+    "cast/double/negated-double-attribute": {
+      "status": "unsupported",
+      "reason": "double() of a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
+    },
     "cast/double/negated-malformed-string": {
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL has no script-free computed operand for CEL numeric parsing."
+    },
+    "cast/double/negated-number-through-to-one": {
+      "status": "unsupported",
+      "reason": "double() of a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
+    },
+    "cast/double/number-attribute": {
+      "status": "unsupported",
+      "reason": "double() of a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
     },
     "cast/int/double-truncation-bounds": {
       "status": "unsupported",
@@ -606,6 +622,13 @@
       "status": "unsupported",
       "reason": "Unsupported size() expression."
     },
+    "collection/has-all/list-holding-attribute": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "A list built from a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
+    },
     "collection/has-all/principal-list-receiver": {
       "status": "unsupported",
       "pdp": [
@@ -627,6 +650,13 @@
       ],
       "reason": "A literal list receiver turns hasAll into isSubset of the stored list, which lowers to isSubset, a positive all() over the flat array: Elasticsearch does not index an empty array, so it cannot tell an empty list (a subset) from a missing one (CEL error), nor see the null elements that make CEL compare null against the literal list; the adapter refuses."
     },
+    "collection/has-any/bool-list-against-number-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts."
+    },
     "collection/has-exactly/duplicate-literals-value-first": {
       "status": "unsupported",
       "pdp": [
@@ -640,6 +670,13 @@
         "0.58.0"
       ],
       "reason": "hasExactly lowers to hasIntersection beside isSubset, a positive all() over the flat array: a terms query finds an element in the literal list, never an element outside it, so isSubset is refused."
+    },
+    "collection/has-exactly/mapped-names-against-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "A map() projection compared with another field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
     },
     "collection/has-exactly/negated": {
       "status": "unsupported",
@@ -666,9 +703,24 @@
       "status": "unsupported",
       "reason": "The planner passes the deprecated has_intersection spelling through unchanged, and the adapter translates only hasIntersection."
     },
+    "collection/has-intersection/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "A list built from a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
+    },
+    "collection/has-intersection/negated-two-resource-lists-through-to-one": {
+      "status": "unsupported",
+      "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts."
+    },
     "collection/has-intersection/two-resource-lists": {
       "status": "unsupported",
       "reason": "hasIntersection is translated only with a value list as its second operand."
+    },
+    "collection/has-only/attribute-list-receiver": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "A list built from a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
     },
     "collection/has-only/bool-list-two-literals": {
       "status": "unsupported",
@@ -790,6 +842,10 @@
     "collection/is-subset/resource-list-of-literal-list": {
       "status": "unsupported",
       "reason": "isSubset is a positive all() over the flat tagNames array: Elasticsearch does not index an empty array, so it cannot tell an empty list (a subset) from a missing one (CEL error), nor see the null elements that make CEL compare null against the literal list"
+    },
+    "collection/is-subset/two-resource-lists": {
+      "status": "unsupported",
+      "reason": "A map() projection compared with another field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
     },
     "collection/map/as-whole-condition": {
       "status": "unsupported",
@@ -1159,6 +1215,10 @@
       "status": "unsupported",
       "reason": "Same limitation as membership/in/map-attribute-keys, under negation: no query answers key membership in an object field."
     },
+    "membership/in/negated-projected-list-in-scalar-list": {
+      "status": "unsupported",
+      "reason": "`in` with a declared collection as its needle is refused: a term query matches any element, where CEL compares the whole list."
+    },
     "membership/in/number-list-in-scalar-list": {
       "status": "unsupported",
       "reason": "in reads the collection 'aNumberList' as a scalar: a term or range query matches any element, where CEL compares the whole list"
@@ -1167,9 +1227,21 @@
       "status": "unsupported",
       "reason": "tagNames + [\"one\"] is a computed list; distributing it leaves aString in tagNames, a membership of one document field in another, which Elasticsearch Query DSL cannot test without scripts"
     },
+    "membership/in/scalar-through-to-one-haystack": {
+      "status": "unsupported",
+      "reason": "`in` with a field as its haystack is refused unless the field is declared a collection: a term query matches a scalar field, which CEL has no `in` overload for."
+    },
+    "null/equals/arithmetic-result-against-null": {
+      "status": "unsupported",
+      "reason": "Addition of two fields is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
+    },
     "null/equals/field-to-field-both-explicit-null": {
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL compares a field against a literal only, so the field-to-field operand is rejected before either side's null convention is reached \u2014 the same limitation as field-to-field"
+    },
+    "null/equals/ternary-with-unknown-condition-against-null": {
+      "status": "unsupported",
+      "reason": "dyn() around a ternary is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
     },
     "null/equals/to-one-relation-against-null": {
       "status": "unsupported",
@@ -1282,6 +1354,10 @@
     "principal/filter/as-whole-condition": {
       "status": "unsupported",
       "reason": "filter() over a literal collection folds only under exists() and all(); as a whole condition it is a CEL no-overload error."
+    },
+    "principal/filter/negated-as-whole-condition-over-non-null-attribute": {
+      "status": "unsupported",
+      "reason": "filter() over a literal collection is refused: only exists() and all() fold into a flat query."
     },
     "principal/map/as-whole-condition": {
       "status": "unsupported",
@@ -1767,6 +1843,18 @@
       "status": "unsupported",
       "reason": "A sub-millisecond timestamp literal needs a date_nanos field; an ordinary Elasticsearch date field keeps milliseconds, so the adapter refuses it"
     },
+    "timestamp/get-full-year/equals-year-boundary-instant": {
+      "status": "unsupported",
+      "reason": "getFullYear() of a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
+    },
+    "timestamp/get-full-year/negated-greater-than": {
+      "status": "unsupported",
+      "reason": "getFullYear() of a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "getFullYear() of a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
+    },
     "timestamp/greater-or-equal/nanosecond-literal-past-stored-microsecond": {
       "status": "unsupported",
       "reason": "A timestamp literal finer than a millisecond needs a date_nanos field mapping, which this adapter does not configure: a date field holds milliseconds."
@@ -1847,6 +1935,10 @@
       "status": "unsupported",
       "reason": "Mirror of type-mismatch/equals/boolean-list-element-against-number-literal: the positional read of aNumberList is refused as a computed leaf operand before the literal true is compared with anything, and the whole disjunction with it"
     },
+    "type-mismatch/equals/size-against-string": {
+      "status": "unsupported",
+      "reason": "dyn() around size() is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
+    },
     "type-mismatch/equals/string-field-against-list-literal": {
       "status": "unsupported",
       "reason": "eq against a list literal cannot be expressed: a term or range query compares a field against a scalar, and the Query DSL has no whole-list comparison"
@@ -1887,9 +1979,17 @@
       "status": "unsupported",
       "reason": "A negated hasIntersection cannot distinguish a missing collection from an empty one in Elasticsearch."
     },
+    "type-mismatch/has-intersection/negated-to-one-scalar": {
+      "status": "unsupported",
+      "reason": "Negated hasIntersection cannot distinguish a missing collection from an empty collection in Elasticsearch."
+    },
     "type-mismatch/has-intersection/resource-string-list-against-map-element": {
       "status": "unsupported",
       "reason": "Unexpected list expression in leaf operand"
+    },
+    "type-mismatch/has-intersection/to-one-scalar": {
+      "status": "unsupported",
+      "reason": "hasIntersection over a field is refused unless the field is declared a collection: a term query matches a scalar field, which CEL has no hasIntersection overload for."
     },
     "type-mismatch/in/list-literal-in-resource-string-list": {
       "status": "unsupported",

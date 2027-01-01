@@ -150,7 +150,7 @@ Options options = Options.of(fieldMap)
 | `fieldMap` | plan attribute → ES field | Always. An unmapped plan variable throws `UnmappedAttributeException` |
 | `scalarTypes` | ES field | A policy compares the field. See [Declaring scalar types](#declaring-scalar-types) |
 | `nestedPaths` | ES field | A policy runs `exists` / `all` / `hasIntersection(map(...))` over an array of objects |
-| `collectionFields` | ES field | A policy takes `size()` of a flat scalar array, or the array holds booleans. See [Size checks](#size-checks) |
+| `collectionFields` | ES field | A policy takes `size()` of a flat scalar array, tests membership in it (`"x" in R.attr.f`, `hasIntersection`), or the array holds booleans. See [Size checks](#size-checks) |
 | `operatorOverrides` | plan operator | You need a different lowering. See [Custom operator overrides](#custom-operator-overrides) |
 | `explicitNullAttributes` | plan attribute | You send NULL columns to `check()` as explicit `null`. See [Attributes you send as explicit nulls](#attributes-you-send-as-explicit-nulls) |
 | `presentCollections` | ES field | A policy uses `all`, a negated `exists` / `in` / `hasIntersection`, `has()` or `size() == 0` over a collection you send on every resource. See [Collections you always send](#collections-you-always-send) |
@@ -560,7 +560,7 @@ the current PDP (0.58.0), where the total is every golden case in the tier:
 | --- | --- |
 | core | 44 / 45 |
 | extended | 56 / 124 |
-| adversarial | 330 / 755 |
+| adversarial | 336 / 783 |
 
 The adapter refuses 480 of the 924 cases on 0.58.0, 52%, most of them shapes the Query DSL
 cannot express without scripts (field-to-field comparison, arithmetic, string length). Every case
