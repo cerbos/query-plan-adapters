@@ -131,20 +131,7 @@ var collectionValued = map[string]bool{"filter": true, "map": true, "except": tr
 func (b *builder) predicate(n *node, m Mapper, negated bool) (Expr, error) {
 	switch {
 	case n.isVariable():
-		// A bare boolean attribute used as a conjunct, e.g. `R.attr.aBool`.
-		if entry, ok := m.Resolve(n.variable); ok && entry.ValueType != ValueDefault && entry.ValueType != ValueBool {
-			// A column declared another type is a CEL type error: one UNKNOWN, which `&&` and `||` absorb as CEL does.
-			return Lit{V: nil}, nil
-		}
-		v, err := b.resolveVariable(n.variable, m)
-		if err != nil {
-			return nil, err
-		}
-		e, err := asExpr(v)
-		if err != nil {
-			return nil, err
-		}
-		return negate(e, negated), nil
+		return b.variablePredicate(n, m, negated)
 
 	case n.isValue():
 		truthy, ok := n.value.(bool)
@@ -152,38 +139,8 @@ func (b *builder) predicate(n *node, m Mapper, negated bool) (Expr, error) {
 			return nil, fmt.Errorf("non-boolean constant %v in a boolean position", n.value)
 		}
 		return BoolConst{V: truthy != negated}, nil
-	}
 
-	switch n.operator {
-	case "and", "or":
-		if len(n.operands) == 0 {
-			return nil, fmt.Errorf("'%s' requires at least one operand", n.operator)
-		}
-		parts := make([]Expr, 0, len(n.operands))
-		for _, child := range n.operands {
-			p, err := b.predicate(child, m, negated)
-			if err != nil {
-				return nil, err
-			}
-			parts = append(parts, p)
-		}
-		// De Morgan under negation: !(a AND b) == !a OR !b, and vice versa.
-		if (n.operator == "and") != negated {
-			return and(parts...), nil
-		}
-		return or(parts...), nil
-
-	case "not":
-		if len(n.operands) != unaryOperands {
-			return nil, fmt.Errorf("'not' requires exactly one operand")
-		}
-		return b.predicate(n.operands[0], m, !negated)
-
-	case "if":
-		return b.ternaryPredicate(n, m, negated)
-	}
-
-	if collectionValued[n.operator] {
+	case collectionValued[n.operator]:
 		// A list in boolean position is a CEL type error, which denies the row under both
 		// polarities; it is one UNKNOWN, as the planner's `||` and `&&` absorb it. A filter or map
 		// is still translated first, so a shape inside it this adapter cannot read is refused.
@@ -193,9 +150,8 @@ func (b *builder) predicate(n *node, m Mapper, negated bool) (Expr, error) {
 			}
 		}
 		return Lit{V: nil}, nil
-	}
 
-	if lambdaBinding[n.operator] {
+	case lambdaBinding[n.operator]:
 		return b.collectionMacro(n, m, negated)
 	}
 
@@ -207,6 +163,18 @@ func (b *builder) predicate(n *node, m Mapper, negated bool) (Expr, error) {
 	}
 
 	switch n.operator {
+	case "and", "or":
+		return b.logicPredicate(n, m, negated)
+
+	case "not":
+		if len(n.operands) != unaryOperands {
+			return nil, fmt.Errorf("'not' requires exactly one operand")
+		}
+		return b.predicate(n.operands[0], m, !negated)
+
+	case "if":
+		return b.ternaryPredicate(n, m, negated)
+
 	case "has":
 		return b.presence(n, m, negated)
 
@@ -214,23 +182,7 @@ func (b *builder) predicate(n *node, m Mapper, negated bool) (Expr, error) {
 		return b.hasIntersection(n, m, negated)
 
 	case "index", "get-field":
-		// A boolean element read by position, `R.attr.aBoolList[0]` as a conjunct.
-		v, err := b.value(n, m)
-		if err != nil {
-			return nil, err
-		}
-		if p, ok := v.(positionalElement); ok {
-			if kind := scalarKind(p.element); kind != "" && kind != "bool" {
-				// A non-boolean element in boolean position is a CEL type error.
-				return Lit{V: nil}, nil
-			}
-			return negate(p.decided(p.element), negated), nil
-		}
-		e, err := asExpr(v)
-		if err != nil {
-			return nil, err
-		}
-		return negate(e, negated), nil
+		return b.elementPredicate(n, m, negated)
 
 	case "isSubset":
 		return b.isSubset(n, m, negated)
@@ -243,6 +195,54 @@ func (b *builder) predicate(n *node, m Mapper, negated bool) (Expr, error) {
 	}
 
 	return nil, fmt.Errorf("unsupported operator: %s", n.operator)
+}
+
+// variablePredicate lowers a bare boolean attribute used as a conjunct, e.g. `R.attr.aBool`.
+func (b *builder) variablePredicate(n *node, m Mapper, negated bool) (Expr, error) {
+	if entry, ok := m.Resolve(n.variable); ok && entry.ValueType != ValueDefault && entry.ValueType != ValueBool {
+		// A column declared another type is a CEL type error: one UNKNOWN, which `&&` and `||` absorb as CEL does.
+		return Lit{V: nil}, nil
+	}
+	v, err := b.resolveVariable(n.variable, m)
+	if err != nil {
+		return nil, err
+	}
+	return negatedExpr(v, negated)
+}
+
+// logicPredicate lowers `and` and `or`, by De Morgan under negation: !(a AND b) == !a OR !b.
+func (b *builder) logicPredicate(n *node, m Mapper, negated bool) (Expr, error) {
+	if len(n.operands) == 0 {
+		return nil, fmt.Errorf("'%s' requires at least one operand", n.operator)
+	}
+	parts := make([]Expr, 0, len(n.operands))
+	for _, child := range n.operands {
+		p, err := b.predicate(child, m, negated)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, p)
+	}
+	if (n.operator == "and") != negated {
+		return and(parts...), nil
+	}
+	return or(parts...), nil
+}
+
+// elementPredicate lowers a boolean element read by position, `R.attr.aBoolList[0]` as a conjunct.
+func (b *builder) elementPredicate(n *node, m Mapper, negated bool) (Expr, error) {
+	v, err := b.value(n, m)
+	if err != nil {
+		return nil, err
+	}
+	if p, ok := v.(positionalElement); ok {
+		if kind := scalarKind(p.element); kind != "" && kind != "bool" {
+			// A non-boolean element in boolean position is a CEL type error.
+			return Lit{V: nil}, nil
+		}
+		return negate(p.decided(p.element), negated), nil
+	}
+	return negatedExpr(v, negated)
 }
 
 // ternaryPredicate lowers `if(cond, then, else)` used directly as a predicate.
@@ -280,61 +280,20 @@ func (b *builder) binaryPredicate(n *node, m Mapper, negated bool) (Expr, error)
 		)
 	}
 
-	// SQL has no list operand, so a ternary yielding a list is lifted above the comparison, and an
-	// emptiness test of a set function becomes the predicate it is equivalent to.
-	if lifted, ok := liftListTernary(n); ok {
-		return b.ternaryPredicate(lifted, m, negated)
-	}
-	if rewritten, ok := emptyListComparison(n); ok {
-		return b.predicate(rewritten, m, negated)
-	}
-	if rewritten, ok, err := wholeListEquality(n, m); err != nil || ok {
-		if err != nil {
-			return nil, err
-		}
-		return b.predicate(rewritten, m, negated)
-	}
-	if cmpOp, ok := comparisonOps[n.operator]; ok {
-		if out, ok, err := b.mapLiteralLookup(cmpOp, n, m); err != nil || ok {
-			if err != nil {
-				return nil, err
-			}
-			return negate(out, negated), nil
-		}
+	if out, ok, err := b.rewrittenBinary(n, m, negated); err != nil || ok {
+		return out, err
 	}
 
 	left, right := n.operands[0], n.operands[1]
 	operator := n.operator
 	cmpOp, comparison := comparisonOps[operator]
-	if comparison && left.isVariable() && right.isVariable() {
-		l, lok := m.Resolve(left.variable)
-		r, rok := m.Resolve(right.variable)
-		if lok && rok && (l.ValueType == ValueTimestamp || r.ValueType == ValueTimestamp) {
-			return nil, fmt.Errorf("bare temporal attributes compare RFC 3339 strings in CEL; stored timestamps lose the original spelling; use timestamp() on both operands")
-		}
+	if comparison && bareTemporalPair(left, right, m) {
+		return nil, fmt.Errorf("bare temporal attributes compare RFC 3339 strings in CEL; stored timestamps lose the original spelling; use timestamp() on both operands")
 	}
 
-	// `x in <collection>` where the collection is stored in another table needs a correlated
-	// subquery, not an IN list. This is checked before the value-first normalisation below,
-	// which would otherwise move the collection out of the operand position CEL puts it in and
-	// leave the relation unrecognised (`null in R.attr.tagNames`).
 	if operator == "in" {
-		if parts, ok := concatenatedHaystack(m, right); ok {
-			disjuncts := make([]*node, 0, len(parts))
-			for _, part := range parts {
-				disjuncts = append(disjuncts, &node{kind: nodeExpression, operator: "in", operands: []*node{left, part}})
-			}
-			return b.predicate(&node{kind: nodeExpression, operator: "or", operands: disjuncts}, m, negated)
-		}
-		if rel, parent, ok := relationFor(m, right); ok {
-			return b.membershipOverRelation(left, rel, parent, m, negated)
-		}
-		if rel, parent, ok := relationFor(m, left); ok {
-			return b.membershipOverRelation(right, rel, parent, m, negated)
-		}
-		// `in` over a scalar is a CEL error, which the enclosing && and || absorb as UNKNOWN does.
-		if isScalarColumn(m, right) {
-			return Lit{V: nil}, nil
+		if out, ok, err := b.membershipOverStored(left, right, m, negated); err != nil || ok {
+			return out, err
 		}
 	}
 
@@ -351,19 +310,12 @@ func (b *builder) binaryPredicate(n *node, m Mapper, negated bool) (Expr, error)
 
 	if comparison {
 		if out, ok, err := b.bareTemporalAgainstTimestamp(cmpOp, left, right, m); err != nil || ok {
-			if err != nil {
-				return nil, err
-			}
-			return negate(out, negated), nil
+			return negate(out, negated && err == nil), err
 		}
 	}
 
 	if comparison && omittedNullOperand(cmpOp, left, right, m) {
-		lv, err := b.value(left, m)
-		if err != nil {
-			return nil, err
-		}
-		x, err := asExpr(lv)
+		x, err := b.valueExpr(left, m)
 		if err != nil {
 			return nil, err
 		}
@@ -406,14 +358,88 @@ func (b *builder) binaryPredicate(n *node, m Mapper, negated bool) (Expr, error)
 	return negate(out, negated), nil
 }
 
-// inNoMembers lowers a never-null needle tested against a list of only nulls: FALSE where the
-// needle evaluates, UNKNOWN where it errors.
-func (b *builder) inNoMembers(left *node, m Mapper, negated bool) (Expr, error) {
-	lv, err := b.value(left, m)
+// bareTemporalPair reports whether both operands are mapped attributes and either is stored as a
+// timestamp.
+func bareTemporalPair(left, right *node, m Mapper) bool {
+	if !left.isVariable() || !right.isVariable() {
+		return false
+	}
+	l, lok := m.Resolve(left.variable)
+	r, rok := m.Resolve(right.variable)
+	return lok && rok && (l.ValueType == ValueTimestamp || r.ValueType == ValueTimestamp)
+}
+
+// rewrittenBinary lowers the binary shapes that translate as another node. SQL has no list
+// operand, so a ternary yielding a list is lifted above the comparison, an emptiness test of a set
+// function becomes the predicate it is equivalent to, and a whole-list equality or a map-literal
+// lookup becomes the tests it stands for.
+func (b *builder) rewrittenBinary(n *node, m Mapper, negated bool) (Expr, bool, error) {
+	if lifted, ok := liftListTernary(n); ok {
+		out, err := b.ternaryPredicate(lifted, m, negated)
+		return out, true, err
+	}
+	rewritten, ok := emptyListComparison(n)
+	if !ok {
+		var err error
+		if rewritten, ok, err = wholeListEquality(n, m); err != nil {
+			return nil, false, err
+		}
+	}
+	if ok {
+		out, err := b.predicate(rewritten, m, negated)
+		return out, true, err
+	}
+	if cmpOp, ok := comparisonOps[n.operator]; ok {
+		if out, ok, err := b.mapLiteralLookup(cmpOp, n, m); err != nil || ok {
+			return negate(out, negated && err == nil), ok, err
+		}
+	}
+	return nil, false, nil
+}
+
+// membershipOverStored lowers `x in <collection>` where the collection is stored in another
+// table, which needs a correlated subquery, not an IN list. It runs before the value-first
+// normalisation, which would otherwise move the collection out of the operand position CEL puts
+// it in and leave the relation unrecognised (`null in R.attr.tagNames`).
+func (b *builder) membershipOverStored(left, right *node, m Mapper, negated bool) (Expr, bool, error) {
+	if parts, ok := concatenatedHaystack(m, right); ok {
+		disjuncts := make([]*node, 0, len(parts))
+		for _, part := range parts {
+			disjuncts = append(disjuncts, exprNode("in", left, part))
+		}
+		out, err := b.predicate(exprNode("or", disjuncts...), m, negated)
+		return out, true, err
+	}
+	needle := left
+	rel, parent, ok := relationFor(m, right)
+	if !ok {
+		needle = right
+		rel, parent, ok = relationFor(m, left)
+	}
+	if ok {
+		out, err := b.membershipOverRelation(needle, rel, parent, m, negated)
+		return out, true, err
+	}
+	// `in` over a scalar is a CEL error, which the enclosing && and || absorb as UNKNOWN does.
+	if isScalarColumn(m, right) {
+		return Lit{V: nil}, true, nil
+	}
+	return nil, false, nil
+}
+
+// valueExpr lowers a node in value position to a plain expression.
+func (b *builder) valueExpr(n *node, m Mapper) (Expr, error) {
+	v, err := b.value(n, m)
 	if err != nil {
 		return nil, err
 	}
-	x, err := asExpr(lv)
+	return asExpr(v)
+}
+
+// inNoMembers lowers a never-null needle tested against a list of only nulls: FALSE where the
+// needle evaluates, UNKNOWN where it errors.
+func (b *builder) inNoMembers(left *node, m Mapper, negated bool) (Expr, error) {
+	x, err := b.valueExpr(left, m)
 	if err != nil {
 		return nil, err
 	}
@@ -1061,20 +1087,7 @@ func (b *builder) value(n *node, m Mapper) (value, error) {
 		return b.ternaryValue(n, m)
 
 	case "hierarchy":
-		if len(n.operands) == 0 || len(n.operands) > binaryOperands {
-			return nil, fmt.Errorf("'hierarchy' requires one or two operands")
-		}
-		target, err := b.value(n.operands[0], m)
-		if err != nil {
-			return nil, err
-		}
-		var delimiter value
-		if len(n.operands) == binaryOperands {
-			if delimiter, err = b.value(n.operands[1], m); err != nil {
-				return nil, err
-			}
-		}
-		return newHierarchy(target, delimiter)
+		return b.hierarchy(n, m)
 
 	case "size":
 		return b.size(n, m)
@@ -1088,35 +1101,11 @@ func (b *builder) value(n *node, m Mapper) (value, error) {
 	case "struct":
 		return structLiteral(n)
 
-	case "upperAscii", "lowerAscii":
+	case "upperAscii", "lowerAscii", "duration", "timeSince", "timestamp", "double", "int", "string":
 		if len(n.operands) != unaryOperands {
 			return nil, fmt.Errorf("'%s' requires exactly one operand", n.operator)
 		}
-		v, err := b.value(n.operands[0], m)
-		if err != nil {
-			return nil, err
-		}
-		return asciiFold(v, n.operator == "upperAscii")
-
-	case "duration":
-		if len(n.operands) != unaryOperands {
-			return nil, fmt.Errorf("'duration' requires exactly one operand")
-		}
-		v, err := b.value(n.operands[0], m)
-		if err != nil {
-			return nil, err
-		}
-		return parseDuration(v)
-
-	case "timeSince":
-		if len(n.operands) != unaryOperands {
-			return nil, fmt.Errorf("'timeSince' requires exactly one operand")
-		}
-		v, err := b.value(n.operands[0], m)
-		if err != nil {
-			return nil, err
-		}
-		return timeSince(n.operands[0], v)
+		return b.conversion(n, n.operands[0], m)
 
 	case "except", "intersect":
 		// Consumed by size() (differenceSize) and by the comparisons lists.go rewrites; anywhere
@@ -1138,47 +1127,6 @@ func (b *builder) value(n *node, m Mapper) (value, error) {
 			return b.foldLiteralProjection(n, elements, n.operands[1], m)
 		}
 		return b.deferredCollection(n, m)
-
-	case "timestamp":
-		if len(n.operands) != unaryOperands {
-			return nil, fmt.Errorf("'timestamp' requires exactly one operand")
-		}
-		operand := n.operands[0]
-		temporal := false
-		if operand.isVariable() {
-			if entry, ok := m.Resolve(operand.variable); ok && entry.ValueType == ValueTimestamp {
-				temporal = true
-			}
-		}
-		v, err := b.value(operand, m)
-		if err != nil {
-			return nil, err
-		}
-		return parseTimestamp(v, temporal)
-
-	case "double", "int":
-		return b.numericCast(n, m)
-
-	case "string":
-		if len(n.operands) != unaryOperands {
-			return nil, fmt.Errorf("'%s' requires exactly one operand", n.operator)
-		}
-		if castsInt(n.operands[0]) {
-			return nil, errors.New("string() over int() is refused: CEL spells an int in decimal and a double with %g, and the store holds both as one number")
-		}
-		if rendersNumericConstant(n.operands[0]) {
-			return nil, fmt.Errorf(
-				"string() over a numeric constant cannot be lowered: the plan ships an int and a " +
-					"double constant as the same number, which CEL renders differently " +
-					"(\"1000000\" and \"1e+06\"), and a SQL CAST of the bound parameter spells " +
-					"neither reliably (SQLite says \"1000000.0\")",
-			)
-		}
-		v, err := b.value(n.operands[0], m)
-		if err != nil {
-			return nil, err
-		}
-		return castValue(v)
 	}
 
 	if _, ok := arithmeticOps[n.operator]; ok {
@@ -1192,6 +1140,60 @@ func (b *builder) value(n *node, m Mapper) (value, error) {
 
 	// Anything else in value position is a predicate embedded in a value slot.
 	return b.predicate(n, m, false)
+}
+
+func (b *builder) hierarchy(n *node, m Mapper) (value, error) {
+	if len(n.operands) == 0 || len(n.operands) > binaryOperands {
+		return nil, fmt.Errorf("'hierarchy' requires one or two operands")
+	}
+	target, err := b.value(n.operands[0], m)
+	if err != nil {
+		return nil, err
+	}
+	var delimiter value
+	if len(n.operands) == binaryOperands {
+		if delimiter, err = b.value(n.operands[1], m); err != nil {
+			return nil, err
+		}
+	}
+	return newHierarchy(target, delimiter)
+}
+
+// conversion lowers the one-operand functions that convert or reshape a value.
+func (b *builder) conversion(n, operand *node, m Mapper) (value, error) {
+	switch {
+	case n.operator == "string" && castsInt(operand):
+		return nil, errors.New("string() over int() is refused: CEL spells an int in decimal and a double with %g, and the store holds both as one number")
+	case n.operator == "string" && rendersNumericConstant(operand):
+		return nil, fmt.Errorf(
+			"string() over a numeric constant cannot be lowered: the plan ships an int and a " +
+				"double constant as the same number, which CEL renders differently " +
+				"(\"1000000\" and \"1e+06\"), and a SQL CAST of the bound parameter spells " +
+				"neither reliably (SQLite says \"1000000.0\")",
+		)
+	}
+	v, err := b.value(operand, m)
+	if err != nil {
+		return nil, err
+	}
+	switch n.operator {
+	case "upperAscii", "lowerAscii":
+		return asciiFold(v, n.operator == "upperAscii")
+	case "duration":
+		return parseDuration(v)
+	case "timeSince":
+		return timeSince(operand, v)
+	case "timestamp":
+		temporal := false
+		if operand.isVariable() {
+			entry, ok := m.Resolve(operand.variable)
+			temporal = ok && entry.ValueType == ValueTimestamp
+		}
+		return parseTimestamp(v, temporal)
+	case "double", "int":
+		return numericCast(n, operand, v)
+	}
+	return castValue(v)
 }
 
 func (b *builder) ternaryValue(n *node, m Mapper) (value, error) {
@@ -1301,10 +1303,7 @@ func (b *builder) size(n *node, m Mapper) (value, error) {
 		}
 		// CEL's filter never absorbs an erroring element: a single UNKNOWN body poisons the
 		// whole count, so the error guard comes before the count rather than after it.
-		return b.requireHops(deferred.rel, deferred.parent, Case{
-			Whens: []When{{Cond: deferred.exists(TruthTest{X: deferred.body, Want: TruthUnknown}), Then: Lit{V: nil}}},
-			Else:  deferred.count(TruthTest{X: deferred.body, Want: TruthTrue}),
-		}), nil
+		return b.requireHops(deferred.rel, deferred.parent, deferred.strictCount(deferred.body, TruthTrue)), nil
 	}
 	if s, ok := v.(string); ok {
 		// Fold a constant so the count is exact rather than dialect-dependent. CEL's size() over
@@ -1433,16 +1432,9 @@ const int64Bound = 1 << 63
 // WHOLE string or raises, while CAST reads whatever numeric prefix parses, so `CAST('100%_done' AS
 // INTEGER)` is 100 on SQLite and 0 on MySQL (cerbos/query-plan-adapters#311). Nothing in the plan
 // says what type an undeclared column holds.
-func (b *builder) numericCast(n *node, m Mapper) (value, error) {
-	if len(n.operands) != unaryOperands {
-		return nil, fmt.Errorf("'%s' requires exactly one operand", n.operator)
-	}
-	v, err := b.value(n.operands[0], m)
-	if err != nil {
-		return nil, err
-	}
+func numericCast(n, operand *node, v value) (value, error) {
 	e, plain := v.(Expr)
-	if !plain || scalarKind(v) != "number" || holdsSingle(v) || intTyped(n.operands[0]) {
+	if !plain || scalarKind(v) != "number" || holdsSingle(v) || intTyped(operand) {
 		return nil, fmt.Errorf(
 			"'%s()' cannot be lowered to SQL CAST, only read over a number the mapping declares "+
 				"(ValueNumber): CAST reads a numeric prefix where CEL requires the whole string "+
@@ -2071,6 +2063,15 @@ func carriesNull(v any) bool {
 		}
 	}
 	return false
+}
+
+// negatedExpr lifts a resolved operand in boolean position, under the polarity.
+func negatedExpr(v value, negated bool) (Expr, error) {
+	e, err := asExpr(v)
+	if err != nil {
+		return nil, err
+	}
+	return negate(e, negated), nil
 }
 
 func negate(e Expr, negated bool) Expr {

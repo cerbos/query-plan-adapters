@@ -362,15 +362,9 @@ func (b *builder) differenceSize(except *node, m Mapper) (value, error) {
 		if rel.Field == nil {
 			return nil, errors.New("except() over a relation requires the relation to map its element column")
 		}
-		alias := b.newAlias()
-		member, err := membership(elementColumn(alias, rel.Field), members)
+		count, err := b.memberCount(rel, parent, members, TruthFalse)
 		if err != nil {
 			return nil, err
-		}
-		s := b.relationScope(rel, alias, parent)
-		count := Case{
-			Whens: []When{{Cond: s.exists(TruthTest{X: member, Want: TruthUnknown}), Then: Lit{V: nil}}},
-			Else:  s.count(TruthTest{X: member, Want: TruthFalse}),
 		}
 		return b.requireHops(rel, parent, count), nil
 	}
@@ -389,42 +383,59 @@ func (b *builder) differenceSize(except *node, m Mapper) (value, error) {
 	}
 	switch other := rv.(type) {
 	case []any:
-		kept := 0
-		for _, element := range elements {
-			found := false
-			for _, candidate := range other {
-				equal, err := constantsEqual(element, candidate)
-				if err != nil {
-					return nil, err
-				}
-				if equal {
-					found = true
-					break
-				}
-			}
-			if !found {
-				kept++
-			}
-		}
-		return float64(kept), nil
+		shared, err := countContained(elements, other)
+		return float64(len(elements) - shared), err
 	case listValue:
-		excluded := make([]Expr, 0, len(elements))
+		// Every element is kept exactly when its membership is FALSE; whenDefined on each
+		// membership already makes an erroring other UNKNOWN.
+		notMembers := make([]Expr, 0, len(elements))
 		for _, element := range elements {
 			member, err := membershipInList(element, other)
 			if err != nil {
 				return nil, err
 			}
-			excluded = append(excluded, member)
-		}
-		// Every element is kept exactly when its membership is FALSE; whenDefined on each
-		// membership already makes an erroring other UNKNOWN.
-		notMembers := make([]Expr, 0, len(excluded))
-		for _, member := range excluded {
 			notMembers = append(notMembers, Not{X: member})
 		}
 		return strictCount(notMembers), nil
 	}
 	return nil, errors.New("size() over except() translates only against a literal list or a list() of computed elements")
+}
+
+// countContained counts the elements of list that others holds, each once per occurrence in list.
+func countContained(list, others []any) (int, error) {
+	contained := 0
+	for _, element := range list {
+		for _, candidate := range others {
+			equal, err := constantsEqual(element, candidate)
+			if err != nil {
+				return 0, err
+			}
+			if equal {
+				contained++
+				break
+			}
+		}
+	}
+	return contained, nil
+}
+
+// memberCount counts the rows of rel whose membership in members is want, UNKNOWN when any row's
+// membership is.
+func (b *builder) memberCount(rel *Relation, parent string, members []any, want TruthValue) (Expr, error) {
+	alias := b.newAlias()
+	member, err := membership(elementColumn(alias, rel.Field), members)
+	if err != nil {
+		return nil, err
+	}
+	return b.relationScope(rel, alias, parent).strictCount(member, want), nil
+}
+
+// strictCount counts the rows on which body is want, UNKNOWN when it is UNKNOWN on any row.
+func (s scope) strictCount(body Expr, want TruthValue) Expr {
+	return Case{
+		Whens: []When{{Cond: s.exists(TruthTest{X: body, Want: TruthUnknown}), Then: Lit{V: nil}}},
+		Else:  s.count(TruthTest{X: body, Want: want}),
+	}
 }
 
 // intersectionSize lowers `size(intersect(a, b))` for a stored list on one side and a literal
@@ -450,20 +461,8 @@ func (b *builder) intersectionSize(intersect *node, m Mapper) (value, error) {
 		if len(lv) > len(rv) {
 			shorter, longer = rv, lv
 		}
-		kept := 0
-		for _, element := range shorter {
-			for _, candidate := range longer {
-				equal, err := constantsEqual(element, candidate)
-				if err != nil {
-					return nil, err
-				}
-				if equal {
-					kept++
-					break
-				}
-			}
-		}
-		return float64(kept), nil
+		kept, err := countContained(shorter, longer)
+		return float64(kept), err
 	}
 
 	stored, literal := left, right
@@ -499,15 +498,9 @@ func (b *builder) intersectionSize(intersect *node, m Mapper) (value, error) {
 
 	// Walking the stored list: each row whose element is a member counts, UNKNOWN when any
 	// row's membership is.
-	alias := b.newAlias()
-	member, err := membership(elementColumn(alias, rel.Field), members)
+	storedWalk, err := b.memberCount(rel, parent, members, TruthTrue)
 	if err != nil {
 		return nil, err
-	}
-	s := b.relationScope(rel, alias, parent)
-	storedWalk := Case{
-		Whens: []When{{Cond: s.exists(TruthTest{X: member, Want: TruthUnknown}), Then: Lit{V: nil}}},
-		Else:  s.count(TruthTest{X: member, Want: TruthTrue}),
 	}
 
 	// The stored list is walked when it is the shorter, or when it is the first operand and the

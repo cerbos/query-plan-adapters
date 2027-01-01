@@ -531,47 +531,14 @@ func applyComparison(op CmpOp, l, r value) (Expr, error) {
 	if mixed, ok := compareMixedTypes(op, l, r); ok {
 		return mixed, nil
 	}
-	if ll, list := l.([]any); list {
-		if rl, list := r.([]any); list && (op == OpEq || op == OpNe) {
-			equal, err := constantListsEqual(ll, rl)
-			if err != nil {
-				return nil, err
-			}
-			return BoolConst{V: equal == (op == OpEq)}, nil
-		}
-		return nil, errListOperand
-	}
-	if _, list := r.([]any); list {
-		return nil, errListOperand
+	if lists, ok, err := compareListConstants(op, l, r); err != nil || ok {
+		return lists, err
 	}
 	if nullTest, ok, err := nullComparison(op, l, r); err != nil || ok {
 		return nullTest, err
 	}
-
-	// Both sides constant: fold rather than round-tripping through the database.
-	if lf, ok := asFloat(l); ok {
-		if rf, ok := asFloat(r); ok {
-			return BoolConst{V: compareOrdered(op, lf, rf)}, nil
-		}
-	}
-	if ls, ok := l.(string); ok {
-		if rs, ok := r.(string); ok {
-			return BoolConst{V: compareOrdered(op, ls, rs)}, nil
-		}
-	}
-	if lb, ok := l.(bool); ok {
-		if rb, ok := r.(bool); ok {
-			switch op {
-			case OpEq:
-				return BoolConst{V: lb == rb}, nil
-			case OpNe:
-				return BoolConst{V: lb != rb}, nil
-			default:
-				// CEL does not order booleans, so an ordered comparison between two of them is
-				// not a shape the planner can emit. Fall through to the expression path rather
-				// than inventing an ordering here.
-			}
-		}
+	if folded, ok := foldComparison(op, l, r); ok {
+		return folded, nil
 	}
 
 	if coercedAgainstUndeclared(l, r) {
@@ -590,6 +557,44 @@ func applyComparison(op CmpOp, l, r value) (Expr, error) {
 		return definite, nil
 	}
 	return Cmp{Op: op, L: lExpr, R: rExpr, Untyped: undeclaredColumn(lExpr) && undeclaredColumn(rExpr)}, nil
+}
+
+// compareListConstants lowers a comparison with a list constant on either side: two fold under
+// == and !=, and anything else is a list operand SQL does not have.
+func compareListConstants(op CmpOp, l, r value) (Expr, bool, error) {
+	ll, leftList := l.([]any)
+	rl, rightList := r.([]any)
+	if !leftList && !rightList {
+		return nil, false, nil
+	}
+	if !leftList || !rightList || (op != OpEq && op != OpNe) {
+		return nil, true, errListOperand
+	}
+	equal, err := constantListsEqual(ll, rl)
+	if err != nil {
+		return nil, true, err
+	}
+	return BoolConst{V: equal == (op == OpEq)}, true, nil
+}
+
+// foldComparison folds a comparison between two constants of one type rather than round-tripping
+// it through the database. CEL does not order booleans, so only their equality folds.
+func foldComparison(op CmpOp, l, r value) (Expr, bool) {
+	switch lt := l.(type) {
+	case float64:
+		if rf, ok := r.(float64); ok {
+			return BoolConst{V: compareOrdered(op, lt, rf)}, true
+		}
+	case string:
+		if rs, ok := r.(string); ok {
+			return BoolConst{V: compareOrdered(op, lt, rs)}, true
+		}
+	case bool:
+		if rb, ok := r.(bool); ok && (op == OpEq || op == OpNe) {
+			return BoolConst{V: (lt == rb) == (op == OpEq)}, true
+		}
+	}
+	return nil, false
 }
 
 func undeclaredColumn(e Expr) bool {
