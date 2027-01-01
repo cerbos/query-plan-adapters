@@ -808,6 +808,9 @@ function leafOutcomes(
 
   if (COMPARISON_OPERATORS.has(operator) && operands.length === 2) {
     const [left, right] = pair(operands);
+
+    if (alwaysErrors(left, context) || alwaysErrors(right, context)) return { error: true };
+
     // NaN equals nothing and orders against nothing — not even a string, on the current PDP.
     const nan = [left, right].find((o) => isValueOperand(o) && Number.isNaN(o.value));
 
@@ -887,6 +890,12 @@ function leafOutcomes(
 
   if (operator === "in" && operands.length === 2) {
     const [member, collection] = pair(operands);
+
+    // `in` reads a list or a map: a scalar container is a no-overload error.
+    if (isNamedOperand(collection) && operandType(collection, context) !== undefined) {
+      return { error: true };
+    }
+
     // A literal member against a mapped list whose elements can never equal it.
     const memberType = literalType(member);
     const list = collectionElementType(collection, context);
@@ -911,6 +920,9 @@ function leafOutcomes(
   if (operator === "hasIntersection" && operands.length === 2) {
     const [left, right] = pair(operands);
 
+    // hasIntersection reads two lists: a scalar or a map on either side is a no-overload error.
+    if ([left, right].some((operand) => isNotList(operand, context))) return { error: true };
+
     for (const [list, literal] of [
       [left, right],
       [right, left],
@@ -927,6 +939,47 @@ function leafOutcomes(
   }
 
   return undefined;
+}
+
+/** A literal or a column whose CEL type is known and is not a list. */
+function isNotList(operand: PlanExpressionOperand, context: TranslationContext): boolean {
+  const type = literalType(operand) ?? (isNamedOperand(operand) ? celType(operand, context) : undefined);
+
+  return type !== undefined && type !== "list" && type !== "null";
+}
+
+/** operandType, with a bare date-time column as the RFC 3339 string CEL sees. */
+function celType(operand: PlanExpressionOperand, context: TranslationContext): CelType | undefined {
+  const known = operandType(operand, context)?.type;
+
+  if (known !== undefined || !isNamedOperand(operand)) return known;
+  const fieldRef = resolveFieldReference(operand.name, context);
+
+  return fieldRef.valueType === "dateTime" && !fieldRef.relations?.length ? "string" : undefined;
+}
+
+/**
+ * An operand that is a no-overload error on every row: arithmetic over two operands CEL has no
+ * overload for (a string and a number, a boolean, a string under anything but `+`), or a ternary
+ * whose condition is not a boolean.
+ */
+function alwaysErrors(operand: PlanExpressionOperand, context: TranslationContext): boolean {
+  if (!isOperatorOperand(operand)) return false;
+
+  if (operand.operator === "if") {
+    return operand.operands.length === 3 && isNonBooleanField(operand.operands[0]!, context);
+  }
+
+  if (!ARITHMETIC_OPERATORS.has(operand.operator) || operand.operands.length !== 2) return false;
+
+  if (operand.operands.some((inner) => alwaysErrors(inner, context))) return true;
+  const [left, right] = operand.operands.map((inner) => celType(inner, context));
+
+  if (left === undefined || right === undefined) return false;
+
+  if (left !== right) return true;
+
+  return left === "boolean" || (left === "string" && operand.operator !== "add");
 }
 
 /** Whether one operand is a bare `dateTime` column and the other a `timestamp(...)` call. */

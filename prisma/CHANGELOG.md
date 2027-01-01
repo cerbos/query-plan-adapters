@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed: `hasIntersection`, `hasAny`, `hasAll` and `in` reading a string, number or boolean column through a to-one relation as their list (`R.attr.parent.name.hasAny(["a"])`, `"a" in R.attr.parent.name`) were translated as an equality on that column, which returned rows the PDP denies: CEL has no such overload and raises an error on every row. They are now settled as that error.
+
+- More CEL type errors are settled as the error decides the row, where they were refused with `UnsupportedQueryPlanError`: `hasIntersection` (and `hasAny`, `hasAll`) with a scalar column or a string or map literal on either side, `in` over a scalar column, and a comparison over arithmetic CEL has no overload for (`R.attr.aString * 0.0 == 0.0`, `R.attr.aBool + R.attr.n == 6.0`, `null + "x"`) or over a ternary whose condition is not a boolean.
+
 - `dyn(x)` left in a plan is now read as `x`, its value in CEL, where the operator was refused with `UnsupportedQueryPlanError`.
 
 - A field that is not a boolean read where CEL needs one (`R.attr.aString || R.attr.n == 5`, `!R.attr.aNumber`, a list, `R.attr.aNumber ? a : b`) is CEL's type error on every row. It is now settled as that error decides the row wherever the enclosing `!`, `&&`, `||`, `exists` and `all` fix it, like any other no-overload call, where it was refused with `UnsupportedQueryPlanError`. It is still refused elsewhere (a ternary's branch, an operand of `==`).
