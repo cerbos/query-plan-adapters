@@ -81,9 +81,17 @@ var attributes = new AttributeMap<Document>()
 
 - **`Field`** maps a scalar to a column: a string, a number, a boolean, a `DateTime` or a
   `DateTimeOffset`. A path may pass through to-one navigations, and a null navigation is a missing
-  attribute, as it is to Cerbos. Any other CLR type (an enum, `Guid`, `DateOnly`, `char`) throws
-  `ArgumentException`: CEL reads the text your application sends, and the database compares
-  something else. Map the text into a string column instead.
+  attribute, as it is to Cerbos.
+  - A `Guid` column is compared as its lowercase hyphenated text and a `DateOnly` column as
+    `YYYY-MM-DD`, the text your application sends. The model must store the column in the
+    provider's own type (`uniqueidentifier` or `uuid`, `date`; `TEXT` on SQLite) with no value
+    converter: anything else throws `UnmappedAttributeException` at `ToFilter`.
+  - An enum column takes the text your application sends for each value:
+    `.Field("request.resource.attr.status", d => d.Status, s => s.ToString().ToLowerInvariant())`.
+    A row holding a number the enum does not declare is a CEL error, which Cerbos denies.
+  - Any other CLR type (`char`, `TimeOnly`) throws `ArgumentException`: CEL reads the text your
+    application sends, and the database compares something else. Map the text into a string column
+    instead.
 - **`List(name, path, element, position)`** maps a list of scalars stored one per related row.
   `element` is the column holding the value.
 - **`List(name, path, fields, position)`** maps a list of objects stored one per related row.
@@ -190,8 +198,10 @@ adapter reads once per `ToFilter`: `DateTimeOffset.UtcNow`, or `QueryPlanOptions
 | `has` | A mapped field, a navigation's field, a field of a list element, a prefix of mapped fields |
 | `exists`, `all`, `exists_one`, `filter`, `map` | Over a mapped list, nesting, with one or two variables; over a list literal |
 | `hasIntersection`, `except`, `intersect`, `isSubset` | A mapped list against a literal, or two lists |
-| `hasAny`, `hasAll`, `hasOnly`, `hasExactly` | A mapped list against a literal list, as `hasIntersection` and `isSubset` |
+| `hasAny`, `hasAll`, `hasOnly`, `hasExactly` | Two lists, as `hasIntersection` and `isSubset` |
 | `timestamp()`, `duration()`, `timeSince` | A `DateTime` column or a literal; durations add to and subtract from either |
+| `getFullYear()` | Of a timestamp column against a number literal, as a range of the column; of a literal, folded. The time-zone argument is refused |
+| `dyn()` | Dropped: it only defers CEL's type check |
 | `string()`, `double()`, `int()` | `string()` over a string, a boolean or a numeric column, `double()` over a number, `int()` over a number |
 | `upperAscii()`, `lowerAscii()` | Over a string column or literal |
 | `hierarchy()`, `ancestorOf`, `descendentOf`, `overlaps` | Over a delimited string column, a literal or a mapped list of segments |
@@ -202,7 +212,12 @@ Refused, each with the reason in [`conformance-ledger.json`](conformance-ledger.
 `double()` and `timestamp()` over a string column (the store cannot say whether the text parses),
 division by a column other than the dividend, the sign of a zero, `string()` of a number literal
 (the plan does not say whether CEL typed it as an int or a double), ordered equality of a list
-`except` filtered, map keys of a to-one navigation, and textual equality of a timestamp column.
+`except` filtered, map keys of a to-one navigation, textual equality of a timestamp column, and
+`hierarchy()` over `string()` of a number.
+
+A shape CEL itself errors on whatever the row holds is not refused: `hasIntersection` with an
+operand that is no list, `string()` of a list, a field selected from a list outside a macro. The
+predicate denies every row there, under both polarities, as Cerbos does.
 
 ## Conformance contract
 
@@ -216,9 +231,9 @@ passed:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 36 / 45 |
-| extended | 114 / 124 |
-| adversarial | 638 / 755 |
+| core | 42 / 45 |
+| extended | 116 / 124 |
+| adversarial | 667 / 755 |
 
 Every case that does not pass is listed with its reason in
 [`conformance-ledger.json`](conformance-ledger.json). Every entry is `unsupported`: the adapter throws

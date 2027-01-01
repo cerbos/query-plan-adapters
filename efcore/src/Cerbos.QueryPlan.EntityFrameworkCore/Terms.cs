@@ -70,6 +70,9 @@ internal sealed record ShiftedTimestampTerm(ScalarTerm Timestamp, System.Numeric
 /// <summary><c>timeSince()</c> of a timestamp read from the store: the clock minus the column.</summary>
 internal sealed record SinceTerm(ScalarTerm Timestamp) : Term;
 
+/// <summary><c>getFullYear()</c> of a timestamp read from the store, compared only against number literals.</summary>
+internal sealed record YearTerm(ScalarTerm Timestamp) : Term;
+
 /// <summary>A list literal whose items each remain only where <c>Keep</c> holds: a filter, except or intersect over a literal.</summary>
 internal sealed record GuardedList(IReadOnlyList<(Expression Keep, Term Item)> Items, Expression Defined) : Term;
 
@@ -98,6 +101,7 @@ internal sealed record TermList(IReadOnlyList<Term> Items) : Term
         NumberTextTerm n => n.Number.Defined,
         ShiftedTimestampTerm s => s.Timestamp.Defined,
         SinceTerm s => s.Timestamp.Defined,
+        YearTerm y => y.Timestamp.Defined,
         HierarchyTerm h => DefinedOf(h.Path),
         _ => Ex.True,
     };
@@ -242,6 +246,9 @@ internal static class Ex
 
     public static Expression Unwrap(Expression e) =>
         e is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } u ? Unwrap(u.Operand) : e;
+
+    /// <summary>A column type the application sends <c>check()</c> as text: a Guid or a DateOnly.</summary>
+    public static bool ReadAsText(Type type) => (System.Nullable.GetUnderlyingType(type) ?? type) is var t && (t == typeof(Guid) || t == typeof(DateOnly));
 
     /// <summary>Normalises a column to the nullable type its kind compares in.</summary>
     public static Expression Normalise(Expression value, ScalarKind kind)

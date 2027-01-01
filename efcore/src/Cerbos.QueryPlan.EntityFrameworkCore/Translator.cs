@@ -137,7 +137,7 @@ internal sealed partial class Translator
                 return Binary((a, b) => Arithmetic(e.Operator, a, b));
             case "exists" or "all" or "exists_one" or "filter" or "map":
                 return Macro(e.Operator, ops, scope);
-            case "hasIntersection":
+            case "hasIntersection" or "has_intersection":
                 return Binary(HasIntersection);
             case "except" or "intersect" or "isSubset":
                 return Binary((a, b) => ListFunction(e.Operator, a, b));
@@ -152,6 +152,8 @@ internal sealed partial class Translator
                 return Unary(Timestamp);
             case "timeSince":
                 return Unary(TimeSince);
+            case "getFullYear":
+                return Unary(FullYear);
             case "duration":
                 Arity(1);
                 return Arg(0) is ConstTerm { Value: string s }
@@ -274,14 +276,16 @@ internal sealed partial class Translator
         || (_provider != DatabaseProvider.Sqlite && StoreTypes(path).Any(t => SingleStoreType().IsMatch(t)));
 
     /// <summary>The store types of the column a mapped path reads, from every entity type its declaring CLR type maps to.</summary>
-    private IEnumerable<string> StoreTypes(LambdaExpression path)
+    private IEnumerable<string> StoreTypes(LambdaExpression path) =>
+        Properties(path).Select(p => Microsoft.EntityFrameworkCore.RelationalPropertyExtensions.GetColumnType(p).Trim().ToLowerInvariant());
+
+    private IEnumerable<Microsoft.EntityFrameworkCore.Metadata.IProperty> Properties(LambdaExpression path)
     {
         if (Ex.Unwrap(path.Body) is not MemberExpression { Expression: { } owner } member) return [];
         return _model.GetEntityTypes()
             .Where(et => et.ClrType == owner.Type)
             .Select(et => et.FindProperty(member.Member.Name))
-            .OfType<Microsoft.EntityFrameworkCore.Metadata.IProperty>()
-            .Select(p => Microsoft.EntityFrameworkCore.RelationalPropertyExtensions.GetColumnType(p).Trim().ToLowerInvariant());
+            .OfType<Microsoft.EntityFrameworkCore.Metadata.IProperty>();
     }
 
     /// <summary>
@@ -325,6 +329,11 @@ internal sealed partial class Translator
         {
             return FromMapping(mapping, _root, name, singleAdmitted);
         }
+        // A field selected from a list outside a macro: CEL errors on every row.
+        if (_rootMap.Any(m => m.Value is ListMapping && name.StartsWith(m.Key + ".", StringComparison.Ordinal)))
+        {
+            return ErrorTerm.Instance;
+        }
         throw new UnmappedAttributeException($"The plan reads '{name}', which the attribute map does not map.");
     }
 
@@ -354,14 +363,22 @@ internal sealed partial class Translator
         var hops = Ex.HopsPresent(body);
         switch (mapping)
         {
+            case FieldMapping { EnumTexts: { } texts } f:
+                {
+                    // An enum is one of a few known texts: a constant per value, and every operator folds over them.
+                    var arms = texts.Select(t => (Ex.And(hops, Expression.Equal(body, Expression.Constant(t.Value, body.Type))), (Term)new ConstTerm(t.Text)));
+                    return (f.Nulls ?? _defaultNulls) == NullConvention.Omitted
+                        ? Cases(arms)
+                        : Cases(arms.Append((Ex.And(hops, Ex.IsNull(body)), new ConstTerm(CelNull.Instance))));
+                }
             case FieldMapping f:
                 {
                     RefuseStoreType(f.Path, name);
                     if (IsSingle(f.Path) && !singleAdmitted) throw SingleRefusal(name);
-                    var value = Ex.Normalise(body, f.Kind);
                     var nulls = f.Nulls ?? _defaultNulls;
+                    var value = ColumnValue(f, body, name, nulls);
                     return nulls == NullConvention.Omitted
-                        ? new ScalarTerm(value, Ex.And(hops, Ex.NotNull(value)), f.Kind, false)
+                        ? new ScalarTerm(value, Ex.And(hops, Ex.NotNull(Ex.ReadAsText(body.Type) ? body : value)), f.Kind, false)
                         : new ScalarTerm(value, hops, f.Kind, Ex.CanBeNull(value.Type));
                 }
             case ListMapping l:
@@ -374,6 +391,51 @@ internal sealed partial class Translator
             default:
                 throw new InvalidOperationException($"Unknown mapping for '{name}'.");
         }
+    }
+
+    private static readonly MethodInfo GuidToString = typeof(Guid).GetMethod(nameof(Guid.ToString), Type.EmptyTypes)!;
+    private static readonly MethodInfo IntToString = typeof(int).GetMethod(nameof(int.ToString), Type.EmptyTypes)!;
+    private static readonly MethodInfo StringToLower = typeof(string).GetMethod(nameof(string.ToLower), Type.EmptyTypes)!;
+
+    /// <summary>
+    /// A mapped column in the type its kind compares in. A Guid or a DateOnly is the text CEL reads,
+    /// built from the provider's native type: anything else the model stores it as is refused.
+    /// </summary>
+    private Expression ColumnValue(FieldMapping f, Expression body, string name, NullConvention nulls)
+    {
+        if (!Ex.ReadAsText(body.Type)) return Ex.Normalise(body, f.Kind);
+        var guid = (Nullable.GetUnderlyingType(body.Type) ?? body.Type) == typeof(Guid);
+        var native = _provider switch
+        {
+            DatabaseProvider.Sqlite => "text",
+            DatabaseProvider.PostgreSql => guid ? "uuid" : "date",
+            _ => guid ? "uniqueidentifier" : "date",
+        };
+        var properties = Properties(f.Path).ToList();
+        if (properties.Count == 0 || properties.Any(p => p.GetValueConverter() is not null
+            || !Microsoft.EntityFrameworkCore.RelationalPropertyExtensions.GetColumnType(p).Trim().Equals(native, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new UnmappedAttributeException($"'{name}' is a {(guid ? "Guid" : "DateOnly")} the model does not store as {native}, so the database cannot rebuild the text CEL reads. Map the text into a string column.");
+        }
+        var text = guid
+            ? Expression.Call(Expression.Call(Expression.Convert(body, typeof(Guid)), GuidToString), StringToLower)
+            : DateText(Expression.Convert(body, typeof(DateOnly)));
+        // SQL Server compares the computed text under the database's collation, which may fold case or width.
+        if (_provider == DatabaseProvider.SqlServer) text = Ex.Collate(text, "Latin1_General_100_BIN2_UTF8");
+        // EF Core translates ToString() of a NULL as the empty string: an explicit null must stay NULL.
+        return nulls == NullConvention.Explicit && Ex.CanBeNull(body.Type)
+            ? Expression.Condition(Ex.IsNull(body), Expression.Constant(null, typeof(string)), text)
+            : text;
+    }
+
+    /// <summary>YYYY-MM-DD from the date's parts, since a provider's own cast follows session settings: the digits of 1YYYYMMDD, cut up.</summary>
+    private static Expression DateText(Expression date)
+    {
+        Expression Part(string name, int scale) => Expression.Multiply(Expression.Property(date, name), Expression.Constant(scale));
+        var number = Expression.Add(Expression.Add(Expression.Add(Expression.Constant(100000000), Part(nameof(DateOnly.Year), 10000)), Part(nameof(DateOnly.Month), 100)), Part(nameof(DateOnly.Day), 1));
+        var digits = Expression.Call(number, IntToString);
+        Expression Cut(int start, int length) => Substring(digits, Expression.Constant(start), Expression.Constant(length));
+        return Ex.Concat(Ex.Concat(Ex.Concat(Ex.Concat(Cut(1, 4), Expression.Constant("-")), Cut(5, 2)), Expression.Constant("-")), Cut(7, 2));
     }
 
     private static Func<Expression, Term> ElementFactory(ElementMapping element) => element switch
@@ -534,7 +596,7 @@ internal sealed partial class Translator
         var a = AsValue(left);
         var b = AsValue(right);
         if (a is ErrorTerm || b is ErrorTerm) return BoolTerm.Error;
-        if (a is NumberTextTerm or ShiftedTimestampTerm or SinceTerm || b is NumberTextTerm or ShiftedTimestampTerm or SinceTerm)
+        if (a is NumberTextTerm or ShiftedTimestampTerm or SinceTerm or YearTerm || b is NumberTextTerm or ShiftedTimestampTerm or SinceTerm or YearTerm)
         {
             return CompareDerived(op, a, b);
         }
@@ -557,6 +619,8 @@ internal sealed partial class Translator
             _ => Ordering(op, s, b),
         };
     }
+
+    private static bool NotAList(Term t) => t is ScalarTerm or BoolTerm or ErrorTerm || (t is ConstTerm && !IsList(t));
 
     private static bool IsList(Term t) => t is ListTerm or TermList or GuardedList or CountedList or ConcatList or ConstTerm { Value: List<object> };
 
@@ -856,6 +920,12 @@ internal sealed partial class Translator
                 return Unequal(op, shifted.Timestamp.Strict().Defined);
             case (ShiftedTimestampTerm, _):
                 throw Refuse("A shifted timestamp is compared only against a timestamp literal.");
+            case (YearTerm year, ConstTerm { Value: double or long } number):
+                return CompareYear(op, year.Timestamp, Convert.ToDouble(number.Value, System.Globalization.CultureInfo.InvariantCulture));
+            case (YearTerm year, ConstTerm):
+                return Unequal(op, year.Timestamp.Defined);
+            case (YearTerm, _):
+                throw Refuse("getFullYear() is compared only against a number literal.");
             case (SinceTerm since, ConstTerm { Value: CelDuration d }):
                 // now - x CMP d holds exactly when x mirror(CMP) now - d.
                 return Compare(Flip(op), since.Timestamp.Strict(), new ConstTerm(_now + new CelDuration(-d.Nanos)));
@@ -863,6 +933,40 @@ internal sealed partial class Translator
                 return Unequal(op, since.Timestamp.Strict().Defined);
             default:
                 throw Refuse("timeSince() is compared only against a duration literal.");
+        }
+    }
+
+    /// <summary>
+    /// The UTC year of a timestamp against a number, as bounds on the timestamp itself: the year is at
+    /// least y exactly when the instant is at or after the first instant of year y.
+    /// </summary>
+    private BoolTerm CompareYear(string op, ScalarTerm timestamp, double number)
+    {
+        var defined = timestamp.Defined;
+        if (double.IsNaN(number)) return op == "ne" ? new BoolTerm(defined, Ex.False) : new BoolTerm(Ex.False, defined);
+        BoolTerm AtLeast(double year) =>
+            year <= 1 ? new BoolTerm(defined, Ex.False)
+            : year > 9999 ? new BoolTerm(Ex.False, defined)
+            : Compare("ge", timestamp, new ConstTerm(CelTimestamp.Parse($"{(int)year:D4}-01-01T00:00:00Z")!.Value));
+        var (floor, ceiling) = (Math.Floor(number), Math.Ceiling(number));
+        switch (op)
+        {
+            case "ge":
+                return AtLeast(ceiling);
+            case "gt":
+                return AtLeast(floor + 1);
+            case "lt":
+                return AtLeast(ceiling).Negate();
+            case "le":
+                return AtLeast(floor + 1).Negate();
+            default:
+                {
+                    var (from, next) = (AtLeast(number), AtLeast(number + 1));
+                    var equal = floor == number
+                        ? new BoolTerm(Ex.And(from.True, next.False), Ex.Or(from.False, next.True))
+                        : new BoolTerm(Ex.False, defined);
+                    return op == "eq" ? equal : equal.Negate();
+                }
         }
     }
 
@@ -966,12 +1070,7 @@ internal sealed partial class Translator
     {
         if (needle is CaseTerm || haystack is CaseTerm) return AsBool(Over(needle, haystack, In));
         needle = AsValue(needle);
-        var needleDefined = needle switch
-        {
-            ScalarTerm s => s.Defined,
-            ErrorTerm => Ex.False,
-            _ => Ex.True,
-        };
+        var needleDefined = DefinedOf(needle);
         switch (haystack)
         {
             case ConstTerm { Value: List<object> items }:
@@ -1050,6 +1149,8 @@ internal sealed partial class Translator
         {
             return Decided(x.Any(i => y.Any(j => Cel.Equal(i, j))));
         }
+        // An operand that is no list has no hasIntersection overload: a CEL error on every row.
+        if (NotAList(a) || NotAList(b)) return BoolTerm.Error;
         if (a is not ListTerm && b is ListTerm) (a, b) = (b, a);
         if (a is ListTerm l && b is ListTerm or TermList or ConstTerm { Value: List<object> })
         {
@@ -1099,11 +1200,11 @@ internal sealed partial class Translator
             case "except":
                 switch (a, b)
                 {
-                    case (ListTerm l, ConstTerm { Value: List<object> }):
+                    case (ListTerm l, ConstTerm or TermList or ListTerm):
                         {
                             var e = Expression.Parameter(l.ElementType, "e");
                             var keep = In(l.Element(e), b).False;
-                            return new ListTerm(Ex.Call(nameof(Enumerable.Where), l.ElementType, l.Source, Ex.Lambda(keep, e)), l.ElementType, l.Element, l.Defined);
+                            return new ListTerm(Ex.Call(nameof(Enumerable.Where), l.ElementType, l.Source, Ex.Lambda(keep, e)), l.ElementType, l.Element, Ex.And(l.Defined, DefinedOf(b)));
                         }
                     case (ConstTerm { Value: List<object> items }, ListTerm or TermList):
                         {
@@ -1111,7 +1212,7 @@ internal sealed partial class Translator
                             return new GuardedList(guarded, DefinedOf(b));
                         }
                     default:
-                        throw Refuse("except() is translated between related rows and a literal, or a literal and a list literal with columns in it.");
+                        throw Refuse("except() is translated from related rows, or from a literal less a list read from the store.");
                 }
             case "intersect":
                 switch (a, b)
@@ -1124,23 +1225,28 @@ internal sealed partial class Translator
                         throw Refuse("intersect() is translated between related rows and a literal.");
                 }
             default:
-                switch (a, b)
                 {
-                    case (ListTerm l, ConstTerm { Value: List<object> }):
-                        {
-                            var e = Expression.Parameter(l.ElementType, "e");
-                            var hit = In(l.Element(e), b);
-                            return new BoolTerm(Ex.And(l.Defined, All(l, e, hit.True)), Ex.And(l.Defined, Any(l, e, hit.False)));
-                        }
-                    case (ConstTerm { Value: List<object> items }, ListTerm or TermList):
-                        {
-                            var hits = items.Select(i => In(new ConstTerm(i), b)).ToList();
-                            return new BoolTerm(
-                                Ex.And([DefinedOf(b), .. hits.Select(h => h.True)]),
-                                Ex.And(DefinedOf(b), Ex.Or([.. hits.Select(h => h.False)])));
-                        }
-                    default:
-                        throw Refuse("isSubset() is translated between related rows and a literal.");
+                    if (b is not (ConstTerm or TermList or ListTerm)) throw Refuse("isSubset() of a list built by except(), intersect(), filter() or + has no translation.");
+                    var defined = Ex.And(DefinedOf(a), DefinedOf(b));
+                    switch (a)
+                    {
+                        case ListTerm l:
+                            {
+                                var e = Expression.Parameter(l.ElementType, "e");
+                                var hit = In(l.Element(e), b);
+                                return new BoolTerm(Ex.And(defined, All(l, e, hit.True)), Ex.And(defined, Any(l, e, hit.False)));
+                            }
+                        case ConstTerm or TermList:
+                            {
+                                var items = a is TermList list ? list.Items : [.. ((List<object>)((ConstTerm)a).Value).Select(i => (Term)new ConstTerm(i))];
+                                var hits = items.Select(i => In(i, b)).ToList();
+                                return new BoolTerm(
+                                    Ex.And([defined, .. hits.Select(h => h.True)]),
+                                    Ex.And(defined, Ex.Or([.. hits.Select(h => h.False)])));
+                            }
+                        default:
+                            throw Refuse("isSubset() over a list built by except(), intersect(), filter() or + has no translation.");
+                    }
                 }
         }
     }
@@ -1516,7 +1622,8 @@ internal sealed partial class Translator
         var hops = Ex.HopsPresent(body);
         if (mapping is FieldMapping f && (f.Nulls ?? _defaultNulls) == NullConvention.Omitted)
         {
-            var value = Ex.Normalise(body, f.Kind);
+            // A column of a type CEL reads as text (an enum, a Guid, a DateOnly) is present exactly when it is not NULL.
+            var value = f.EnumTexts is null && f.Kind != ScalarKind.String ? Ex.Normalise(body, f.Kind) : body;
             return new BoolTerm(Ex.And(hops, Ex.NotNull(value)), Ex.And(hops, Ex.IsNull(value)));
         }
         return new BoolTerm(hops, Ex.False);
@@ -1583,6 +1690,12 @@ internal sealed partial class Translator
         var kind = KindOf(left);
         if (kind != KindOf(right) || kind is null)
         {
+            // A timestamp column read bare is a string to CEL, which no number or boolean adds to.
+            if ((kind == ScalarKind.TimestampString && KindOf(right) is ScalarKind.Double or ScalarKind.Int or ScalarKind.Bool)
+                || (KindOf(right) == ScalarKind.TimestampString && kind is ScalarKind.Double or ScalarKind.Int or ScalarKind.Bool))
+            {
+                return ErrorTerm.Instance;
+            }
             if (kind is ScalarKind.Timestamp or ScalarKind.TimestampString || KindOf(right) is ScalarKind.Timestamp or ScalarKind.TimestampString
                 || left is ConstTerm { Value: CelDuration } || right is ConstTerm { Value: CelDuration })
             {
@@ -1832,6 +1945,7 @@ internal sealed partial class Translator
             Expression.Condition(flag.True, Expression.Constant("true"), Expression.Constant("false")),
             Ex.Or(flag.True, flag.False), ScalarKind.String, false),
         ScalarTerm { Kind: ScalarKind.Double or ScalarKind.Int } number => new NumberTextTerm(number.Strict()),
+        _ when IsList(term) => ErrorTerm.Instance,
         ConstTerm { Value: double } => throw Refuse("string() of a number literal has no translation: the plan does not say whether CEL typed it as an int, spelled \"1000000\", or a double, spelled \"1e+06\"."),
         _ => throw Refuse("string() is translated only over a string, a boolean or a number: CEL's rendering of a timestamp has no SQL spelling that agrees with it on every provider."),
     };
@@ -1899,6 +2013,15 @@ internal sealed partial class Translator
         _ => throw Refuse("timestamp() over a list or object has no translation."),
     };
 
+    private static Term FullYear(Term term) => term switch
+    {
+        CaseTerm => Over(term, FullYear),
+        ConstTerm { Value: CelTimestamp t } => new ConstTerm((long)t.ToDateTime(1).Value.Year),
+        ScalarTerm { Kind: ScalarKind.Timestamp } s => new YearTerm(s.Strict()),
+        ErrorTerm or ConstTerm or ScalarTerm => ErrorTerm.Instance,
+        _ => throw Refuse("getFullYear() over anything but a timestamp has no translation."),
+    };
+
     private Term TimeSince(Term term) => term switch
     {
         CaseTerm => Over(term, TimeSince),
@@ -1924,6 +2047,7 @@ internal sealed partial class Translator
             ScalarTerm { Kind: ScalarKind.String } s => new HierarchyTerm(s.Strict(), delimiter),
             ConstTerm { Value: List<object> } or TermList => new HierarchyTerm(args[0], delimiter),
             ScalarTerm { Kind: ScalarKind.TimestampString } => throw Refuse("hierarchy() over a timestamp column has no translation."),
+            NumberTextTerm => throw Refuse("hierarchy() over string() of a number has no translation: CEL's rendering of a number has no SQL spelling that agrees with it on every provider."),
             CaseTerm c => Cases(c.Arms.Select(a => (a.When, HierarchyOf([a.Then, .. args.Skip(1)])))),
             _ => ErrorTerm.Instance,
         };

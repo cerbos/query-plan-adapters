@@ -9,8 +9,8 @@ namespace Cerbos.QueryPlan.EntityFrameworkCore;
 
 /// <summary>
 /// Rewrites hasAll, hasAny, hasOnly and hasExactly (CEL list extensions, Cerbos 0.58) into
-/// hasIntersection and isSubset, bottom-up. Each rewrite is exact in CEL, errors included; a call
-/// without exactly one literal list operand is left for the translator to refuse.
+/// hasIntersection and isSubset, bottom-up, and drops dyn() wrappers. Each rewrite is exact in CEL,
+/// errors included.
 /// </summary>
 internal static class SetFunctions
 {
@@ -36,20 +36,27 @@ internal static class SetFunctions
 
         var result = copy ?? operand;
         var op = expression.Operator;
-        if (op is "hasAll" or "hasAny" or "hasOnly" or "hasExactly" && children.Count == 2)
+        var operands = result.Expression.Operands;
+        if (op is "hasAll" or "hasAny" or "hasOnly" or "hasExactly" && operands.Count == 2)
         {
-            var operands = result.Expression.Operands;
-            return SetFunction(op, operands[0], operands[1]) ?? result;
+            return SetFunction(op, operands[0], operands[1]);
         }
-        return result;
+        // dyn() only defers CEL's type check to runtime: the value is its operand.
+        return op == "dyn" && operands.Count == 1 ? operands[0] : result;
     }
 
-    private static Operand? SetFunction(string op, Operand first, Operand second)
+    private static Operand SetFunction(string op, Operand first, Operand second)
     {
         var firstLiteral = IsLiteralList(first);
         if (firstLiteral == IsLiteralList(second))
         {
-            return null;
+            return op switch
+            {
+                "hasAny" => Call("hasIntersection", [first, second]),
+                "hasAll" => Call("isSubset", [second, first]),
+                "hasOnly" => Call("isSubset", [first, second]),
+                _ => Call("and", [Call("isSubset", [first, second]), Call("isSubset", [second, first])]),
+            };
         }
         var (list, literal) = firstLiteral ? (second, first) : (first, second);
         op = (firstLiteral, op) switch
