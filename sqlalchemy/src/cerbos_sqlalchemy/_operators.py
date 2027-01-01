@@ -323,23 +323,17 @@ def cel_literal_equal(left: Any, right: Any) -> bool:
     Values of different types are unequal rather than coerced (``1 == true`` is false),
     while ints and doubles compare numerically.
     """
-    if left is None or right is None:
-        return left is None and right is None
-    if isinstance(left, bool) or isinstance(right, bool):
-        return isinstance(left, bool) and isinstance(right, bool) and left == right
-    if _is_number(left) or _is_number(right):
-        return _is_number(left) and _is_number(right) and left == right
-    if isinstance(left, list) and isinstance(right, list):
-        return len(left) == len(right) and all(
-            cel_literal_equal(a, b) for a, b in zip(left, right)
-        )
-    if isinstance(left, dict) and isinstance(right, dict):
+    if _is_number(left) and _is_number(right):
+        return left == right
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, list):
+        return len(left) == len(right) and all(map(cel_literal_equal, left, right))
+    if isinstance(left, dict):
         return left.keys() == right.keys() and all(
             cel_literal_equal(value, right[key]) for key, value in left.items()
         )
-    if isinstance(left, str) and isinstance(right, str):
-        return left == right
-    return False
+    return left == right
 
 
 def _is_temporal_column(value: Any) -> bool:
@@ -1086,30 +1080,81 @@ def _compare_shifted(operator: str, left: Any, right: Any) -> Any:
     return case((in_range, comparison))
 
 
+def _compare_literal_collections(operator: str, left: Any, right: Any) -> Any:
+    """Two list or map literals, e.g. a list concatenation folded per ternary branch."""
+    if operator not in ("eq", "ne"):
+        raise UnsupportedPlanError(
+            "CEL does not order lists or maps, so there is no comparison to lower"
+        )
+    equal = cel_literal_equal(left, right)
+    return true() if equal == (operator == "eq") else false()
+
+
+def _compare_mismatched(operator: str, left: Any, right: Any) -> Any:
+    """Operands of two different types: CEL's ``==`` is false, an ordering is an error, and
+    a missing attribute is an error either way."""
+    result = literal(operator == "ne") if operator in ("eq", "ne") else _unknown()
+    for value in (left, right):
+        if hasattr(value, "is_"):
+            result = case((is_not_null(value), result))
+    return result
+
+
+def _compare_nan(operator: str, other: Any) -> Any:
+    """IEEE: NaN is unequal and unordered, even under NOT (as in Cerbos 0.55)."""
+    if isinstance(other, (int, float)):
+        return operator == "ne"
+    if hasattr(other, "is_"):
+        # NULL stays UNKNOWN, as CEL errors on a missing attribute.
+        return case((is_null(other), null()), else_=(operator == "ne"))
+    raise UnsupportedPlanError(
+        "NaN can only be compared with numeric constants or SQLAlchemy expressions"
+    )
+
+
+def _compare_ieee(operator: str, left: Any, right: Any) -> Any:
+    """A comparison with a non-finite constant on either side."""
+    left_value = left.value if isinstance(left, IEEEConstant) else left
+    right_value = right.value if isinstance(right, IEEEConstant) else right
+    if isinstance(left, IEEEConstant) and math.isnan(left_value):
+        return _compare_nan(operator, right_value)
+    if isinstance(right, IEEEConstant) and math.isnan(right_value):
+        return _compare_nan(operator, left_value)
+    if not isinstance(left_value, (int, float)) or not isinstance(
+        right_value, (int, float)
+    ):
+        raise UnsupportedPlanError(
+            "Non-finite numeric constants can only be compared with numeric constants"
+        )
+    return _apply_comparison(operator, left_value, right_value)
+
+
+def _is_duration(value: Any) -> bool:
+    return isinstance(value, timedelta)
+
+
+def _is_collection(value: Any) -> bool:
+    return isinstance(value, (list, dict))
+
+
 def _compare_leaf(operator: str, left: Any, right: Any) -> Any:
-    if is_uuid(left) or is_uuid(right):
+    operands = (left, right)
+    if any(map(is_uuid, operands)):
         return compare_uuid(operator, left, right)
-    if isinstance(left, ShiftedInstant) or isinstance(right, ShiftedInstant):
+    if any(isinstance(operand, ShiftedInstant) for operand in operands):
         return _compare_shifted(operator, left, right)
-    if isinstance(left, timedelta) or isinstance(right, timedelta):
-        if not (isinstance(left, timedelta) and isinstance(right, timedelta)):
+    if any(map(_is_duration, operands)):
+        if not all(map(_is_duration, operands)):
             raise UnsupportedPlanError(
                 "a duration can only be compared with a duration literal: SQL has no "
                 "portable interval type to compare a column with"
             )
         return _apply_comparison(operator, left, right)
-    if isinstance(left, (list, dict)) and isinstance(right, (list, dict)):
-        # Two literals, e.g. a list concatenation folded per ternary branch.
-        if operator not in ("eq", "ne"):
-            raise UnsupportedPlanError(
-                "CEL does not order lists or maps, so there is no comparison to lower"
-            )
-        equal = cel_literal_equal(left, right)
-        return true() if equal == (operator == "eq") else false()
+    if all(map(_is_collection, operands)):
+        return _compare_literal_collections(operator, left, right)
     left_kind, right_kind = scalar_kind(left), scalar_kind(right)
-    if isinstance(left, (list, dict)) or isinstance(right, (list, dict)):
-        # A scalar of known type against a list or map literal: CEL's == across
-        # types is false, and a missing attribute is still an error.
+    if any(map(_is_collection, operands)):
+        # A scalar of known type against a list or map literal.
         if not (left_kind or right_kind) or operator not in ("eq", "ne"):
             raise UnsupportedPlanError(
                 "comparison with a list or map literal cannot be lowered: a SQL "
@@ -1119,50 +1164,17 @@ def _compare_leaf(operator: str, left: Any, right: Any) -> Any:
             )
         left_kind, right_kind = left_kind or "list", right_kind or "list"
     if left_kind and right_kind and left_kind != right_kind:
-        result = literal(operator == "ne") if operator in ("eq", "ne") else _unknown()
-        for value in (left, right):
-            if hasattr(value, "is_"):
-                result = case((is_not_null(value), result))
-        return result
-    left_is_ieee = isinstance(left, IEEEConstant)
-    right_is_ieee = isinstance(right, IEEEConstant)
-    if left_is_ieee or right_is_ieee:
-        left_value = left.value if left_is_ieee else left
-        right_value = right.value if right_is_ieee else right
-        left_is_nan = left_is_ieee and math.isnan(left_value)
-        right_is_nan = right_is_ieee and math.isnan(right_value)
-        if left_is_nan or right_is_nan:
-            # IEEE: NaN is unequal and unordered, even under NOT (as in Cerbos 0.55).
-            other = right_value if left_is_nan else left_value
-            if isinstance(other, (int, float)):
-                return operator == "ne"
-            if hasattr(other, "is_"):
-                # NULL stays UNKNOWN, as CEL errors on a missing attribute.
-                return case(
-                    (is_null(other), null()),
-                    else_=(operator == "ne"),
-                )
-            raise UnsupportedPlanError(
-                "NaN can only be compared with numeric constants or SQLAlchemy "
-                "expressions"
-            )
-        if not isinstance(left_value, (int, float)) or not isinstance(
-            right_value, (int, float)
-        ):
-            raise UnsupportedPlanError(
-                "Non-finite numeric constants can only be compared with numeric "
-                "constants"
-            )
-        return _apply_comparison(operator, left_value, right_value)
-
+        return _compare_mismatched(operator, left, right)
+    if any(isinstance(operand, IEEEConstant) for operand in operands):
+        return _compare_ieee(operator, left, right)
     if operator not in ("eq", "ne"):
         # CEL orders bools, false before true, and so does SQL's boolean (SQLite and
         # MySQL store 0/1). SQLAlchemy refuses to order against a bare Python bool, so
         # bind it as a typed parameter instead.
-        if isinstance(left, bool):
-            left = literal(left, Boolean)
-        if isinstance(right, bool):
-            right = literal(right, Boolean)
+        left, right = (
+            literal(operand, Boolean) if isinstance(operand, bool) else operand
+            for operand in operands
+        )
     return _apply_comparison(operator, left, right)
 
 
