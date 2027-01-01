@@ -807,6 +807,9 @@ const scalarLists = (
 
   if (!left || !right) throw new UnsupportedQueryPlanError("A list function requires two operands");
 
+  // A constant that is not a list has no overload, whatever the other operand holds.
+  if ([left, right].some((operand) => isValue(operand) && !Array.isArray(operand.value))) return null;
+
   const scalars = (list: string) => ({
     $allElementsTrue: [{ $map: { input: list, in: { $not: [{ $in: [{ $type: "$$this" }, ["object", "array"]] }] } } }],
   });

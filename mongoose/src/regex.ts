@@ -121,12 +121,6 @@ class Parser {
           throw new InvalidRe2Pattern("invalid nested repetition operator");
         }
 
-        if (last.kind === "anchor") {
-          throw new UnsupportedQueryPlanError(
-            "matches pattern is outside the supported common RE2/PCRE2 subset: a quantified anchor",
-          );
-        }
-
         nodes[nodes.length - 1] = { kind: "repeat", sub: last, ...repeat };
         continue;
       }
@@ -339,6 +333,11 @@ class Parser {
       return { kind: "atom", out: c === "w" ? "[\\w\u017F\u212A]" : "[^\\w\u017F\u212A]", caseless: false };
     }
 
+    // Both engines read a word boundary over ASCII word characters; in a class \b is a backspace.
+    if ((c === "b" || c === "B") && !inClass) {
+      return { kind: "anchor", out: `\\${c}` };
+    }
+
     if (PERL_CLASSES.has(c)) {
       return { kind: "atom", out: `\\${c}`, caseless: false };
     }
@@ -363,7 +362,7 @@ class Parser {
     }
 
     throw new UnsupportedQueryPlanError(
-      `matches supports only literal escapes and \\d \\D \\w \\W in the common RE2/PCRE2 subset` +
+      `matches supports only literal escapes and \\d \\D \\w \\W \\b \\B in the common RE2/PCRE2 subset` +
         (inClass ? " (inside a bracket class)" : ""),
     );
   }
@@ -550,6 +549,9 @@ const emitNode = (node: Node): string => {
     case "group":
       return `(${node.capturing ? "" : "?:"}${emit(node.alternatives)})`;
     case "repeat":
+      // PCRE2 rejects a quantified assertion. Repeated, it asserts what one does; optional, nothing.
+      if (node.sub.kind === "anchor") return node.min === 0 ? "(?:)" : node.sub.out;
+
       return `${emitNode(node.sub)}${node.out}`;
   }
 };
@@ -559,8 +561,8 @@ const emitNode = (node: Node): string => {
  * literals and literal escapes, `.`, `^` and `$` (as `\z`, since PCRE2's `$` also matches before
  * a final newline), the ASCII classes `\d` `\D` `\w` `\W`, bracket classes with ranges and POSIX
  * names, groups, alternation, the `*` `+` `?` quantifiers and counted repetition as Go reads it,
- * and a leading `(?i)`. A pattern RE2 rejects is reported as `invalid`; anything else outside
- * the subset is refused.
+ * the word boundaries `\b` `\B`, and a leading `(?i)`, `(?s)` or both. A pattern RE2 rejects is
+ * reported as `invalid`; anything else outside the subset is refused.
  */
 export const lowerRe2PatternForMongo = (pattern: string): Re2Lowering => {
   // re2js, a port of RE2, decides validity: whatever it rejects, CEL rejects. The parser below
@@ -574,14 +576,16 @@ export const lowerRe2PatternForMongo = (pattern: string): Re2Lowering => {
     return { invalid: error.message };
   }
 
-  const caseInsensitive = pattern.startsWith("(?i)");
-  const body = caseInsensitive ? pattern.slice(4) : pattern;
+  // (?s) lets `.` match a newline in both engines.
+  const flags = /^\(\?[is]+\)/.exec(pattern)?.[0] ?? "";
+  const caseInsensitive = flags.includes("i");
+  const body = pattern.slice(flags.length);
 
   try {
     const alternatives = new Parser(body, caseInsensitive).parse();
     assertRepeatBudget(alternatives, MAX_REPEAT);
 
-    return { pattern: `${caseInsensitive ? "(?i)" : ""}${emit(alternatives)}` };
+    return { pattern: `${flags}${emit(alternatives)}` };
   } catch (error) {
     if (error instanceof InvalidRe2Pattern) {
       throw new UnsupportedQueryPlanError(

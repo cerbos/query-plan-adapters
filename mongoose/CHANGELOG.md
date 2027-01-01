@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Shapes that threw `UnsupportedQueryPlanError` now translate: `hasAll`, `hasAny`, `hasOnly` and `hasExactly` between two lists of the document (`R.attr.tagNames.hasAll(R.attr.labels)`); the deprecated `has_intersection` spelling; a `dyn()` wrapper, read as its operand; `matches` with a word boundary (`\b`, `\B`), a leading `(?s)`, or a quantified anchor (`^*`); and `hasIntersection` with a constant that is not a list, or `filter()`/`map()` over a constant list where CEL needs a boolean, which are CEL errors and match nothing under either polarity.
+
 ## v6.0.0
 
 - Added `valueType: "objectId"`, read from the schema for `ObjectId` paths and arrays of them. A constant that is not an ObjectId's lower-case hex equals no stored id, and an expression reads the field as its hex string.

@@ -346,7 +346,7 @@ const buildFilterDirect = (
   const [collectionOperand, lambdaOperand] = operands;
 
   if (
-    LAMBDA_BINDING_OPERATORS.has(operator) &&
+    (operator === "exists" || operator === "all" || operator === "exists_one") &&
     operands.length === 2 &&
     collectionOperand !== undefined &&
     lambdaOperand !== undefined &&
@@ -689,6 +689,8 @@ const negatedRewrite = (
   // positive filter would flip its no-null-projection guard too, and match the documents whose
   // map() raises (an element without the field), which CEL denies under either polarity.
   if (operand.operator === "hasIntersection") {
+    if (operand.operands.some(isNonListConstant)) return buildFilter(operand, ctx);
+
     const [map, values] =
       isExpression(right) && right.operator === "map" ? [right, left] : [left, right];
 
@@ -1375,6 +1377,9 @@ const translateIn = (
   );
 };
 
+const isNonListConstant = (operand: PlanExpressionOperand): boolean =>
+  isValue(operand) && !Array.isArray(operand.value);
+
 const isScalarConstant = (value: MongoValue): boolean =>
   value === null || isString(value) || isNumber(value) || isBoolean(value);
 
@@ -1663,6 +1668,17 @@ const translateHasIntersection = (
 
   if (operands.length !== 2) {
     throw new UnsupportedQueryPlanError("hasIntersection requires exactly two operands");
+  }
+
+  // hasIntersection has no overload for anything but two lists: an error, false either way.
+  if (operands.some(isNonListConstant)) {
+    if (ctx.scope.kind === "collection") {
+      throw new UnsupportedQueryPlanError(
+        "hasIntersection with a constant that is not a list, inside a collection predicate, needs $expr",
+      );
+    }
+
+    return { $expr: false };
   }
 
   const firstOperand = getOperandAt(

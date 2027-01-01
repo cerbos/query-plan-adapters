@@ -310,7 +310,9 @@ per-attribute way to declare the omitted convention.
   escaped metacharacters, `.`, `^` and `$` (`$` becomes PCRE2's absolute end anchor so MongoDB
   cannot match before a trailing newline, as RE2 would not), `\d` `\D` `\w` `\W`, bracket
   classes with ranges and POSIX names, groups, alternation, `*` `+` `?` and counted repetition as
-  Go reads it (a brace that is not a count is a literal), and a leading `(?i)`. Validity is
+  Go reads it (a brace that is not a count is a literal), the word boundaries `\b` `\B`, and a
+  leading `(?i)`, `(?s)` or both. A quantified anchor (`^*`), which PCRE2 rejects, is written as
+  what it asserts: nothing when it may repeat zero times, the anchor otherwise. Validity is
   decided by [re2js](https://github.com/le0pard/re2js), a port of RE2: a pattern it rejects (a
   backreference, lookaround, a count past 1000, a nested count past the shared budget, an inverted
   range) is a CEL error and matches nothing under either polarity, and only a pattern it accepts
@@ -324,7 +326,7 @@ per-attribute way to declare the omitted convention.
 | Logical | `and`, `or`, `not` | `$and`, `$or`, `$nor`. |
 | Comparisons | `eq`, `ne`, `lt`, `le`, `gt`, `ge` | `$eq`, `$ne`, `$lt`, `$lte`, `$gt`, `$gte` on the mapped field. |
 | Membership | `in`, `hasIntersection` | `$in`, or `$elemMatch` on array relations. `hasIntersection` takes an array field or a `map` projection, in either operand order, and so does `needle in coll.map(e, e.field)`. Membership in a ternary between two constant lists is decided per branch, leaving the condition. |
-| List functions | `isSubset`, `except(...) == []`, `intersect(...) == []` | The element-wise `all`/`exists` each reduces to; only the emptiness of an `except` or `intersect` is translated, not its size or contents. |
+| List functions | `isSubset`, `hasAll`, `hasAny`, `hasOnly`, `hasExactly`, `except(...) == []`, `intersect(...) == []` | The element-wise `all`/`exists` each reduces to, or `$expr` between two lists of the document; only the emptiness of an `except` or `intersect` is translated, not its size or contents. `has_intersection` is read as `hasIntersection`, and `dyn(x)` as `x`. |
 | String helpers | `contains`, `startsWith`, `endsWith` | Escaped regular expressions. |
 | Null checks | `eq`/`ne` against `null`, `exists` | `$eq: null`/`$ne: null` on scalars, `$elemMatch` on collections. |
 | Collections | `filter`, `lambda`, `map`, `all` | Scoped `$elemMatch`; over a literal value list, or a list built from attributes and constants (`[R.attr.a, R.attr.b].exists(...)`), `$or`/`$and` of the substituted body. Single-variable lambdas only. |
@@ -386,8 +388,8 @@ queries over the corpus's 44 seed documents on MongoDB 7 and 9. Passed cases on 
 | Tier | Passed / total |
 | --- | --- |
 | core | 45 / 45 |
-| extended | 118 / 124 |
-| adversarial | 699 / 755 |
+| extended | 119 / 124 |
+| adversarial | 709 / 755 |
 
 Cases marked as a planner divergence in their golden file are skipped, not compared: no adapter can
 pass them. On 0.58.0 that is three extended cases and four adversarial cases.

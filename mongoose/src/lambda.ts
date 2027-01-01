@@ -121,18 +121,11 @@ export const substituteLambdaVariable = (
  * already known at plan time.
  */
 export const foldLiteralCollection = (
-  operator: string,
+  operator: "exists" | "all" | "exists_one",
   collection: PlanExpressionValue,
   lambda: PlanExpressionOperand,
   translate: (body: PlanExpressionOperand) => MongooseFilter,
 ): MongooseFilter => {
-  if (operator !== "exists" && operator !== "all" && operator !== "exists_one") {
-    throw new UnsupportedQueryPlanError(
-      `${operator} over a literal collection value is not supported. ` +
-        "Only exists(), exists_one() and all() can be folded into a flat filter.",
-    );
-  }
-
   const elements = collection.value;
 
   if (!Array.isArray(elements)) {
