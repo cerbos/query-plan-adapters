@@ -175,25 +175,17 @@ func wholeListEquality(n *node, m Mapper) (*node, bool, error) {
 	switch {
 	case coll.isVariable():
 		equality, ok = relationEquality(coll, "", elements, m)
-	case coll.isExpr() && coll.operator == "map" && len(coll.operands) == binaryOperands && coll.operands[0].isVariable():
-		body, variable, err := lambdaParts(coll.operands[1], "map")
+	case coll.isExpr() && coll.operator == "map":
+		listVar, field, projected, err := projectedList(coll)
 		if err != nil {
 			return nil, true, err
 		}
-		if !body.isVariable() {
+		if !projected {
 			return nil, false, nil
 		}
-		field := ""
-		if body.variable != variable {
-			rest, selected := strings.CutPrefix(body.variable, variable+".")
-			if !selected || rest == "" || strings.Contains(rest, ".") {
-				return nil, false, nil
-			}
-			field = rest
-		}
-		equality, ok = relationEquality(coll.operands[0], field, elements, m)
+		equality, ok = relationEquality(listVar, field, elements, m)
 		if ok && field != "" {
-			equality = mapErrorGuard(coll.operands[0], field, equality)
+			equality = mapErrorGuard(listVar, field, equality)
 		}
 	case coll.isExpr() && coll.operator == "except" && len(coll.operands) == binaryOperands && len(elements) == 1:
 		equality, ok = differenceEquality(coll, elements[0], m)
@@ -205,6 +197,29 @@ func wholeListEquality(n *node, m Mapper) (*node, bool, error) {
 		equality = exprNode("not", equality)
 	}
 	return equality, true, nil
+}
+
+// projectedList reads `list.map(v, v)` and `list.map(v, v.field)` over an attribute as the list
+// and the field each element projects, "" for the element itself.
+func projectedList(coll *node) (listVar *node, field string, ok bool, err error) {
+	if len(coll.operands) != binaryOperands || !coll.operands[0].isVariable() {
+		return nil, "", false, nil
+	}
+	body, variable, err := lambdaParts(coll.operands[1], "map")
+	if err != nil {
+		return nil, "", false, err
+	}
+	if !body.isVariable() {
+		return nil, "", false, nil
+	}
+	if body.variable != variable {
+		rest, selected := strings.CutPrefix(body.variable, variable+".")
+		if !selected || rest == "" || strings.Contains(rest, ".") {
+			return nil, "", false, nil
+		}
+		field = rest
+	}
+	return coll.operands[0], field, true, nil
 }
 
 // mapErrorGuard makes equality UNKNOWN when an element lacks field: map() errors on that element,
