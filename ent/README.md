@@ -246,6 +246,12 @@ type, so they can use its index.
   which no `CAST` prints), and a comparison between it and a column declared `ValueBool` or
   `ValueNumber` (MySQL reads `"a2"` as 0, equal to a stored `false`). Declare every column,
   including those read through a `ScalarRelation`.
+- `ValueNumber` lets `double()` and `int()` translate when compared or tested for membership.
+  Cerbos sends every attribute number as a double, so `double(R.attr.n)` reads the column and
+  `int(R.attr.n)` truncates it toward zero, UNKNOWN outside int64 as CEL's range error is. Over
+  any other operand both are refused: SQL `CAST` reads a numeric prefix of a string where CEL
+  requires the whole string. Arithmetic and `string()` over `int()` are refused too: CEL's int
+  arithmetic raises past int64 and divides by truncation.
 - `ValueBool` lets `string(R.attr.flag)` translate to CEL's `"true"`/`"false"`. The same spelling
   covers a `ValueBool` column read through a to-one `ScalarRelation` (`string(R.attr.parent.flag)`),
   a boolean-valued expression (`string(R.attr.n > 3)`) and a ternary whose arms are all boolean
@@ -390,7 +396,7 @@ adversarial cases.
 | --- | --- |
 | core | 45 / 45 |
 | extended | 113 / 124 |
-| adversarial | 612 / 755 |
+| adversarial | 615 / 755 |
 
 Every case that does not pass is either refused with `ErrUnsupported` or a recorded divergence;
 [`conformance-ledger.json`](conformance-ledger.json) lists each one with its reason, and one ledger

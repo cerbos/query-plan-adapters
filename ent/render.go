@@ -587,6 +587,21 @@ func writeCall(b *sql.Builder, c queryplan.Call) error {
 		return nil
 	}
 
+	// Truncation toward zero: MySQL spells it TRUNCATE(x, 0), and SQLite builds trunc() only with
+	// its optional math functions, where a CAST to INTEGER truncates a REAL in every build.
+	if c.Name == queryplan.FuncTrunc && b.Dialect() != dialect.Postgres {
+		open, end := "truncate", ", 0)"
+		if b.Dialect() == dialect.SQLite {
+			open, end = "CAST", " AS integer)"
+		}
+		b.WriteString(open).WriteString("(")
+		if err := write(b, c.Args[0]); err != nil {
+			return err
+		}
+		b.WriteString(end)
+		return nil
+	}
+
 	name := functionNames[c.Name]
 	if c.Name == queryplan.FuncCharLength && b.Dialect() == dialect.MySQL {
 		name = "char_length"
@@ -793,4 +808,5 @@ var functionNames = map[queryplan.FuncName]string{
 	queryplan.FuncCharLength: "length",
 	queryplan.FuncReplace:    "replace",
 	queryplan.FuncNullIf:     "nullif",
+	queryplan.FuncTrunc:      "trunc",
 }

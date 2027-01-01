@@ -571,4 +571,5 @@ var functionNames = map[queryplan.FuncName]string{
 	queryplan.FuncCharLength: "char_length",
 	queryplan.FuncReplace:    "replace",
 	queryplan.FuncNullIf:     "nullif",
+	queryplan.FuncTrunc:      "trunc",
 }

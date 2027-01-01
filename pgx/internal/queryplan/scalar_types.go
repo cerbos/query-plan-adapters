@@ -39,6 +39,14 @@ func scalarKind(v value) string {
 		return scalarKind(typed.V)
 	case Concat:
 		return "string"
+	case Cast:
+		if typed.To == CastFloat {
+			return "number"
+		}
+	case Call:
+		if typed.Name == FuncTrunc {
+			return "number"
+		}
 	case Arith:
 		// CEL has no mixed-type arithmetic, so one number operand types the result
 		// (cerbos/query-plan-adapters#575).

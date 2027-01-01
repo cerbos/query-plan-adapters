@@ -1157,22 +1157,14 @@ func (b *builder) value(n *node, m Mapper) (value, error) {
 		return parseTimestamp(v, temporal)
 
 	case "double", "int":
-		// SQL CAST is not a CEL conversion. CEL reads a WHOLE string or raises (and an error
-		// denies the row), while CAST reads whatever numeric prefix parses: `CAST('100%_done' AS
-		// INTEGER)` is 100 on SQLite and 0 on MySQL, so a direct lowering returns rows the PDP
-		// denies. The numeric direction is no safer — CEL's int() truncates toward zero where
-		// PostgreSQL and MySQL round to nearest, so int(-0.6) is 0 to CEL and -1 to them.
-		// Nothing in the plan says what type the column holds, so fail closed instead
-		// (cerbos/query-plan-adapters#311).
-		return nil, fmt.Errorf(
-			"'%s()' cannot be lowered to SQL CAST: CAST reads a numeric prefix where CEL requires "+
-				"the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL "+
-				"truncates toward zero", n.operator,
-		)
+		return b.numericCast(n, m)
 
 	case "string":
 		if len(n.operands) != unaryOperands {
 			return nil, fmt.Errorf("'%s' requires exactly one operand", n.operator)
+		}
+		if castsInt(n.operands[0]) {
+			return nil, errors.New("string() over int() is refused: CEL spells an int in decimal and a double with %g, and the store holds both as one number")
 		}
 		if rendersNumericConstant(n.operands[0]) {
 			return nil, fmt.Errorf(
@@ -1361,6 +1353,9 @@ func (b *builder) arithmetic(n *node, m Mapper) (value, error) {
 		return nil, errSingleArithmetic
 	}
 
+	if castsInt(n.operands[0]) || castsInt(n.operands[1]) {
+		return nil, errors.New("arithmetic over int() is refused: CEL's int arithmetic raises past int64 and divides by truncation, where SQL computes over doubles")
+	}
 	if intTyped(n.operands[0]) || intTyped(n.operands[1]) {
 		if !intOrConstant(n.operands[0]) || !intOrConstant(n.operands[1]) {
 			return nil, errors.New("arithmetic between an int and an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double")
@@ -1399,13 +1394,13 @@ func (b *builder) arithmetic(n *node, m Mapper) (value, error) {
 	return numericArith(op, lv, rv)
 }
 
-// intTyped reports whether n is a CEL int: size(), or arithmetic or a ternary over one.
+// intTyped reports whether n is a CEL int: size() or int(), or arithmetic or a ternary over one.
 func intTyped(n *node) bool {
 	if !n.isExpr() {
 		return false
 	}
 	switch n.operator {
-	case "size":
+	case "size", "int":
 		return true
 	case "add", "sub", "mult", "div", "mod":
 		return len(n.operands) == binaryOperands && (intTyped(n.operands[0]) || intTyped(n.operands[1]))
@@ -1413,6 +1408,55 @@ func intTyped(n *node) bool {
 		return len(n.operands) == ternaryOperands && (intTyped(n.operands[1]) || intTyped(n.operands[2]))
 	}
 	return false
+}
+
+// castsInt reports whether n is int(), or a ternary selecting one. Unlike a size(), its value
+// ranges over all of int64.
+func castsInt(n *node) bool {
+	if !n.isExpr() {
+		return false
+	}
+	if n.operator == "if" && len(n.operands) == ternaryOperands {
+		return castsInt(n.operands[1]) || castsInt(n.operands[2])
+	}
+	return n.operator == "int"
+}
+
+// int64Bound is 2^63. CEL's int() raises a range error for a double at or past it on either side.
+const int64Bound = 1 << 63
+
+// numericCast lowers double() and int() over a number the mapping declares. Cerbos sends every
+// attribute number as a double, so double() converts nothing and int() truncates toward zero.
+// Either is an error over a null, which the CAST and the unmatched CASE keep as NULL.
+//
+// Any other operand is refused. SQL CAST is not a CEL conversion over a string: CEL reads the
+// WHOLE string or raises, while CAST reads whatever numeric prefix parses, so `CAST('100%_done' AS
+// INTEGER)` is 100 on SQLite and 0 on MySQL (cerbos/query-plan-adapters#311). Nothing in the plan
+// says what type an undeclared column holds.
+func (b *builder) numericCast(n *node, m Mapper) (value, error) {
+	if len(n.operands) != unaryOperands {
+		return nil, fmt.Errorf("'%s' requires exactly one operand", n.operator)
+	}
+	v, err := b.value(n.operands[0], m)
+	if err != nil {
+		return nil, err
+	}
+	e, plain := v.(Expr)
+	if !plain || scalarKind(v) != "number" || holdsSingle(v) || intTyped(n.operands[0]) {
+		return nil, fmt.Errorf(
+			"'%s()' cannot be lowered to SQL CAST, only read over a number the mapping declares "+
+				"(ValueNumber): CAST reads a numeric prefix where CEL requires the whole string "+
+				"and raises otherwise, and rounds where CEL truncates toward zero", n.operator,
+		)
+	}
+	if n.operator == "double" {
+		return Cast{X: e, To: CastFloat}, nil
+	}
+	inRange := and(
+		Cmp{Op: OpGt, L: e, R: Lit{V: float64(-int64Bound)}},
+		Cmp{Op: OpLt, L: e, R: Lit{V: float64(int64Bound)}},
+	)
+	return Case{Whens: []When{{Cond: inRange, Then: Call{Name: FuncTrunc, Args: []Expr{e}}}}}, nil
 }
 
 func intOrConstant(n *node) bool {

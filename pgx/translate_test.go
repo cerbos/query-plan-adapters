@@ -550,8 +550,9 @@ func TestRelationMembershipRespectsNullRepresentation(t *testing.T) {
 // a string one: CEL reads a WHOLE string or raises, and an error denies the row, while SQL reads
 // whatever numeric prefix parses. Nothing in the plan says which kind of column the operand is,
 // so the corpus cases cast/int/malformed-string / cast/double/malformed-string cannot be told
-// apart from cast/int/negative-fraction at translation time and the whole family fails closed. Re-enabling the numeric
-// direction needs a caller-declared numeric ValueType, the way timestamp() already works.
+// apart from cast/int/negative-fraction at translation time, and over an undeclared column the
+// whole family fails closed. The numeric direction is read only over a column declared
+// ValueNumber, the way timestamp() reads one declared ValueTimestamp.
 func TestNumericCastsAreRejected(t *testing.T) {
 	t.Parallel()
 

@@ -145,10 +145,6 @@
       "reason": "Negated double() remains unsupported: SQL CAST accepts numeric prefixes where CEL requires the whole string and errors otherwise; negation must not turn those errors into matches.",
       "status": "unsupported"
     },
-    "cast/int/double-truncation-bounds": {
-      "reason": "int() cannot be lowered to a PostgreSQL CAST, which rounds to nearest where CEL truncates toward zero and errors outside the bigint range.",
-      "status": "unsupported"
-    },
     "cast/int/literal-past-double-precision": {
       "reason": "The plan carries the integer literal 9.007199254740992e+15 as a double, which holds integers exactly only below 2^53.",
       "status": "unsupported"
@@ -159,14 +155,6 @@
     },
     "cast/int/negated-malformed-string": {
       "reason": "Negated int() remains unsupported: SQL CAST accepts numeric prefixes where CEL requires the whole string and errors otherwise; negation must not turn those errors into matches.",
-      "status": "unsupported"
-    },
-    "cast/int/negative-fraction": {
-      "reason": "int() cannot be lowered to a PostgreSQL CAST, which rounds to nearest where CEL truncates toward zero.",
-      "status": "unsupported"
-    },
-    "cast/int/out-of-range-beside-relation": {
-      "reason": "Same int() refusal as cast/int/double-truncation-bounds.",
       "status": "unsupported"
     },
     "cast/int/signed-string-before-nul": {

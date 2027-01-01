@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `double()` and `int()` over a column declared `ValueNumber` are translated where the result is
+  compared or tested for membership: `double()` reads the column, and `int()` truncates it toward
+  zero and is UNKNOWN outside int64 (`cast/int/negative-fraction`,
+  `cast/int/double-truncation-bounds`, `cast/int/out-of-range-beside-relation`). They were refused.
+  Over a string or an undeclared column, and under arithmetic or `string()`, they still are.
 - `lowerAscii()` is translated, as `upperAscii()` is: a `REPLACE` per ASCII letter. It was refused
   as an unsupported operator.
 

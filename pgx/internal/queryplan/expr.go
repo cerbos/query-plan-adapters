@@ -66,11 +66,8 @@ const (
 // CastType is an abstract target type for a CEL type conversion.
 type CastType string
 
-// There is deliberately no integer cast: CEL's int() fails closed rather than lowering to SQL
-// CAST (see the "double", "int" arm in translate.go), so a CastInt would be a constant no
-// translation reaches and a render path no test could reach either
-// (cerbos/query-plan-adapters#319). Re-introducing it belongs with the corpus action that drives
-// it and the caller-declared numeric ValueType it needs.
+// There is deliberately no integer cast: SQL CAST rounds where CEL's int() truncates toward zero,
+// so int() over a number is FuncTrunc under a range guard (numericCast in translate.go).
 const (
 	CastText  CastType = "text"
 	CastFloat CastType = "float"
@@ -239,6 +236,8 @@ const (
 	// FuncNullIf guards the finite arm of a division so dialects that evaluate CASE arms eagerly
 	// do not abort the query on a division by zero that can never be selected.
 	FuncNullIf FuncName = "nullIf"
+	// FuncTrunc drops a number's fraction, rounding toward zero.
+	FuncTrunc FuncName = "trunc"
 )
 
 // Call is a dialect function application.

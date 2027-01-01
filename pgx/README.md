@@ -215,6 +215,12 @@ An undeclared column passes for `text`, `varchar`, the integer types, `double pr
   2147483647 `2.147483647e+09`, which no `CAST` prints), and a comparison between it and a column
   declared `ValueBool` or `ValueNumber`. Declare every column, including those read through a
   `ScalarRelation`.
+- `ValueNumber` lets `double()` and `int()` translate when compared or tested for membership.
+  Cerbos sends every attribute number as a double, so `double(R.attr.n)` reads the column and
+  `int(R.attr.n)` truncates it toward zero, UNKNOWN outside int64 as CEL's range error is. Over
+  any other operand both are refused: SQL `CAST` reads a numeric prefix of a string where CEL
+  requires the whole string. Arithmetic and `string()` over `int()` are refused too: CEL's int
+  arithmetic raises past int64 and divides by truncation.
 - `ValueBool` lets `string(R.attr.flag)` translate to CEL's `"true"`/`"false"`. The same spelling
   covers a `ValueBool` column read through a to-one `ScalarRelation` (`string(R.attr.parent.flag)`),
   a boolean-valued expression (`string(R.attr.n > 3)`) and a ternary whose arms are all boolean
@@ -310,7 +316,7 @@ PDP's goldens (0.55.0) are replayed too.
 | --- | --- |
 | core | 45 / 45 |
 | extended | 113 / 124 |
-| adversarial | 610 / 755 |
+| adversarial | 613 / 755 |
 
 The total is every golden case in the tier for PDP 0.58.0. A case whose golden records a
 `plannerDivergence` is skipped rather than compared, and counts as not passed.
