@@ -566,26 +566,27 @@ const temporalArithmetic = (call: Call): CelValue => {
 };
 
 /**
- * Whether a zero the divisor evaluates to carries the sign CEL computed. Convex preserves the sign
+ * Whether a zero the operand evaluates to carries the sign CEL computed. Convex preserves the sign
  * of a stored float64 and JavaScript's arithmetic is the IEEE arithmetic CEL's doubles use, so the
  * only zero whose sign is lost is a constant one: the plan passed through JSON, which has no -0.
  */
-const hasKnownZeroSign = ({ operands, scope }: Call): boolean => {
-  const known = (operand: PlanExpressionOperand): boolean => {
-    if (isValue(operand)) return isNumber(operand.value) && operand.value !== 0;
+const keepsZeroSign = (
+  operand: PlanExpressionOperand,
+  isField: (variable: PlanExpressionVariable) => boolean,
+): boolean => {
+  if (isValue(operand)) return isNumber(operand.value) && operand.value !== 0;
 
-    if (isVariable(operand)) return isDocumentField(operand, scope);
+  if (isVariable(operand)) return isField(operand);
 
-    return (
-      ["add", "sub", "mult", "div"].includes(operand.operator) &&
-      operand.operands.every(known)
-    );
-  };
-
-  const divisor = operands[1];
-
-  return divisor !== undefined && known(divisor);
+  return (
+    ["add", "sub", "mult", "div"].includes(operand.operator) &&
+    operand.operands.every((inner) => keepsZeroSign(inner, isField))
+  );
 };
+
+const hasKnownZeroSign = ({ operands: [, divisor], scope }: Call): boolean =>
+  divisor !== undefined &&
+  keepsZeroSign(divisor, (variable) => isDocumentField(variable, scope));
 
 const isDocumentField = (
   operand: PlanExpressionOperand,
@@ -863,8 +864,23 @@ const validateDivision = (expression: PlanExpression): void => {
   validateIntArithmetic(expression);
   const [numerator, denominator] = expression.operands;
 
+  if (denominator === undefined) return;
+
+  // A quotient as the denominator: computed, unless a zero in it could have lost its sign.
   if (
-    denominator !== undefined &&
+    isExpression(denominator) &&
+    denominator.operator === "div" &&
+    !isIntExpression(denominator) &&
+    !keepsZeroSign(denominator, ({ name }) => name.startsWith("request."))
+  ) {
+    throw new UnsupportedQueryPlanError(
+      "division by a quotient whose zero may have lost its sign: a query plan is JSON-encoded " +
+        "on its way into a Convex function and JSON has no -0, so the adapter cannot tell " +
+        "+Infinity from -Infinity",
+    );
+  }
+
+  if (
     isValue(denominator) &&
     denominator.value === 0 &&
     !(numerator !== undefined && isValue(numerator) && numerator.value === 0)

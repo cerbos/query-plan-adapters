@@ -267,7 +267,8 @@ It is raised, before any filter exists, when:
 - a lambda is malformed, or `filter()`/`map()` declares two variables;
 - `filter()`/`map()` sits in a boolean position;
 - `getFullYear` names a time zone;
-- a constant zero divisor whose sign JSON discards;
+- a constant zero divisor whose sign JSON discards, or a division used as another division's
+  denominator unless it divides attributes and nonzero constants only;
 - `nullAttributeRepresentation: "omitted"` and the plan has a null comparison operand.
 
 Two failures are deliberately a plain `Error`, because they are about the call rather than the
