@@ -1803,6 +1803,12 @@ def _is_attribute(v: Any) -> bool:
     return isinstance(v, Subquery) and v.kind == SubqueryKind.SCALAR
 
 
+def _holds_double(v: Any) -> bool:
+    if isinstance(v, Case):
+        return any(_holds_double(arm) for _, arm in v.whens) or _holds_double(v.else_)
+    return _is_attribute(v) or isinstance(v, (Arith, Cast))
+
+
 def _add_value(lv: Any, rv: Any) -> Any:
     if lv is None or rv is None:
         raise Unsupported("`+` with a null operand is a CEL no-overload error")
@@ -1829,7 +1835,7 @@ def _numeric_arith(op: ArithOp, lv: Any, rv: Any) -> Any:
         folded = fold_arithmetic(op, lv, rv)
         if folded is not None:
             return folded
-    if op == ArithOp.MOD and (_is_attribute(lv) or _is_attribute(rv)):
+    if op == ArithOp.MOD and (_holds_double(lv) or _holds_double(rv)):
         raise Unsupported(
             "modulus over an attribute is a CEL no-overload error: Cerbos sends every attribute number "
             "as a double and CEL's % is integer-only, so the PDP denies every row"

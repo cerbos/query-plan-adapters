@@ -681,7 +681,19 @@ def null_comparison(op: CmpOp, l: Any, r: Any) -> Expr | None:
     other = l if r is None else r
     if other is None:
         return BoolConst(op == CmpOp.EQ)
-    return IsNull(as_expr(other), op == CmpOp.NE)
+    return _equals_null(op, as_expr(other))
+
+
+def _equals_null(op: CmpOp, x: Expr) -> Expr:
+    if isinstance(x, Case):
+        else_ = None if x.else_ is None else _equals_null(op, x.else_)
+        return Case(tuple((c, _equals_null(op, t)) for c, t in x.whens), else_)
+    if isinstance(x, (Col, Lit)) or (
+        isinstance(x, Subquery) and x.kind == SubqueryKind.SCALAR
+    ):
+        return IsNull(x, op == CmpOp.NE)
+    # A computed value is never CEL's null: where SQL gives NULL, CEL raised.
+    return when(IsNull(x, True), BoolConst(op == CmpOp.NE))
 
 
 def omitted_null_comparison(op: CmpOp, x: Expr) -> Expr:
