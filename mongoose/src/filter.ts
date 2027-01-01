@@ -954,6 +954,15 @@ const translateComparison = (
     return buildFilter(rewritten, ctx);
   }
 
+  // A computed value reads fields a stored null may stand for a missing attribute in. An indexed
+  // element is the one computed operand a null literal is a value of under either convention.
+  const computed = (operand: PlanExpressionOperand): boolean =>
+    isExpression(operand) && operand.operator !== "index";
+
+  if ([left, right].some(computed) && [left, right].some((o) => isValue(o) && o.value === null)) {
+    assertNullOperandTranslatable(ctx, "a computed value compared with null");
+  }
+
   return (
     temporalMismatchComparison(operator, left, right, ctx) ??
     compositeComparison(operator, left, right, ctx) ??
@@ -1674,7 +1683,7 @@ const translateHasIntersection = (
     return uncast;
   }
 
-  return emitLeafComparison(
+  const membership = emitLeafComparison(
     ctx,
     leftOperand.name,
     { $in: values },
@@ -1683,6 +1692,14 @@ const translateHasIntersection = (
       requireExists: values.includes(null),
     },
   );
+
+  const { path, relation } = resolveFieldReference(leftOperand.name, ctx.mapper);
+
+  // A field of a to-one subdocument may hold a scalar, which `$in` matches as it matches an
+  // element. hasIntersection has no overload for one, so only an array may match.
+  return ctx.scope.kind === "root" && relation?.type === "one"
+    ? { $and: [membership, { $expr: { $isArray: `$${path.join(".")}` } }] }
+    : membership;
 };
 
 /**

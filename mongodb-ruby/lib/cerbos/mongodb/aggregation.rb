@@ -409,7 +409,8 @@ module Cerbos
       # `needle in list` inside $expr: null (a CEL error) where the list is not an array. $in
       # compares as $eq does, which agrees with CEL's equality for scalars but NaN, which CEL
       # never finds; a map or list needle is null too, since MongoDB compares embedded documents
-      # in stored field order where CEL's maps ignore it (which denies where CEL might allow).
+      # in stored field order where CEL's maps ignore it (which denies where CEL might allow),
+      # unless the list is a constant holding only scalars, which no map or list equals.
       def build_in(operands, mapper)
         needle, list = operands
         raise InvalidPlanError, "in requires two operands" unless needle && list
@@ -417,13 +418,15 @@ module Cerbos
           raise UnsupportedError,
             "`in` over a to-one relation tests the related object's keys in CEL, and the adapter has no expression for a subdocument's field names"
         end
+        scalar_list = value?(list) && list.value.is_a?(Array) && list.value.none? { |element| composite?(element) }
+        composite_needle = scalar_list ? false : nil
 
         {"$let" => {
           "vars" => {"cerbos_needle" => build(needle, mapper), "cerbos_list" => build(list, mapper)},
           "in" => {"$switch" => {
             "branches" => [
               {"case" => {"$not" => [{"$isArray" => "$$cerbos_list"}]}, "then" => nil},
-              {"case" => {"$in" => [{"$type" => "$$cerbos_needle"}, %w[object array]]}, "then" => nil},
+              {"case" => {"$in" => [{"$type" => "$$cerbos_needle"}, %w[object array]]}, "then" => composite_needle},
               {"case" => {"$eq" => ["$$cerbos_needle", Float::NAN]}, "then" => false}
             ],
             "default" => {"$in" => ["$$cerbos_needle", "$$cerbos_list"]}

@@ -69,6 +69,14 @@
       "status": "unsupported",
       "reason": "Same key membership over a to-one relation as `membership/in/map-attribute-keys`, under negation"
     },
+    "membership/in/scalar-through-to-one-haystack": {
+      "status": "unsupported",
+      "reason": "`in` over a scalar field of a to-one relation is refused with the message written for `in` over the relation itself: the adapter has no filter that answers a CEL no-overload error for a scalar haystack."
+    },
+    "null/equals/ternary-with-unknown-condition-against-null": {
+      "status": "unsupported",
+      "reason": "dyn() around a value that is not a list is refused inside an aggregation expression."
+    },
     "null/has/flat-list-empty": {
       "status": "unsupported",
       "reason": "Cannot translate has(request.resource.attr.tagNames): a presence test over a to-many relation has no filter that matches what the application sends for it"
@@ -152,6 +160,10 @@
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
       "reason": "Bare temporal field comparison cannot preserve CEL string comparison: stored Dates discard the original lexical spelling; compare timestamp(...) values instead"
+    },
+    "type-mismatch/equals/size-against-string": {
+      "status": "unsupported",
+      "reason": "dyn() around a value that is not a list is refused inside an aggregation expression."
     },
     "type-mismatch/matches/list-literal-pattern": {
       "status": "unsupported",

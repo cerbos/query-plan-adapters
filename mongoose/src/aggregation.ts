@@ -754,7 +754,8 @@ const buildAdd = (operands: PlanExpressionOperand[], mapper: ScopedMapper): Mong
 /**
  * `needle in list`: null (a CEL error) where the list is not an array. `$in` compares as `$eq`
  * does, which agrees with CEL's equality for scalars but NaN, which CEL never finds; a map or
- * list needle is null too, since MongoDB compares embedded documents in stored field order.
+ * list needle is null too, since MongoDB compares embedded documents in stored field order,
+ * unless the list is a constant holding only scalars, which no map or list equals.
  */
 const buildIn = (operands: PlanExpressionOperand[], mapper: ScopedMapper): MongoValue => {
   const [needle, list] = operands;
@@ -767,6 +768,12 @@ const buildIn = (operands: PlanExpressionOperand[], mapper: ScopedMapper): Mongo
     );
   }
 
+  // No scalar equals a map or a list in CEL, so a constant list of scalars holds no such needle.
+  const compositeNeedle =
+    isValue(list) && Array.isArray(list.value) && list.value.every((element) => !isObject(element) && !Array.isArray(element))
+      ? false
+      : null;
+
   return {
     $let: {
       vars: { cerbos_needle: build(needle, mapper), cerbos_list: build(list, mapper) },
@@ -774,7 +781,7 @@ const buildIn = (operands: PlanExpressionOperand[], mapper: ScopedMapper): Mongo
         $switch: {
           branches: [
             { case: { $not: [{ $isArray: "$$cerbos_list" }] }, then: null },
-            { case: { $in: [{ $type: "$$cerbos_needle" }, ["object", "array"]] }, then: null },
+            { case: { $in: [{ $type: "$$cerbos_needle" }, ["object", "array"]] }, then: compositeNeedle },
             { case: { $eq: ["$$cerbos_needle", Number.NaN] }, then: false },
           ],
           default: { $in: ["$$cerbos_needle", "$$cerbos_list"] },

@@ -4,6 +4,12 @@
 
 - Shapes that threw `UnsupportedQueryPlanError` now translate: `hasAll`, `hasAny`, `hasOnly` and `hasExactly` between two lists of the document (`R.attr.tagNames.hasAll(R.attr.labels)`); the deprecated `has_intersection` spelling; a `dyn()` wrapper, read as its operand; `matches` with a word boundary (`\b`, `\B`), a leading `(?s)`, or a quantified anchor (`^*`); and `hasIntersection` with a constant that is not a list, or `filter()`/`map()` over a constant list where CEL needs a boolean, which are CEL errors and match nothing under either polarity.
 
+- Fixed an over-grant: `hasIntersection` between a scalar field of an embedded to-one subdocument and a list (`hasIntersection(R.attr.parent.aString, ["one"])`) returned the documents whose field is in the list, where CEL has no such overload and the PDP denies them. It now matches nothing under either polarity.
+
+- Fixed an under-grant: a negated `in` of a list reached through a relation against a constant list of scalars (`!(R.attr.mainCategory.subNames in ["x", "y"])`) matched nothing, where CEL finds no list in a list of scalars and the PDP allows every document whose relation is present.
+
+- **Breaking:** under `nullAttributeRepresentation: "omitted"` (the default), a computed value compared with `null` (`R.attr.a + R.attr.b == null`, `(R.attr.flag ? R.attr.owner : "x") == null`) is refused like every other null operand; it returned a filter before.
+
 ## v6.0.0
 
 - Added `valueType: "objectId"`, read from the schema for `ObjectId` paths and arrays of them. A constant that is not an ObjectId's lower-case hex equals no stored id, and an expression reads the field as its hex string.

@@ -837,7 +837,13 @@ module Cerbos
         end
 
         elements = values.value.map { |element| mapper.apply_value_parser(collection.name, element) }
-        leaf(mapper, scope, collection.name, {"$in" => elements}, nullable: false, require_exists: values.value.include?(nil))
+        membership = leaf(mapper, scope, collection.name, {"$in" => elements}, nullable: false, require_exists: values.value.include?(nil))
+        resolved = mapper.resolve_field(collection.name)
+        return membership if scope.collection? || resolved.relation&.type != :one
+
+        # A field of a to-one subdocument may hold a scalar, which $in matches as it matches an
+        # element. hasIntersection has no overload for one, so only an array may match.
+        {"$and" => [membership, {"$expr" => {"$isArray" => "$#{resolved.path.join(".")}"}}]}
       end
 
       # hasIntersection(collection.map(e, e.field), [values]): some element's field is in the list.

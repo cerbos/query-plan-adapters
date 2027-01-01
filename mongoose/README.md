@@ -389,7 +389,7 @@ queries over the corpus's 44 seed documents on MongoDB 7 and 9. Passed cases on 
 | --- | --- |
 | core | 45 / 45 |
 | extended | 119 / 124 |
-| adversarial | 709 / 755 |
+| adversarial | 730 / 783 |
 
 Cases marked as a planner divergence in their golden file are skipped, not compared: no adapter can
 pass them. On 0.58.0 that is three extended cases and four adversarial cases.

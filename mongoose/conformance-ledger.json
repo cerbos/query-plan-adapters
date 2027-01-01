@@ -73,6 +73,10 @@
       "status": "unsupported",
       "reason": "Same key membership over a to-one relation as `membership/in/map-attribute-keys`, under negation"
     },
+    "membership/in/scalar-through-to-one-haystack": {
+      "status": "unsupported",
+      "reason": "`in` over a scalar field of a to-one relation is refused with the message written for `in` over the relation itself: the adapter has no filter that answers a CEL no-overload error for a scalar haystack."
+    },
     "null/has/flat-list-empty": {
       "status": "unsupported",
       "reason": "Cannot translate has(request.resource.attr.tagNames): a presence test over a to-many relation is unsupported."
@@ -133,6 +137,18 @@
       "status": "unsupported",
       "reason": "add(null, \"canary\") has no CEL overload; the adapter refuses a null constant operand to add rather than carry the error through $expr."
     },
+    "string/lower-ascii/equals-mixed-case-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is refused: the adapter has no aggregation expression that lower-cases ASCII letters only"
+    },
+    "string/lower-ascii/negated-unreachable-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is refused: the adapter has no aggregation expression that lower-cases ASCII letters only"
+    },
+    "string/lower-ascii/non-ascii-untouched": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is refused: the adapter has no aggregation expression that lower-cases ASCII letters only"
+    },
     "timestamp/equals/bare-attribute-against-another-spelling": {
       "status": "unsupported",
       "reason": "Bare temporal field comparison cannot preserve CEL string equality: stored Dates discard the original lexical spelling; compare timestamp(...) values instead."
@@ -140,6 +156,18 @@
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "A bare comparison of two date_time fields: CEL compares the strings the application sent, and a stored BSON date has discarded the lexical spelling (two spellings of one instant are equal dates and unequal strings). Refused in the filter and in the three-valued evaluation alike; compare timestamp(...) values instead."
+    },
+    "timestamp/get-full-year/equals-year-boundary-instant": {
+      "status": "unsupported",
+      "reason": "getFullYear() is refused: the adapter translates no timestamp accessor"
+    },
+    "timestamp/get-full-year/negated-greater-than": {
+      "status": "unsupported",
+      "reason": "getFullYear() is refused: the adapter translates no timestamp accessor"
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "getFullYear() is refused: the adapter translates no timestamp accessor"
     },
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
