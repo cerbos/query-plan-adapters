@@ -234,260 +234,246 @@ const isComparableElement = (element: MongoValue): boolean => {
   return !Array.isArray(element) && !(isNumber(element) && Number.isNaN(element));
 };
 
-export const buildAggregationExpressionFromExpression = (
-  expression: PlanExpression,
-  mapper: ScopedMapper,
-): MongoValue => {
-  const { operator, operands } = expression;
+type AggregationOperator = (expression: PlanExpression, mapper: ScopedMapper) => MongoValue;
 
-  if (operator === "and" || operator === "or") {
-    return { [`$${operator}`]: operands.map((op) => build(op, mapper)) };
+const logical: AggregationOperator = ({ operator, operands }, mapper) => ({
+  [`$${operator}`]: operands.map((op) => build(op, mapper)),
+});
+
+const comparison: AggregationOperator = ({ operator, operands }, mapper) => {
+  // A timestamp or duration against a value of another CEL type: an ordering is an error
+  // (null), and `==` is decided without reading either side.
+  if (temporalMismatch(operands[0], operands[1], mapper)) {
+    return ORDERINGS.has(operator) ? null : operator === "ne";
   }
 
-  if (isComparison(operator)) {
-    // A timestamp or duration against a value of another CEL type: an ordering is an error
-    // (null), and `==` is decided without reading either side.
-    if (temporalMismatch(operands[0], operands[1], mapper)) {
-      return ORDERINGS.has(operator) ? null : operator === "ne";
+  return compare(operator as ComparisonOperator, build(operands[0]!, mapper), build(operands[1]!, mapper));
+};
+
+const arithmetic: AggregationOperator = ({ operator, operands }, mapper) =>
+  buildArithmetic(operator as "sub" | "mult" | "div", operands, mapper);
+
+/** `$$cerbos_item`, an element of one list, is in `list` as CEL's `in` reads it: NaN is in nothing. */
+const itemIn = (list: MongoValue): MongoValue => ({
+  $and: [{ $ne: ["$$cerbos_item", Number.NaN] }, { $in: ["$$cerbos_item", list] }],
+});
+
+/** `fold` over whether each element of the left list is in the right one. */
+const membershipOfEach = (fold: "$allElementsTrue" | "$anyElementTrue"): AggregationOperator =>
+  ({ operands }, mapper) =>
+    scalarLists(operands, mapper, () => ({
+      [fold]: [{ $map: { input: "$$cerbos_left", as: "cerbos_item", in: itemIn("$$cerbos_right") } }],
+    }));
+
+const hierarchyTest = (kind: "ancestor" | "overlaps", reversed = false): AggregationOperator =>
+  ({ operands }, mapper) => {
+    const values = operands.map((op) => build(op, mapper));
+
+    return hierarchyPrefix(reversed ? values.reverse() : values, kind);
+  };
+
+const stringPredicate = (test: Parameters<typeof buildStringPredicate>[2]): AggregationOperator =>
+  (expression, mapper) => buildStringPredicate(expression, mapper, test);
+
+/**
+ * Every operator that can appear inside `$expr`. Adding one is adding an entry here; an operator
+ * that can also stand in boolean position needs an entry in filter.ts as well.
+ */
+const AGGREGATION_OPERATORS = {
+  and: logical,
+  or: logical,
+  eq: comparison,
+  ne: comparison,
+  lt: comparison,
+  le: comparison,
+  gt: comparison,
+  ge: comparison,
+  add: ({ operands }, mapper) => buildAdd(operands, mapper),
+  sub: arithmetic,
+  mult: arithmetic,
+  div: arithmetic,
+  mod: ({ operands }, mapper) => (operands.some(isIntTyped) ? buildIntArithmetic("mod", operands, mapper) : null),
+  not: ({ operands }, mapper) => ({
+    $not: [build(getOperandAt(operands, 0, "not operator requires an operand"), mapper)],
+  }),
+  string: ({ operands }, mapper) => buildString(operands, mapper),
+  int: ({ operands }, mapper) => buildInt(operands, mapper),
+  in: ({ operands }, mapper) => buildIn(operands, mapper),
+  filter: (expression, mapper) => filterValue(expression, mapper),
+  map: (expression, mapper) => mapValue(expression, mapper),
+  except: ({ operands }, mapper) =>
+    scalarLists(operands, mapper, () => ({
+      $filter: {
+        input: "$$cerbos_left",
+        as: "cerbos_item",
+        cond: {
+          $or: [
+            { $eq: ["$$cerbos_item", Number.NaN] },
+            { $not: [{ $in: ["$$cerbos_item", "$$cerbos_right"] }] },
+          ],
+        },
+      },
+    })),
+  // Cerbos's `intersect(a, b)` walks the shorter list (the first on a tie) and keeps, in order
+  // and with its repeats, each element the other list contains.
+  intersect: ({ operands }, mapper) =>
+    scalarLists(operands, mapper, () => ({
+      $let: {
+        vars: { cerbos_swap: { $gt: [{ $size: "$$cerbos_left" }, { $size: "$$cerbos_right" }] } },
+        in: {
+          $filter: {
+            input: { $cond: ["$$cerbos_swap", "$$cerbos_right", "$$cerbos_left"] },
+            as: "cerbos_item",
+            cond: itemIn({ $cond: ["$$cerbos_swap", "$$cerbos_left", "$$cerbos_right"] }),
+          },
+        },
+      },
+    })),
+  isSubset: membershipOfEach("$allElementsTrue"),
+  hasIntersection: membershipOfEach("$anyElementTrue"),
+  // CEL's upperAscii() folds a-z only, which is what $toUpper does to a string; anything but a
+  // string is null here.
+  upperAscii: ({ operands }, mapper) => ({
+    $let: {
+      vars: { cerbos_input: build(getOperandAt(operands, 0, "upperAscii requires an operand"), mapper) },
+      in: { $cond: [{ $eq: [{ $type: "$$cerbos_input" }, "string"] }, { $toUpper: "$$cerbos_input" }, null] },
+    },
+  }),
+  duration: ({ operands }) => {
+    const operand = getOperandAt(operands, 0, "duration requires an operand");
+
+    if (!isValue(operand) || !isString(operand.value)) {
+      throw new UnsupportedQueryPlanError("duration() is translated only over a constant string");
     }
 
-    return compare(operator, build(operands[0]!, mapper), build(operands[1]!, mapper));
+    return parseDurationMilliseconds(operand.value);
+  },
+  // timeSince() is relative to the clock of whoever evaluates it, so it reads the server's $$NOW.
+  timeSince: ({ operands }, mapper) => {
+    const operand = getOperandAt(operands, 0, "timeSince requires an operand");
+
+    if (celKind(operand, mapper) !== "timestamp") {
+      throw new UnsupportedQueryPlanError("timeSince() is translated only over a timestamp");
+    }
+
+    return {
+      $let: {
+        vars: { cerbos_instant: build(operand, mapper) },
+        in: { $cond: [{ $eq: [{ $type: "$$cerbos_instant" }, "date"] }, { $subtract: ["$$NOW", "$$cerbos_instant"] }, null] },
+      },
+    };
+  },
+  hierarchy: ({ operands }, mapper) => buildHierarchy(operands, mapper),
+  ancestorOf: hierarchyTest("ancestor"),
+  descendentOf: hierarchyTest("ancestor", true),
+  overlaps: hierarchyTest("overlaps"),
+  list: ({ operands }, mapper) => operands.map((op) => build(op, mapper)),
+  double: ({ operands }, mapper) => buildDouble(operands, mapper),
+  if: ({ operands }, mapper) => {
+    const [condition, whenTrue, whenFalse] = operands;
+
+    if (!condition || !whenTrue || !whenFalse) {
+      throw new UnsupportedQueryPlanError("if operator requires three operands");
+    }
+
+    return { $cond: { if: build(condition, mapper), then: build(whenTrue, mapper), else: build(whenFalse, mapper) } };
+  },
+  index: ({ operands }, mapper) => {
+    if (isMapLiteralIndex(operands)) return buildMapLookup(operands, mapper);
+    const [collection, index] = constantIndex(operands);
+
+    // A negative or fractional position is an error on every document; its guard keeps every
+    // document out. $arrayElemAt keeps each element's BSON type, so `true` is never `1` here,
+    // and aborts the query on a position past int32, which no stored array reaches.
+    if (index === undefined || index > MAX_INT32) return null;
+
+    return { $arrayElemAt: [build(collection, mapper), index] };
+  },
+  "get-field": ({ operands }, mapper) => {
+    const [input, field] = operands;
+
+    if (!input || !field || !isVariable(field)) {
+      throw new UnsupportedQueryPlanError("get-field requires an input and a field name");
+    }
+
+    return { $getField: { field: field.name, input: build(input, mapper) } };
+  },
+  // $size for an array, $strLenCP for a string, and null — an error to CEL — otherwise. A
+  // relation reached through a parent array is already the one parent's list, or null where
+  // no parent is stored: an absent to-one parent is UNKNOWN, not 0 (#309).
+  size: ({ operands }, mapper) => {
+    const sized = getOperandAt(operands, 0, "size operator requires an operand");
+
+    if (isVariable(sized) && valueTypeOf(sized.name, mapper) === "dateTime") {
+      throw new UnsupportedQueryPlanError(
+        "size() of a date field is not supported: CEL measures the string the attribute was sent as",
+      );
+    }
+
+    return {
+      $let: {
+        vars: { cerbos_sized: build(sized, mapper) },
+        in: {
+          $cond: [
+            { $isArray: "$$cerbos_sized" },
+            { $size: "$$cerbos_sized" },
+            { $cond: [{ $eq: [{ $type: "$$cerbos_sized" }, "string"] }, { $strLenCP: "$$cerbos_sized" }, null] },
+          ],
+        },
+      },
+    };
+  },
+  matches: ({ operands }, mapper) => {
+    const [input, pattern] = operands;
+
+    if (!input || !pattern || !isValue(pattern) || !isString(pattern.value)) {
+      throw new UnsupportedQueryPlanError("matches operator requires two operands");
+    }
+
+    const lowered = lowerRe2PatternForMongo(pattern.value);
+
+    // An invalid RE2 pattern raises in CEL; its guard keeps every document out.
+    if ("invalid" in lowered) return null;
+
+    return { $regexMatch: { input: build(input, mapper), regex: buildConstant(lowered.pattern) } };
+  },
+  contains: stringPredicate((index) => ({ $gte: [index, 0] })),
+  startsWith: stringPredicate((index) => ({ $eq: [index, 0] })),
+  endsWith: stringPredicate((_index, receiver, needle) => {
+    const receiverLength = { $strLenCP: receiver };
+    const needleLength = { $strLenCP: needle };
+
+    return {
+      $cond: {
+        if: { $gte: [receiverLength, needleLength] },
+        then: { $eq: [{ $substrCP: [receiver, { $subtract: [receiverLength, needleLength] }, needleLength] }, needle] },
+        else: false,
+      },
+    };
+  }),
+  timestamp: ({ operands }, mapper) => {
+    const operand = getOperandAt(operands, 0, "timestamp operator requires an operand");
+
+    if (!isValue(operand)) return buildTimestampConversion(build(operand, mapper));
+
+    if (!isString(operand.value) || !isRfc3339Timestamp(operand.value)) {
+      throw new UnsupportedQueryPlanError(
+        "timestamp value must be a millisecond-exact RFC 3339 instant in the CEL range",
+      );
+    }
+
+    return new Date(operand.value);
+  },
+} satisfies Record<string, AggregationOperator>;
+
+export const buildAggregationExpressionFromExpression: AggregationOperator = (expression, mapper) => {
+  const translate = lookup(AGGREGATION_OPERATORS, expression.operator);
+
+  if (!translate) {
+    throw new UnsupportedQueryPlanError(`Unsupported operator inside aggregation expression: ${expression.operator}`);
   }
 
-  switch (operator) {
-    case "add":
-      return buildAdd(operands, mapper);
-    case "sub":
-    case "mult":
-    case "div":
-      return buildArithmetic(operator, operands, mapper);
-    case "mod":
-      return operands.some(isIntTyped) ? buildIntArithmetic("mod", operands, mapper) : null;
-    case "not":
-      return { $not: [build(getOperandAt(operands, 0, "not operator requires an operand"), mapper)] };
-    case "string":
-      return buildString(operands, mapper);
-    case "int":
-      return buildInt(operands, mapper);
-    case "in":
-      return buildIn(operands, mapper);
-    case "filter":
-      return filterValue(expression, mapper);
-    case "map":
-      return mapValue(expression, mapper);
-    case "except":
-      return scalarLists(operands, mapper, () => ({
-        $filter: {
-          input: "$$cerbos_left",
-          as: "cerbos_item",
-          cond: {
-            $or: [
-              { $eq: ["$$cerbos_item", Number.NaN] },
-              { $not: [{ $in: ["$$cerbos_item", "$$cerbos_right"] }] },
-            ],
-          },
-        },
-      }));
-    // Cerbos's `intersect(a, b)` walks the shorter list (the first on a tie) and keeps, in order
-    // and with its repeats, each element the other list contains.
-    case "intersect":
-      return scalarLists(operands, mapper, () => ({
-        $let: {
-          vars: { cerbos_swap: { $gt: [{ $size: "$$cerbos_left" }, { $size: "$$cerbos_right" }] } },
-          in: {
-            $filter: {
-              input: { $cond: ["$$cerbos_swap", "$$cerbos_right", "$$cerbos_left"] },
-              as: "cerbos_item",
-              cond: {
-                $and: [
-                  { $ne: ["$$cerbos_item", Number.NaN] },
-                  { $in: ["$$cerbos_item", { $cond: ["$$cerbos_swap", "$$cerbos_left", "$$cerbos_right"] }] },
-                ],
-              },
-            },
-          },
-        },
-      }));
-    case "isSubset":
-      return scalarLists(operands, mapper, () => ({
-        $allElementsTrue: [
-          {
-            $map: {
-              input: "$$cerbos_left",
-              as: "cerbos_item",
-              in: { $and: [{ $ne: ["$$cerbos_item", Number.NaN] }, { $in: ["$$cerbos_item", "$$cerbos_right"] }] },
-            },
-          },
-        ],
-      }));
-    case "hasIntersection":
-      return scalarLists(operands, mapper, () => ({
-        $anyElementTrue: [
-          {
-            $map: {
-              input: "$$cerbos_left",
-              as: "cerbos_item",
-              in: { $and: [{ $ne: ["$$cerbos_item", Number.NaN] }, { $in: ["$$cerbos_item", "$$cerbos_right"] }] },
-            },
-          },
-        ],
-      }));
-    // CEL's upperAscii() folds a-z only, which is what $toUpper does to a string; anything but a
-    // string is null here.
-    case "upperAscii":
-      return {
-        $let: {
-          vars: { cerbos_input: build(getOperandAt(operands, 0, "upperAscii requires an operand"), mapper) },
-          in: { $cond: [{ $eq: [{ $type: "$$cerbos_input" }, "string"] }, { $toUpper: "$$cerbos_input" }, null] },
-        },
-      };
-    case "duration": {
-      const operand = getOperandAt(operands, 0, "duration requires an operand");
-
-      if (!isValue(operand) || !isString(operand.value)) {
-        throw new UnsupportedQueryPlanError("duration() is translated only over a constant string");
-      }
-
-      return parseDurationMilliseconds(operand.value);
-    }
-
-    // timeSince() is relative to the clock of whoever evaluates it, so it reads the server's $$NOW.
-    case "timeSince": {
-      const operand = getOperandAt(operands, 0, "timeSince requires an operand");
-
-      if (celKind(operand, mapper) !== "timestamp") {
-        throw new UnsupportedQueryPlanError("timeSince() is translated only over a timestamp");
-      }
-
-      return {
-        $let: {
-          vars: { cerbos_instant: build(operand, mapper) },
-          in: { $cond: [{ $eq: [{ $type: "$$cerbos_instant" }, "date"] }, { $subtract: ["$$NOW", "$$cerbos_instant"] }, null] },
-        },
-      };
-    }
-
-    case "hierarchy":
-      return buildHierarchy(operands, mapper);
-    case "ancestorOf":
-      return hierarchyPrefix(operands.map((op) => build(op, mapper)), "ancestor");
-    case "descendentOf":
-      return hierarchyPrefix(operands.map((op) => build(op, mapper)).reverse(), "ancestor");
-    case "overlaps":
-      return hierarchyPrefix(operands.map((op) => build(op, mapper)), "overlaps");
-    case "list":
-      return operands.map((op) => build(op, mapper));
-    case "double":
-      return buildDouble(operands, mapper);
-    case "if": {
-      const [condition, whenTrue, whenFalse] = operands;
-
-      if (!condition || !whenTrue || !whenFalse) {
-        throw new UnsupportedQueryPlanError("if operator requires three operands");
-      }
-
-      return { $cond: { if: build(condition, mapper), then: build(whenTrue, mapper), else: build(whenFalse, mapper) } };
-    }
-
-    case "index": {
-      if (isMapLiteralIndex(operands)) return buildMapLookup(operands, mapper);
-      const [collection, index] = constantIndex(operands);
-
-      // A negative or fractional position is an error on every document; its guard keeps every
-      // document out. $arrayElemAt keeps each element's BSON type, so `true` is never `1` here,
-      // and aborts the query on a position past int32, which no stored array reaches.
-      if (index === undefined || index > MAX_INT32) return null;
-
-      return { $arrayElemAt: [build(collection, mapper), index] };
-    }
-
-    case "get-field": {
-      const [input, field] = operands;
-
-      if (!input || !field || !isVariable(field)) {
-        throw new UnsupportedQueryPlanError("get-field requires an input and a field name");
-      }
-
-      return { $getField: { field: field.name, input: build(input, mapper) } };
-    }
-
-    // $size for an array, $strLenCP for a string, and null — an error to CEL — otherwise. A
-    // relation reached through a parent array is already the one parent's list, or null where
-    // no parent is stored: an absent to-one parent is UNKNOWN, not 0 (#309).
-    case "size": {
-      const sized = getOperandAt(operands, 0, "size operator requires an operand");
-
-      if (isVariable(sized) && valueTypeOf(sized.name, mapper) === "dateTime") {
-        throw new UnsupportedQueryPlanError(
-          "size() of a date field is not supported: CEL measures the string the attribute was sent as",
-        );
-      }
-
-      return {
-        $let: {
-          vars: { cerbos_sized: build(sized, mapper) },
-          in: {
-            $cond: [
-              { $isArray: "$$cerbos_sized" },
-              { $size: "$$cerbos_sized" },
-              { $cond: [{ $eq: [{ $type: "$$cerbos_sized" }, "string"] }, { $strLenCP: "$$cerbos_sized" }, null] },
-            ],
-          },
-        },
-      };
-    }
-
-    case "matches": {
-      const [input, pattern] = operands;
-
-      if (!input || !pattern || !isValue(pattern) || !isString(pattern.value)) {
-        throw new UnsupportedQueryPlanError("matches operator requires two operands");
-      }
-
-      const lowered = lowerRe2PatternForMongo(pattern.value);
-
-      // An invalid RE2 pattern raises in CEL; its guard keeps every document out.
-      if ("invalid" in lowered) return null;
-
-      return { $regexMatch: { input: build(input, mapper), regex: buildConstant(lowered.pattern) } };
-    }
-
-    case "contains":
-      return buildStringPredicate(expression, mapper, (index) => ({ $gte: [index, 0] }));
-    case "startsWith":
-      return buildStringPredicate(expression, mapper, (index) => ({ $eq: [index, 0] }));
-    case "endsWith":
-      return buildStringPredicate(expression, mapper, (_index, receiver, needle) => {
-        const receiverLength = { $strLenCP: receiver };
-        const needleLength = { $strLenCP: needle };
-
-        return {
-          $cond: {
-            if: { $gte: [receiverLength, needleLength] },
-            then: { $eq: [{ $substrCP: [receiver, { $subtract: [receiverLength, needleLength] }, needleLength] }, needle] },
-            else: false,
-          },
-        };
-      });
-    case "timestamp": {
-      const operand = getOperandAt(operands, 0, "timestamp operator requires an operand");
-
-      if (isValue(operand)) {
-        if (!isString(operand.value) || !isRfc3339Timestamp(operand.value)) {
-          throw new UnsupportedQueryPlanError(
-            "timestamp value must be a millisecond-exact RFC 3339 instant in the CEL range",
-          );
-        }
-
-        return new Date(operand.value);
-      }
-
-      return buildTimestampConversion(build(operand, mapper));
-    }
-
-    default:
-      throw new UnsupportedQueryPlanError(`Unsupported operator inside aggregation expression: ${operator}`);
-  }
+  return translate(expression, mapper);
 };
 
 /** The evaluation guards for every guarded expression below `operand`, outermost first. */
@@ -599,10 +585,94 @@ const presenceGuards = (operand: PlanExpressionOperand, mapper: ScopedMapper): M
   return [...nullable, ...parents];
 };
 
-export const guardFor = (
-  expression: PlanExpression,
-  mapper: ScopedMapper,
-): MongooseFilter | undefined => {
+type Guard = (expression: PlanExpression, mapper: ScopedMapper) => MongooseFilter | undefined;
+
+const orderingGuard: Guard = ({ operands }, mapper) => ({
+  $expr: orderable(build(operands[0]!, mapper), build(operands[1]!, mapper)),
+});
+
+const equalityGuard: Guard = ({ operands }, mapper) => {
+  const [left, right] = operands;
+
+  if (!left || !right || [left, right].some((op) => isValue(op) && !isComposite(op.value))) {
+    return undefined;
+  }
+
+  return { $expr: equalityDecidable(build(left, mapper), build(right, mapper)) };
+};
+
+// MongoDB reads any value as truthy or falsy, where CEL's logic has no overload for anything
+// but a boolean.
+const booleanOperandsGuard: Guard = ({ operands }, mapper) => ({
+  $expr: { $and: operands.map((op) => ({ $eq: [{ $type: build(op, mapper) }, "bool"] })) },
+});
+
+/** The guard of each operator that is not simply "the expression is not null". */
+const GUARDS = {
+  lt: orderingGuard,
+  le: orderingGuard,
+  gt: orderingGuard,
+  ge: orderingGuard,
+  eq: equalityGuard,
+  ne: equalityGuard,
+  and: booleanOperandsGuard,
+  or: booleanOperandsGuard,
+  not: booleanOperandsGuard,
+  // A ternary over anything but a boolean condition raises in CEL; $cond reads any value as
+  // truthy or falsy instead.
+  if: ({ operands }, mapper) => ({
+    $expr: { $eq: [{ $type: build(getOperandAt(operands, 0, "if requires a condition"), mapper) }, "bool"] },
+  }),
+  // A literal is validated at translation time; only a field can fail per document.
+  timestamp: (expression, mapper) =>
+    expression.operands[0] && !isValue(expression.operands[0]) ? notNullGuard(expression, mapper) : undefined,
+  index: (expression, mapper) => {
+    const { operands } = expression;
+
+    // A key the map literal does not hold is an error to CEL, and null here.
+    if (isMapLiteralIndex(operands)) return notNullGuard(expression, mapper);
+    const [collectionOperand, index] = constantIndex(operands);
+
+    // CEL raises for a negative or fractional list position whatever the document holds.
+    if (index === undefined) return { $expr: false };
+    // An out-of-range index is an error to CEL, not a missing value.
+    const collection = build(collectionOperand, mapper);
+
+    return {
+      $expr: { $cond: { if: { $isArray: [collection] }, then: { $gt: [{ $size: [collection] }, index] }, else: false } },
+    };
+  },
+  // A field the element lacks is a missing-key error to CEL, and so is a stored null on a field
+  // the relation declares nullable; $getField yields missing or null, which a negated
+  // comparison would read as unequal.
+  "get-field": (expression, mapper) => {
+    const [input, field] = expression.operands;
+
+    if (!input || !field || !isVariable(field)) return undefined;
+    const value = buildAggregationExpressionFromExpression(expression, mapper);
+    const collection = isExpression(input) && input.operator === "index" ? input.operands[0] : undefined;
+
+    const nullable =
+      collection !== undefined && isVariable(collection) && isNullableReference(`${collection.name}.${field.name}`, mapper);
+
+    return {
+      $expr: nullable ? { $ne: [{ $ifNull: [value, null] }, null] } : { $ne: [{ $type: value }, "missing"] },
+    };
+  },
+  matches: ({ operands }, mapper) => {
+    const input = getOperandAt(operands, 0, "matches operator requires an input operand");
+    const pattern = operands[1];
+
+    // An invalid RE2 pattern raises whatever the document holds.
+    if (pattern && isValue(pattern) && isString(pattern.value) && "invalid" in lowerRe2PatternForMongo(pattern.value)) {
+      return { $expr: false };
+    }
+
+    return { $expr: { $eq: [{ $type: build(input, mapper) }, "string"] } };
+  },
+} satisfies Record<string, Guard>;
+
+export const guardFor: Guard = (expression, mapper) => {
   const { operator, operands } = expression;
 
   if (isComparison(operator) && temporalMismatch(operands[0], operands[1], mapper)) {
@@ -612,86 +682,7 @@ export const guardFor = (
 
   if (NOT_NULL_GUARDED.has(operator)) return notNullGuard(expression, mapper);
 
-  switch (operator) {
-    case "lt":
-    case "le":
-    case "gt":
-    case "ge":
-      return { $expr: orderable(build(operands[0]!, mapper), build(operands[1]!, mapper)) };
-    case "eq":
-    case "ne": {
-      const [left, right] = operands;
-
-      if (!left || !right || [left, right].some((op) => isValue(op) && !isComposite(op.value))) {
-        return undefined;
-      }
-
-      return { $expr: equalityDecidable(build(left, mapper), build(right, mapper)) };
-    }
-
-    // MongoDB reads any value as truthy or falsy, where CEL's logic has no overload for anything
-    // but a boolean.
-    case "and":
-    case "or":
-    case "not":
-      return { $expr: { $and: operands.map((op) => ({ $eq: [{ $type: build(op, mapper) }, "bool"] })) } };
-    // A ternary over anything but a boolean condition raises in CEL; $cond reads any value as
-    // truthy or falsy instead.
-    case "if":
-      return {
-        $expr: { $eq: [{ $type: build(getOperandAt(operands, 0, "if requires a condition"), mapper) }, "bool"] },
-      };
-    // A literal is validated at translation time; only a field can fail per document.
-    case "timestamp":
-      return operands[0] && !isValue(operands[0]) ? notNullGuard(expression, mapper) : undefined;
-    case "index": {
-      // A key the map literal does not hold is an error to CEL, and null here.
-      if (isMapLiteralIndex(operands)) return notNullGuard(expression, mapper);
-      const [collectionOperand, index] = constantIndex(operands);
-
-      // CEL raises for a negative or fractional list position whatever the document holds.
-      if (index === undefined) return { $expr: false };
-      // An out-of-range index is an error to CEL, not a missing value.
-      const collection = build(collectionOperand, mapper);
-
-      return {
-        $expr: { $cond: { if: { $isArray: [collection] }, then: { $gt: [{ $size: [collection] }, index] }, else: false } },
-      };
-    }
-
-    // A field the element lacks is a missing-key error to CEL, and so is a stored null on a field
-    // the relation declares nullable; $getField yields missing or null, which a negated
-    // comparison would read as unequal.
-    case "get-field": {
-      const [input, field] = operands;
-
-      if (!input || !field || !isVariable(field)) return undefined;
-      const value = buildAggregationExpressionFromExpression(expression, mapper);
-      const collection = isExpression(input) && input.operator === "index" ? input.operands[0] : undefined;
-
-      const nullable =
-        collection !== undefined && isVariable(collection) && isNullableReference(`${collection.name}.${field.name}`, mapper);
-
-      return {
-        $expr: nullable ? { $ne: [{ $ifNull: [value, null] }, null] } : { $ne: [{ $type: value }, "missing"] },
-      };
-    }
-
-    case "matches": {
-      const input = getOperandAt(operands, 0, "matches operator requires an input operand");
-      const pattern = operands[1];
-
-      // An invalid RE2 pattern raises whatever the document holds.
-      if (pattern && isValue(pattern) && isString(pattern.value) && "invalid" in lowerRe2PatternForMongo(pattern.value)) {
-        return { $expr: false };
-      }
-
-      return { $expr: { $eq: [{ $type: build(input, mapper) }, "string"] } };
-    }
-
-    default:
-      return undefined;
-  }
+  return lookup(GUARDS, operator)?.(expression, mapper);
 };
 
 const notNullGuard = (expression: PlanExpression, mapper: ScopedMapper): MongooseFilter => ({
@@ -843,6 +834,25 @@ const TEMPORAL_RESULTS = {
 const temporalResult = (operator: string, kinds: (CelKind | undefined)[]): CelKind | undefined =>
   lookup(TEMPORAL_RESULTS, [operator, ...kinds].join(","));
 
+const STORED_KINDS = {
+  string: "string",
+  dateTime: "string",
+  objectId: "string",
+  number: "number",
+  boolean: "bool",
+} satisfies Record<string, CelKind>;
+
+const RESULT_KINDS = {
+  timestamp: "timestamp",
+  duration: "duration",
+  timeSince: "duration",
+  upperAscii: "string",
+  string: "string",
+  int: "number",
+  double: "number",
+  size: "number",
+} satisfies Record<string, CelKind>;
+
 /**
  * The CEL type `operand` evaluates to, as far as the plan and the mapper settle it: a constant's
  * own, a field's declared `valueType` (a `dateTime` field is the string the application sends),
@@ -860,38 +870,16 @@ const celKind = (operand: PlanExpressionOperand, mapper: ScopedMapper): CelKind 
   }
 
   if (isVariable(operand)) {
-    const type = valueTypeOf(operand.name, mapper);
-
-    return type === "string" || type === "dateTime" || type === "objectId"
-      ? "string"
-      : type === "number"
-        ? "number"
-        : type === "boolean"
-          ? "bool"
-          : undefined;
+    return lookup(STORED_KINDS, valueTypeOf(operand.name, mapper) ?? "");
   }
 
   if (!isExpression(operand)) return undefined;
 
-  switch (operand.operator) {
-    case "timestamp":
-      return "timestamp";
-    case "duration":
-    case "timeSince":
-      return "duration";
-    case "add":
-    case "sub":
-      return temporalResult(operand.operator, operand.operands.map((op) => celKind(op, mapper)));
-    case "upperAscii":
-    case "string":
-      return "string";
-    case "int":
-    case "double":
-    case "size":
-      return "number";
-    default:
-      return undefined;
+  if (operand.operator === "add" || operand.operator === "sub") {
+    return temporalResult(operand.operator, operand.operands.map((op) => celKind(op, mapper)));
   }
+
+  return lookup(RESULT_KINDS, operand.operator);
 };
 
 const isTemporal = (operand: PlanExpressionOperand, mapper: ScopedMapper): boolean => {
@@ -1475,39 +1463,28 @@ const intSelected = (operand: PlanExpressionOperand, mapper: ScopedMapper): Mong
 
   if (!isExpression(operand)) return false;
 
-  switch (operand.operator) {
-    case "int":
-    case "size":
-    case "mod":
-      return true;
-    case "add":
-    case "sub":
-    case "mult":
-    case "div":
-    {
-      const parts = operand.operands.map((op) => intSelected(op, mapper));
+  if (INT_RESULTS.has(operand.operator)) return true;
 
-      if (parts.includes(false)) return false;
-      const open = parts.filter((part) => part !== true);
+  if (Object.hasOwn(ARITHMETIC, operand.operator)) {
+    const parts = operand.operands.map((op) => intSelected(op, mapper));
 
-      return open.length === 0 ? true : { $and: open };
-    }
+    if (parts.includes(false)) return false;
+    const open = parts.filter((part) => part !== true);
 
-    case "if": {
-      const [condition, whenTrue, whenFalse] = operand.operands;
-
-      if (!condition || !whenTrue || !whenFalse) return false;
-      const branches = [intSelected(whenTrue, mapper), intSelected(whenFalse, mapper)];
-
-      if (branches[0] === branches[1] && isBoolean(branches[0])) return branches[0];
-
-      return { $cond: [build(condition, mapper), ...branches] };
-    }
-
-    default:
-      return false;
+    return open.length === 0 ? true : { $and: open };
   }
+
+  const [condition, whenTrue, whenFalse] = operand.operands;
+
+  if (operand.operator !== "if" || !condition || !whenTrue || !whenFalse) return false;
+  const branches = [intSelected(whenTrue, mapper), intSelected(whenFalse, mapper)];
+
+  if (branches[0] === branches[1] && isBoolean(branches[0])) return branches[0];
+
+  return { $cond: [build(condition, mapper), ...branches] };
 };
+
+const INT_RESULTS = new Set(["int", "size", "mod"]);
 
 const INT64_MIN = -9223372036854775808;
 const SAFE_INTEGER = 9007199254740992;
@@ -1646,97 +1623,86 @@ export const celScalarType = (
     return undefined;
   }
 
+  const types = () => operand.operands.map((op) => celScalarType(op, mapper));
+
   switch (operand.operator) {
-    // CEL has no mixed-type `+`, so one operand of a known type types the sum. The one
-    // heterogeneous overload is timestamp + duration, which is a timestamp.
-    case "add": {
-      const types = operand.operands.map((op) => celScalarType(op, mapper));
-
-      if (types.includes("mixed")) return "mixed";
-
-      if (types.includes("timestamp")) return "timestamp";
-
-      if (types.length > 0 && types.every((type) => type === "duration")) {
-        return "duration";
-      }
-
-      return types.find((type) => type === "string" || type === "number");
-    }
-
-    // timestamp - timestamp is a duration, timestamp - duration a timestamp.
-    case "sub": {
-      const [left, right] = operand.operands.map((op) => celScalarType(op, mapper));
-
-      if (left === "timestamp") {
-        return right === "timestamp"
-          ? "duration"
-          : right === "duration"
-            ? "timestamp"
-            : undefined;
-      }
-
-      return left === "duration" ? "duration" : "number";
-    }
-
-    case "timestamp":
-      return "timestamp";
-    case "duration":
-    case "timeSince":
-      return "duration";
-    case "upperAscii":
-      return "string";
-    case "mult":
-    case "div":
-    case "mod":
-    case "size":
-      return "number";
-    case "string":
-      return "string";
-    case "if": {
-      const [, thenOperand, elseOperand] = operand.operands;
-
-      const [, thenType, elseType] = operand.operands.map((op) =>
-        celScalarType(op, mapper),
-      );
-
-      if (thenType === "mixed" || elseType === "mixed") return "mixed";
-
-      if (thenType === undefined || elseType === undefined) return undefined;
-
-      // CEL gives both branches one type, so a numeric constant beside an int branch is an int.
-      if (thenType === "int" && elseType === "number" && elseOperand && isValue(elseOperand)) {
-        return "int";
-      }
-
-      if (elseType === "int" && thenType === "number" && thenOperand && isValue(thenOperand)) {
-        return "int";
-      }
-
-      return thenType === elseType ? thenType : "mixed";
-    }
-
-    case "int":
-      return "int";
-    case "double":
-      return "number";
-    case "eq":
-    case "ne":
-    case "lt":
-    case "le":
-    case "gt":
-    case "ge":
-    case "and":
-    case "or":
-    case "not":
-    case "matches":
-    case "contains":
-    case "startsWith":
-    case "endsWith":
-      return "boolean";
+    case "add":
+      return sumType(types());
+    case "sub":
+      return differenceType(types());
+    case "if":
+      return ternaryType(operand.operands, types());
     default:
-      return undefined;
+      return lookup(RESULT_TYPES, operand.operator);
   }
 };
+
+type PlanType = ReturnType<typeof celScalarType>;
+
+/**
+ * CEL has no mixed-type `+`, so one operand of a known type types the sum. The one heterogeneous
+ * overload is timestamp + duration, which is a timestamp.
+ */
+const sumType = (types: PlanType[]): PlanType => {
+  if (types.includes("mixed")) return "mixed";
+
+  if (types.includes("timestamp")) return "timestamp";
+
+  if (types.length > 0 && types.every((type) => type === "duration")) return "duration";
+
+  return types.find((type) => type === "string" || type === "number");
+};
+
+/** timestamp - timestamp is a duration, timestamp - duration a timestamp. */
+const differenceType = ([left, right]: PlanType[]): PlanType => {
+  if (left !== "timestamp") return left === "duration" ? "duration" : "number";
+
+  return right === "timestamp" ? "duration" : right === "duration" ? "timestamp" : undefined;
+};
+
+/** CEL gives both branches one type, so a numeric constant beside an int branch is an int. */
+const ternaryType = (operands: PlanExpressionOperand[], types: PlanType[]): PlanType => {
+  const [, thenOperand, elseOperand] = operands;
+  const [, thenType, elseType] = types;
+
+  if (thenType === "mixed" || elseType === "mixed") return "mixed";
+
+  if (thenType === undefined || elseType === undefined) return undefined;
+
+  const intBeside = (type: PlanType, other: PlanType, constant: PlanExpressionOperand | undefined) =>
+    type === "int" && other === "number" && constant !== undefined && isValue(constant);
+
+  if (intBeside(thenType, elseType, elseOperand) || intBeside(elseType, thenType, thenOperand)) return "int";
+
+  return thenType === elseType ? thenType : "mixed";
+};
+
+const RESULT_TYPES = {
+  timestamp: "timestamp",
+  duration: "duration",
+  timeSince: "duration",
+  upperAscii: "string",
+  string: "string",
+  mult: "number",
+  div: "number",
+  mod: "number",
+  size: "number",
+  double: "number",
+  int: "int",
+  eq: "boolean",
+  ne: "boolean",
+  lt: "boolean",
+  le: "boolean",
+  gt: "boolean",
+  ge: "boolean",
+  and: "boolean",
+  or: "boolean",
+  not: "boolean",
+  matches: "boolean",
+  contains: "boolean",
+  startsWith: "boolean",
+  endsWith: "boolean",
+} satisfies Record<string, CelScalarType>;
 
 /**
  * CEL's `string()` of a double: every attribute number reaches CEL as a double, which cel-go
