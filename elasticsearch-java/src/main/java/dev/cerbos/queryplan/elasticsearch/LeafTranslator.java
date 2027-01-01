@@ -127,15 +127,21 @@ final class LeafTranslator {
         }
         Map<String, Object> typeMismatch =
                 typeMismatchQuery(normalizedOperator, field, value, operands, whenTrue, wherePresent);
-        if (typeMismatch != null) {
-            return typeMismatch;
-        }
+        return typeMismatch != null ? typeMismatch
+                : typedLeaf(normalizedOperator, field, value, operands, whenTrue, nullable);
+    }
+
+    /** A comparison whose literal has a type the field can hold. */
+    private Map<String, Object> typedLeaf(
+            String normalizedOperator, String field, Object value, List<Operand> operands,
+            boolean whenTrue, boolean nullable) {
         if ("in".equals(normalizedOperator) && value instanceof List<?> values) {
             List<?> members = typedMembers(field, values, operands);
             if (members.isEmpty()) {
                 // No element has the field's type, so CEL's `in` is false wherever the field is
-                // present.
-                return whenTrue ? Queries.matchNone() : wherePresent;
+                // present, and a null attribute is a value it is false for too.
+                return whenTrue ? Queries.matchNone()
+                        : nullable ? Queries.matchAll() : Queries.exists(field);
             }
             if (members.stream().anyMatch(Objects::isNull)) {
                 return nullAwareMembershipQuery(field, members, whenTrue, nullable);

@@ -103,18 +103,30 @@ final class PlanWalker {
         return leaf.operatorOrDefault("eq").apply(field, polarity.holds());
     }
 
+    /**
+     * What an operator that evaluates every operand answers before its own translation: a ternary
+     * operand hoists above it, and literal operands fold. {@code null} when neither applies.
+     */
+    private Map<String, Object> strictExpression(Expression expression, Scope scope, Polarity polarity) {
+        List<Operand> operands = expression.getOperandsList();
+        for (int i = 0; i < operands.size(); i++) {
+            if (isExpression(operands.get(i), "if")) {
+                return hoistedTernary(expression, i, scope, polarity);
+            }
+        }
+        return operands.stream().allMatch(PlanWalker::isLiteral)
+                ? Constants.comparison(expression.getOperator(), operands, polarity)
+                : null;
+    }
+
     Map<String, Object> expression(Expression expression, Scope scope, Polarity polarity) {
         String operator = expression.getOperator();
         List<Operand> operands = expression.getOperandsList();
 
         if (!LAZY_OPERATORS.contains(operator)) {
-            for (int i = 0; i < operands.size(); i++) {
-                if (isExpression(operands.get(i), "if")) {
-                    return hoistedTernary(expression, i, scope, polarity);
-                }
-            }
-            if (operands.stream().allMatch(PlanWalker::isLiteral)) {
-                return Constants.comparison(operator, operands, polarity);
+            Map<String, Object> strict = strictExpression(expression, scope, polarity);
+            if (strict != null) {
+                return strict;
             }
         }
         return switch (operator) {
