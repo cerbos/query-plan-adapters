@@ -61,119 +61,177 @@ final class RegexTranslator {
     }
 
     private static String validateAndEscapeLuceneRegexBody(String pattern) {
-        StringBuilder translated = new StringBuilder(pattern.length());
+        Body body = new Body(pattern);
         boolean escaped = false;
         boolean inCharacterClass = false;
-        int depth = 0;
-        // Go's repeatIsValid divides RE2's budget by each enclosing count, so a pattern is valid
-        // when the counts along every nesting path multiply to at most MAX_REPEAT. These track
-        // the most copies any atom of the current group makes, and the copies of the last atom.
-        Deque<Integer> enclosingCopies = new ArrayDeque<>();
-        int groupCopies = 1;
-        int atomCopies = 1;
-        // The current group's copies before its last atom when that atom is a group, else -1: a
-        // {0} after the group copies nothing, and Go's repeatIsValid stops there.
-        int copiesBeforeLastGroup = -1;
-        // What the last token was, so a repetition with nothing to repeat, a repetition of a
-        // repetition and an empty alternative are refused: RE2 rejects the first two and Lucene
-        // reads all three differently from RE2.
-        Token last = Token.NONE;
         for (int index = 0; index < pattern.length(); index++) {
             char current = pattern.charAt(index);
             if (escaped) {
                 if (Character.isLetterOrDigit(current)) {
                     throw unsupportedRegexSyntax(pattern, index - 1);
                 }
-                translated.append('\\').append(current);
+                body.atom("\\" + current);
                 escaped = false;
-                last = Token.ATOM;
-                atomCopies = 1;
-                copiesBeforeLastGroup = -1;
-                continue;
-            }
-            if (current == '\\') {
+            } else if (current == '\\') {
                 escaped = true;
-                continue;
-            }
-            if (current == '[') {
-                if (inCharacterClass) {
+            } else if (current == '[' || current == ']') {
+                if (inCharacterClass == (current == '[')) {
                     throw unsupportedRegexSyntax(pattern, index);
                 }
-                inCharacterClass = true;
-                translated.append(current);
-                continue;
+                inCharacterClass = current == '[';
+                body.classBracket(current);
+            } else if (inCharacterClass) {
+                body.translated.append(quoted(current));
+            } else {
+                index = body.token(current, index);
             }
-            if (current == ']') {
-                if (!inCharacterClass) {
-                    throw unsupportedRegexSyntax(pattern, index);
-                }
-                inCharacterClass = false;
-                translated.append(current);
+        }
+        if (escaped || inCharacterClass || body.depth != 0) {
+            throw unsupportedRegexSyntax(pattern, pattern.length());
+        }
+        return body.translated.toString();
+    }
+
+    /** Lucene reads {@code "..."} as a quoted string, so a literal quote is escaped. */
+    private static String quoted(char character) {
+        return character == '"' ? "\\\"" : String.valueOf(character);
+    }
+
+    /**
+     * A pattern body as it is read outside character classes. Go's repeatIsValid divides RE2's
+     * budget by each enclosing count, so a pattern is valid when the counts along every nesting
+     * path multiply to at most {@link #MAX_REPEAT}.
+     */
+    private static final class Body {
+        private final String pattern;
+        private final StringBuilder translated;
+        private final Deque<Integer> enclosingCopies = new ArrayDeque<>();
+        private int depth;
+        /** The most copies any atom of the current group makes. */
+        private int groupCopies = 1;
+        /** The copies of the last atom. */
+        private int atomCopies = 1;
+        /**
+         * The current group's copies before its last atom when that atom is a group, else -1: a
+         * {0} after the group copies nothing, and Go's repeatIsValid stops there.
+         */
+        private int copiesBeforeLastGroup = -1;
+        /**
+         * What the last token was, so a repetition with nothing to repeat, a repetition of a
+         * repetition and an empty alternative are refused: RE2 rejects the first two and Lucene
+         * reads all three differently from RE2.
+         */
+        private Token last = Token.NONE;
+
+        Body(String pattern) {
+            this.pattern = pattern;
+            this.translated = new StringBuilder(pattern.length());
+        }
+
+        void atom(String lucene) {
+            translated.append(lucene);
+            last = Token.ATOM;
+            endRepeatable();
+        }
+
+        /** After anything but a repetition operator, the next one repeats a fresh atom. */
+        private void endRepeatable() {
+            atomCopies = 1;
+            copiesBeforeLastGroup = -1;
+        }
+
+        void classBracket(char bracket) {
+            translated.append(bracket);
+            if (bracket == ']') {
                 last = Token.ATOM;
-                atomCopies = 1;
-                copiesBeforeLastGroup = -1;
-                continue;
+                endRepeatable();
             }
-            if (inCharacterClass) {
-                translated.append(current == '"' ? "\\\"" : String.valueOf(current));
-                continue;
+        }
+
+        /** Reads the token at {@code index} and returns the index of its last character. */
+        int token(char current, int index) {
+            switch (current) {
+                case '^', '$', '.' -> throw unsupportedRegexSyntax(pattern, index);
+                case '(' -> openGroup(index);
+                case ')' -> closeGroup(index);
+                case '|' -> alternation(index);
+                case '{' -> {
+                    return interval(index);
+                }
+                case '*', '+' -> {
+                    last = repetition(last, pattern, index);
+                    translated.append(current);
+                }
+                case '?' -> {
+                    last = last == Token.REPETITION ? Token.LAZY : repetition(last, pattern, index);
+                    translated.append(current);
+                }
+                default -> atom(quoted(current));
             }
-            if (current == '^' || current == '$' || current == '.') {
+            return index;
+        }
+
+        private void openGroup(int index) {
+            if (index + 1 < pattern.length() && pattern.charAt(index + 1) == '?') {
                 throw unsupportedRegexSyntax(pattern, index);
             }
-            if (current == '(') {
-                if (index + 1 < pattern.length() && pattern.charAt(index + 1) == '?') {
-                    throw unsupportedRegexSyntax(pattern, index);
-                }
-                depth++;
-                enclosingCopies.push(groupCopies);
-                groupCopies = 1;
-                last = Token.NONE;
-            } else if (current == ')') {
-                if (depth == 0 || last == Token.NONE) {
-                    throw unsupportedRegexSyntax(pattern, index);
-                }
-                depth--;
-                last = Token.ATOM;
-                atomCopies = groupCopies;
-                copiesBeforeLastGroup = enclosingCopies.pop();
-                groupCopies = Math.max(copiesBeforeLastGroup, groupCopies);
-                translated.append(current);
-                continue;
-            } else if (current == '|' && depth == 0) {
+            depth++;
+            enclosingCopies.push(groupCopies);
+            groupCopies = 1;
+            last = Token.NONE;
+            translated.append('(');
+            endRepeatable();
+        }
+
+        private void closeGroup(int index) {
+            if (depth == 0 || last == Token.NONE) {
+                throw unsupportedRegexSyntax(pattern, index);
+            }
+            depth--;
+            last = Token.ATOM;
+            atomCopies = groupCopies;
+            copiesBeforeLastGroup = enclosingCopies.pop();
+            groupCopies = Math.max(copiesBeforeLastGroup, groupCopies);
+            translated.append(')');
+        }
+
+        private void alternation(int index) {
+            if (depth == 0) {
                 throw unsupported("matches regex has a top-level alternation at index " + index
                         + ": RE2 reads ^a|b$ as two separately anchored alternatives, while "
                         + "Lucene matches the whole field against a|b, so the alternation must "
                         + "be parenthesised as ^(a|b)$: " + pattern);
-            } else if (current == '|') {
-                if (last == Token.NONE) {
-                    throw emptyAlternative(pattern, index);
+            }
+            if (last == Token.NONE) {
+                throw emptyAlternative(pattern, index);
+            }
+            last = Token.NONE;
+            translated.append('|');
+            endRepeatable();
+        }
+
+        /** A {@code {n}}, {@code {n,}} or {@code {n,m}} repetition opening at {@code index}. */
+        private int interval(int index) {
+            int close = intervalEnd(pattern, index);
+            if (close < 0) {
+                throw unsupported("matches regex has a brace at index " + index
+                        + " that does not begin a {n}, {n,} or {n,m} repetition, which "
+                        + "Lucene rejects at query time: " + pattern);
+            }
+            last = repetition(last, pattern, index);
+            String interval = pattern.substring(index + 1, close);
+            // RE2 reads a count as Go's regexp/syntax parseInt does, without a leading zero.
+            if (!interval.matches("(0|[1-9][0-9]*)(,(0|[1-9][0-9]*)?)?")) {
+                throw unsupported("matches regex has a brace at index " + index
+                        + " whose count has a leading zero, which RE2 reads as literal text"
+                        + " and Lucene as a repetition: " + pattern);
+            }
+            if (interval.equals("0") || interval.equals("0,0")) {
+                if (copiesBeforeLastGroup >= 0) {
+                    groupCopies = copiesBeforeLastGroup;
                 }
-                last = Token.NONE;
-            } else if (current == '{') {
-                int close = intervalEnd(pattern, index);
-                if (close < 0) {
-                    throw unsupported("matches regex has a brace at index " + index
-                            + " that does not begin a {n}, {n,} or {n,m} repetition, which "
-                            + "Lucene rejects at query time: " + pattern);
-                }
-                last = repetition(last, pattern, index);
-                String interval = pattern.substring(index + 1, close);
-                // RE2 reads a count as Go's regexp/syntax parseInt does, without a leading zero.
-                if (!interval.matches("(0|[1-9][0-9]*)(,(0|[1-9][0-9]*)?)?")) {
-                    throw unsupported("matches regex has a brace at index " + index
-                            + " whose count has a leading zero, which RE2 reads as literal text"
-                            + " and Lucene as a repetition: " + pattern);
-                }
-                if (interval.equals("0") || interval.equals("0,0")) {
-                    if (copiesBeforeLastGroup >= 0) {
-                        groupCopies = copiesBeforeLastGroup;
-                    }
-                    atomCopies = 0;
-                    translated.append(pattern, index, close + 1);
-                    index = close;
-                    continue;
-                }
+                atomCopies = 0;
+            } else {
                 atomCopies = atomCopies * repeatCount(interval);
                 if (atomCopies > MAX_REPEAT) {
                     throw unsupported("matches regex has a repetition at index " + index
@@ -182,31 +240,10 @@ final class RegexTranslator {
                             + " would accept it: " + pattern);
                 }
                 groupCopies = Math.max(groupCopies, atomCopies);
-                translated.append(pattern, index, close + 1);
-                index = close;
-                continue;
             }
-            if (current == '*' || current == '+') {
-                last = repetition(last, pattern, index);
-            } else if (current == '?') {
-                last = last == Token.REPETITION ? Token.LAZY : repetition(last, pattern, index);
-            } else if (current != '(' && current != '|') {
-                last = Token.ATOM;
-            }
-            if (current == '"') {
-                translated.append("\\\"");
-            } else {
-                translated.append(current);
-            }
-            if (current != '*' && current != '+' && current != '?') {
-                atomCopies = 1;
-                copiesBeforeLastGroup = -1;
-            }
+            translated.append(pattern, index, close + 1);
+            return close;
         }
-        if (escaped || inCharacterClass || depth != 0) {
-            throw unsupportedRegexSyntax(pattern, pattern.length());
-        }
-        return translated.toString();
     }
 
     /**
