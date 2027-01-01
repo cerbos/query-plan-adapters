@@ -112,6 +112,15 @@ export function settleTypeMismatches(
 
   if (outcomes === undefined) return rewriteLiteralLists(expr, context);
 
+  return settleLeaf(expr, outcomes, positive);
+}
+
+/** The constant or presence test that decides the rows as a leaf with `outcomes` does. */
+function settleLeaf(
+  expr: OperatorOperand,
+  outcomes: Outcomes,
+  positive: boolean
+): PlanExpressionOperand {
   // Definite once every column is present, and an error otherwise: the presence tests carry the
   // error as SQL UNKNOWN, which decides the row as CEL's error does under either polarity.
   if (outcomes.missing !== undefined && outcomes.true !== outcomes.false) {
@@ -815,150 +824,173 @@ function leafOutcomes(
 ): Outcomes | undefined {
   const { operator, operands } = expr;
 
-  // A pattern RE2 rejects fails on every row it is evaluated for.
-  if (operator === "matches" && operands.length === 2) {
-    const pattern = operands[1]!;
-
-    if (isValueOperand(pattern) && isString(pattern.value) && isInvalidPattern(pattern.value)) {
-      return { error: true };
-    }
-  }
-
   // A list where a boolean is required: CEL's logical operators raise a no-overload error on it,
   // and a condition that is not a boolean denies.
   if (LIST_OPERATORS.has(operator)) return { error: true };
 
   // A ternary whose condition is not a boolean selects neither branch.
-  if (operator === "if" && operands.length === 3 && isNonBooleanField(operands[0]!, context)) {
+  if (operator === "if") {
+    return operands.length === 3 && isNonBooleanField(operands[0]!, context)
+      ? { error: true }
+      : undefined;
+  }
+
+  if (HIERARCHY_OPERATORS.has(operator)) return hierarchyOutcomes(operands, context);
+
+  if (operands.length !== 2) return undefined;
+  const [left, right] = pair(operands);
+
+  if (COMPARISON_OPERATORS.has(operator)) return comparisonOutcomes(operator, left, right, context);
+
+  if (STRING_OPERATORS.has(operator)) return stringOutcomes(operator, left, right, context);
+
+  if (operator === "in") return membershipOutcomes(left, right, context);
+
+  if (operator === "hasIntersection") return intersectionOutcomes(left, right, context);
+
+  return undefined;
+}
+
+function comparisonOutcomes(
+  operator: string,
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+  context: TranslationContext
+): Outcomes | undefined {
+  if (alwaysErrors(left, context) || alwaysErrors(right, context)) return { error: true };
+
+  // NaN equals nothing and orders against nothing — not even a string, on the current PDP.
+  const nan = [left, right].find((o) => isValueOperand(o) && Number.isNaN(o.value));
+
+  if (nan !== undefined) {
+    const other = nan === left ? right : left;
+
+    if (!isNamedOperand(other) && !isValueOperand(other)) return undefined;
+
+    return definite(operator === "ne", [other], context);
+  }
+
+  const nullComparison = omittedNullComparison(operator, left, right, context);
+
+  if (nullComparison !== undefined) return nullComparison;
+
+  if ([left, right].some((o) => isOperatorOperand(o) && o.operator === "size")) return undefined;
+
+  // Across two types CEL orders nothing, and its heterogeneous equality answers false.
+  const mismatched = (): Outcomes =>
+    ORDERING_OPERATORS.has(operator)
+      ? { error: true }
+      : definite(operator !== "eq", [left, right], context);
+
+  // A bare date-time column is the RFC 3339 STRING the application sends, never a timestamp.
+  if (comparesRawTemporalWithTimestamp(left, right, context)) return mismatched();
+
+  const listComparison = listAgainstScalar(operator, left, right, context);
+
+  if (listComparison !== undefined) return listComparison;
+
+  const leftType = operandType(left, context)?.type;
+  const rightType = operandType(right, context)?.type;
+  const comparable =
+    leftType === undefined ||
+    rightType === undefined ||
+    leftType === rightType ||
+    leftType === "null" ||
+    rightType === "null";
+
+  return comparable ? undefined : mismatched();
+}
+
+/** A string operator over an operand of another type, or a pattern RE2 rejects: an error. */
+function stringOutcomes(
+  operator: string,
+  receiver: PlanExpressionOperand,
+  needle: PlanExpressionOperand,
+  context: TranslationContext
+): Outcomes | undefined {
+  if (
+    operator === "matches" &&
+    isValueOperand(needle) &&
+    isString(needle.value) &&
+    isInvalidPattern(needle.value)
+  ) {
     return { error: true };
   }
 
-  if (COMPARISON_OPERATORS.has(operator) && operands.length === 2) {
-    const [left, right] = pair(operands);
+  const mistyped = [receiver, needle].some((operand) => {
+    const type = operandType(operand, context)?.type;
 
-    if (alwaysErrors(left, context) || alwaysErrors(right, context)) return { error: true };
+    return type !== undefined && type !== "string" && type !== "null";
+  });
 
-    // NaN equals nothing and orders against nothing — not even a string, on the current PDP.
-    const nan = [left, right].find((o) => isValueOperand(o) && Number.isNaN(o.value));
+  return mistyped ? { error: true } : undefined;
+}
 
-    if (nan !== undefined) {
-      const other = nan === left ? right : left;
+/** hierarchy() parses a string; any other scalar is a no-overload error. */
+function hierarchyOutcomes(
+  operands: PlanExpressionOperand[],
+  context: TranslationContext
+): Outcomes | undefined {
+  const mistyped = operands.some((operand) => {
+    if (!isOperatorOperand(operand) || operand.operator !== "hierarchy") return false;
+    const [subject] = operand.operands;
+    const type = subject && scalarFieldType(subject, context);
 
-      if (!isNamedOperand(other) && !isValueOperand(other)) return undefined;
+    return type === "number" || type === "boolean";
+  });
 
-      return definite(operator === "ne", [other], context);
-    }
+  return mistyped ? { error: true } : undefined;
+}
 
-    const nullComparison = omittedNullComparison(operator, left, right, context);
-
-    if (nullComparison !== undefined) return nullComparison;
-
-    if ([left, right].some((o) => isOperatorOperand(o) && o.operator === "size")) return undefined;
-
-    // A bare date-time column is the RFC 3339 STRING the application sends, and a string never
-    // orders against a timestamp: no overload, so an error on every row. Equality across the two
-    // types is heterogeneous, and false.
-    if (comparesRawTemporalWithTimestamp(left, right, context)) {
-      return ORDERING_OPERATORS.has(operator)
-        ? { error: true }
-        : definite(operator !== "eq", [left, right], context);
-    }
-
-    const listComparison = listAgainstScalar(operator, left, right, context);
-
-    if (listComparison !== undefined) return listComparison;
-
-    const leftType = operandType(left, context);
-    const rightType = operandType(right, context);
-
-    if (
-      leftType === undefined ||
-      rightType === undefined ||
-      leftType.type === rightType.type ||
-      leftType.type === "null" ||
-      rightType.type === "null"
-    ) {
-      return undefined;
-    }
-
-    if (ORDERING_OPERATORS.has(operator)) return { error: true };
-
-    return definite(operator !== "eq", [left, right], context);
+function membershipOutcomes(
+  member: PlanExpressionOperand,
+  collection: PlanExpressionOperand,
+  context: TranslationContext
+): Outcomes | undefined {
+  // `in` reads a list or a map: a scalar container is a no-overload error.
+  if (
+    (isNamedOperand(collection) && operandType(collection, context) !== undefined) ||
+    alwaysErrors(member, context)
+  ) {
+    return { error: true };
   }
 
-  if (STRING_OPERATORS.has(operator) && operands.length === 2) {
-    const mistyped = operands.some((operand) => {
-      const type = operandType(operand, context)?.type;
+  // A literal member against a mapped list whose elements can never equal it.
+  const memberType = literalType(member);
+  const list = collectionElementType(collection, context);
 
-      return type !== undefined && type !== "string" && type !== "null";
-    });
-
-    return mistyped ? { error: true } : undefined;
+  if (memberType !== undefined && memberType !== "null" && list !== undefined) {
+    return memberType === list.type ? undefined : { false: true, error: list.mayBeMissing };
   }
 
-  if (HIERARCHY_OPERATORS.has(operator)) {
-    // hierarchy() parses a string; any other scalar is a no-overload error.
-    const mistyped = operands.some((operand) => {
-      if (!isOperatorOperand(operand) || operand.operator !== "hierarchy") return false;
-      const [subject] = operand.operands;
-      const type = subject && scalarFieldType(subject, context);
+  // A field member against a literal list none of whose elements it can equal.
+  const field = operandType(member, context);
+  const elements = literalElements(collection);
 
-      return type === "number" || type === "boolean";
-    });
+  return field !== undefined && elements?.every((element) => isMismatch(field.type, element))
+    ? definite(false, [member], context)
+    : undefined;
+}
 
-    return mistyped ? { error: true } : undefined;
-  }
+function intersectionOutcomes(
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+  context: TranslationContext
+): Outcomes | undefined {
+  // hasIntersection reads two lists: a scalar or a map on either side is a no-overload error.
+  if ([left, right].some((operand) => isNotList(operand, context))) return { error: true };
 
-  if (operator === "in" && operands.length === 2) {
-    const [member, collection] = pair(operands);
+  for (const [list, literal] of [
+    [left, right],
+    [right, left],
+  ] as const) {
+    const elementType = collectionElementType(list, context);
+    const elements = literalElements(literal);
 
-    // `in` reads a list or a map: a scalar container is a no-overload error.
-    if (
-      (isNamedOperand(collection) && operandType(collection, context) !== undefined) ||
-      alwaysErrors(member, context)
-    ) {
-      return { error: true };
-    }
-
-    // A literal member against a mapped list whose elements can never equal it.
-    const memberType = literalType(member);
-    const list = collectionElementType(collection, context);
-
-    if (memberType !== undefined && memberType !== "null" && list !== undefined) {
-      return memberType === list.type ? undefined : { false: true, error: list.mayBeMissing };
-    }
-
-    // A field member against a literal list none of whose elements it can equal.
-    const field = operandType(member, context);
-    const elements = literalElements(collection);
-
-    if (field !== undefined && elements !== undefined) {
-      return elements.every((element) => isMismatch(field.type, element))
-        ? definite(false, [member], context)
+    if (elementType !== undefined && elements !== undefined) {
+      return elements.every((element) => isMismatch(elementType.type, element))
+        ? { false: true, error: elementType.mayBeMissing }
         : undefined;
-    }
-
-    return undefined;
-  }
-
-  if (operator === "hasIntersection" && operands.length === 2) {
-    const [left, right] = pair(operands);
-
-    // hasIntersection reads two lists: a scalar or a map on either side is a no-overload error.
-    if ([left, right].some((operand) => isNotList(operand, context))) return { error: true };
-
-    for (const [list, literal] of [
-      [left, right],
-      [right, left],
-    ] as const) {
-      const elementType = collectionElementType(list, context);
-      const elements = literalElements(literal);
-
-      if (elementType !== undefined && elements !== undefined) {
-        return elements.every((element) => isMismatch(elementType.type, element))
-          ? { false: true, error: elementType.mayBeMissing }
-          : undefined;
-      }
     }
   }
 
