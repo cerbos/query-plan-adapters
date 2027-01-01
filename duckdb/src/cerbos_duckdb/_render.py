@@ -3,6 +3,7 @@
 
 """Spells the expression tree as DuckDB SQL with ``?`` placeholders."""
 
+from collections.abc import Callable
 from dataclasses import fields
 from typing import Any
 
@@ -91,66 +92,60 @@ class Renderer:
         self.lambdas: set[str] = set()
 
     def render(self, e: Expr) -> str:
-        if isinstance(e, Col):
-            if e.qualifier in self.lambdas:
-                head = e.qualifier if e.path[0] == "v" else e.qualifier + "_o"
-                col = ".".join(quote(p) for p in (head, *e.path[1:]))
-            else:
-                col = ".".join(quote(p) for p in (e.qualifier, *e.path))
-            # Instants compare as epoch microseconds: a TIMESTAMP column then reads as UTC, not in
-            # the session's TimeZone, and a DATE column as its midnight UTC.
-            return f"epoch_us({col})" if e.type == ValueType.TIMESTAMP else col
-        if isinstance(e, Lit):
-            return self.bind(e.v)
-        if isinstance(e, BoolConst):
-            return "TRUE" if e.v else "FALSE"
-        if isinstance(e, Cmp):
-            e = on_microsecond_grid(e)
-            l, r = self.collated_pair(e.l, e.r)
-            return f"({l} {_CMP[e.op]} {r})"
-        if isinstance(e, Arith):
-            return f"({self.render(e.l)} {_ARITH[e.op]} {self.render(e.r)})"
-        if isinstance(e, Concat):
-            return f"({self.render(e.l)} || {self.render(e.r)})"
-        if isinstance(e, Logic):
-            sep = " AND " if e.is_and else " OR "
-            return "(" + sep.join(self.render(x) for x in e.xs) + ")"
-        if isinstance(e, Not):
-            return f"(NOT {self.render(e.x)})"
-        if isinstance(e, IsNull):
-            return f"({self.render(e.x)} {'IS NOT NULL' if e.negate else 'IS NULL'})"
-        if isinstance(e, TruthTest):
-            return f"({self.render(e.x)} {_TRUTH[e.want]})"
-        if isinstance(e, StrMatch):
-            receiver, needle = self.collated_pair(e.receiver, e.needle)
-            return f"{e.anchor.value}({receiver}, {needle})"
-        if isinstance(e, Regex):
-            return f"regexp_matches({self.collated(e.x)}, {self.render(e.pattern)})"
-        if isinstance(e, NotDistinct):
-            l, r = self.collated_pair(e.l, e.r)
-            return f"({l} IS NOT DISTINCT FROM {r})"
-        if isinstance(e, InList):
-            text = any(_is_text(v) for v in e.vs) or _is_text(e.x)
-            x = self.collated(e.x) if text else self.render(e.x)
-            return f"({x} IN ({', '.join(self.render(v) for v in e.vs)}))"
-        if isinstance(e, Case):
-            parts = ["CASE"]
-            for cond, then in e.whens:
-                parts.append(f"WHEN {self.render(cond)} THEN {self.render(then)}")
-            if e.else_ is not None:
-                parts.append(f"ELSE {self.render(e.else_)}")
-            return "(" + " ".join(parts) + " END)"
-        if isinstance(e, Call):
-            if e.name not in _FUNCTIONS:
-                raise Unsupported(f'cannot render function "{e.name}"')
-            return f"{e.name}({', '.join(self.render(a) for a in e.args)})"
-        if isinstance(e, Cast):
-            if e.to not in _CAST_TYPES:
-                raise Unsupported(f'cannot render cast to "{e.to}"')
-            return f"{'TRY_CAST' if e.try_ else 'CAST'}({self.render(e.x)} AS {e.to})"
-        if isinstance(e, Subquery):
-            return self.subquery(e)
-        raise Unsupported(f"cannot render expression of type {type(e).__name__}")
+        method = _RENDER.get(type(e))
+        if method is None:
+            raise Unsupported(f"cannot render expression of type {type(e).__name__}")
+        return method(self, e)
+
+    def col(self, e: Col) -> str:
+        if e.qualifier in self.lambdas:
+            head = e.qualifier if e.path[0] == "v" else e.qualifier + "_o"
+            col = ".".join(quote(p) for p in (head, *e.path[1:]))
+        else:
+            col = ".".join(quote(p) for p in (e.qualifier, *e.path))
+        # Instants compare as epoch microseconds: a TIMESTAMP column then reads as UTC, not in
+        # the session's TimeZone, and a DATE column as its midnight UTC.
+        return f"epoch_us({col})" if e.type == ValueType.TIMESTAMP else col
+
+    def cmp(self, e: Cmp) -> str:
+        e = on_microsecond_grid(e)
+        l, r = self.collated_pair(e.l, e.r)
+        return f"({l} {_CMP[e.op]} {r})"
+
+    def logic(self, e: Logic) -> str:
+        sep = " AND " if e.is_and else " OR "
+        return "(" + sep.join(self.render(x) for x in e.xs) + ")"
+
+    def str_match(self, e: StrMatch) -> str:
+        receiver, needle = self.collated_pair(e.receiver, e.needle)
+        return f"{e.anchor.value}({receiver}, {needle})"
+
+    def not_distinct(self, e: NotDistinct) -> str:
+        l, r = self.collated_pair(e.l, e.r)
+        return f"({l} IS NOT DISTINCT FROM {r})"
+
+    def in_list(self, e: InList) -> str:
+        text = any(_is_text(v) for v in e.vs) or _is_text(e.x)
+        x = self.collated(e.x) if text else self.render(e.x)
+        return f"({x} IN ({', '.join(self.render(v) for v in e.vs)}))"
+
+    def case(self, e: Case) -> str:
+        parts = ["CASE"]
+        for cond, then in e.whens:
+            parts.append(f"WHEN {self.render(cond)} THEN {self.render(then)}")
+        if e.else_ is not None:
+            parts.append(f"ELSE {self.render(e.else_)}")
+        return "(" + " ".join(parts) + " END)"
+
+    def call(self, e: Call) -> str:
+        if e.name not in _FUNCTIONS:
+            raise Unsupported(f'cannot render function "{e.name}"')
+        return f"{e.name}({', '.join(self.render(a) for a in e.args)})"
+
+    def cast(self, e: Cast) -> str:
+        if e.to not in _CAST_TYPES:
+            raise Unsupported(f'cannot render cast to "{e.to}"')
+        return f"{'TRY_CAST' if e.try_ else 'CAST'}({self.render(e.x)} AS {e.to})"
 
     def bind(self, v: Any) -> str:
         if v is None:
@@ -231,6 +226,30 @@ class Renderer:
         select = self.render(s.select)
         self.lambdas.discard(item.alias)
         return f"(list_transform({kept}, lambda {quote(item.alias)}, {quote(item.alias + '_o')}: {select})[1])"
+
+
+_RENDER: dict[type, Callable[[Renderer, Any], str]] = {
+    Col: Renderer.col,
+    Lit: lambda r, e: r.bind(e.v),
+    BoolConst: lambda r, e: "TRUE" if e.v else "FALSE",
+    Cmp: Renderer.cmp,
+    Arith: lambda r, e: f"({r.render(e.l)} {_ARITH[e.op]} {r.render(e.r)})",
+    Concat: lambda r, e: f"({r.render(e.l)} || {r.render(e.r)})",
+    Logic: Renderer.logic,
+    Not: lambda r, e: f"(NOT {r.render(e.x)})",
+    IsNull: lambda r, e: (
+        f"({r.render(e.x)} {'IS NOT NULL' if e.negate else 'IS NULL'})"
+    ),
+    TruthTest: lambda r, e: f"({r.render(e.x)} {_TRUTH[e.want]})",
+    StrMatch: Renderer.str_match,
+    Regex: lambda r, e: f"regexp_matches({r.collated(e.x)}, {r.render(e.pattern)})",
+    NotDistinct: Renderer.not_distinct,
+    InList: Renderer.in_list,
+    Case: Renderer.case,
+    Call: Renderer.call,
+    Cast: Renderer.cast,
+    Subquery: Renderer.subquery,
+}
 
 
 def _lambda_form(s: Subquery) -> bool:

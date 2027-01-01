@@ -4,6 +4,7 @@
 """Operand values: plan constants, symbolic values the translator folds, and their lowering."""
 
 import math
+import operator
 import re
 import time
 from dataclasses import dataclass
@@ -183,46 +184,49 @@ def is_constant(v: Any) -> bool:
 # -- scalar kinds ------------------------------------------------------------------------------
 
 
+_CONSTANT_KIND = {
+    bool: "bool",
+    str: "string",
+    float: "number",
+    list: "list",
+    dict: "map",
+}
+_COLUMN_KIND = {
+    ValueType.STRING: "string",
+    ValueType.BOOL: "bool",
+    ValueType.NUMBER: "number",
+    ValueType.FLOAT: "number",
+}
+
+
 def scalar_kind(v: Any) -> str:
-    if isinstance(v, bool):
-        return "bool"
-    if isinstance(v, str):
-        return "string"
-    if isinstance(v, float):
-        return "number"
-    if isinstance(v, list):
-        return "list"
-    if isinstance(v, dict):
-        return "map"
-    if isinstance(v, Subquery):
-        return scalar_kind(v.select) if v.kind == SubqueryKind.SCALAR else ""
-    if isinstance(v, PositionalElement):
-        return scalar_kind(v.element)
-    if isinstance(v, Col):
-        return {
-            ValueType.STRING: "string",
-            ValueType.BOOL: "bool",
-            ValueType.NUMBER: "number",
-            ValueType.FLOAT: "number",
-        }.get(v.type, "")
-    if isinstance(v, Lit):
-        return scalar_kind(v.v)
-    if isinstance(v, Concat):
-        return "string"
-    if isinstance(v, Cast):
-        return _CAST_KIND.get(v.to, "")
-    if isinstance(v, Arith):
-        if scalar_kind(v.l) == "number" or scalar_kind(v.r) == "number":
-            return "number"
-        return ""
-    if isinstance(v, Case):
-        kinds = case_arm_kinds(v)
-        if kinds is not None and len(kinds) == 1:
-            return next(iter(kinds))
-    return ""
+    if type(v) in _CONSTANT_KIND:
+        return _CONSTANT_KIND[type(v)]
+    kind = _EXPR_KIND.get(type(v))
+    return kind(v) if kind is not None else ""
+
+
+def _arith_kind(v: Arith) -> str:
+    kinds = (scalar_kind(v.l), scalar_kind(v.r))
+    return "number" if "number" in kinds else ""
+
+
+def _case_kind(v: Case) -> str:
+    kinds = case_arm_kinds(v)
+    return next(iter(kinds)) if kinds is not None and len(kinds) == 1 else ""
 
 
 _CAST_KIND = {"DOUBLE": "number", "BIGINT": "number", "HUGEINT": "number"}
+_EXPR_KIND: dict[type, Any] = {
+    Subquery: lambda v: scalar_kind(v.select) if v.kind == SubqueryKind.SCALAR else "",
+    PositionalElement: lambda v: scalar_kind(v.element),
+    Col: lambda v: _COLUMN_KIND.get(v.type, ""),
+    Lit: lambda v: scalar_kind(v.v),
+    Concat: lambda v: "string",
+    Cast: lambda v: _CAST_KIND.get(v.to, ""),
+    Arith: _arith_kind,
+    Case: _case_kind,
+}
 
 
 def case_arm_kinds(c: Case) -> set[str] | None:
@@ -366,19 +370,19 @@ def fold_ieee(c: IEEEConst, f) -> Any:
     raise Unsupported(_ERR_UNKNOWN_ZERO_SIGN)
 
 
+_FOLD = {
+    ArithOp.ADD: operator.add,
+    ArithOp.SUB: operator.sub,
+    ArithOp.MULT: operator.mul,
+}
+
+
 def apply_ieee(op: ArithOp, l: float, r: float) -> float:
+    fold = ieee_div if op == ArithOp.DIV else _FOLD.get(op)
     try:
-        if op == ArithOp.ADD:
-            return l + r
-        if op == ArithOp.SUB:
-            return l - r
-        if op == ArithOp.MULT:
-            return l * r
-        if op == ArithOp.DIV:
-            return ieee_div(l, r)
+        return fold(l, r) if fold is not None else math.nan
     except (OverflowError, ValueError):
         return math.nan
-    return math.nan
 
 
 def ieee_div(l: float, r: float) -> float:
@@ -390,12 +394,8 @@ def ieee_div(l: float, r: float) -> float:
 
 
 def fold_arithmetic(op: ArithOp, l: float, r: float) -> float | None:
-    if op == ArithOp.ADD:
-        return l + r
-    if op == ArithOp.SUB:
-        return l - r
-    if op == ArithOp.MULT:
-        return l * r
+    if op in _FOLD:
+        return _FOLD[op](l, r)
     if op == ArithOp.MOD:
         if l != math.trunc(l) or r != math.trunc(r):
             raise Unsupported(f"modulus requires integer operands, got {l} % {r}")
@@ -408,13 +408,7 @@ def fold_arithmetic(op: ArithOp, l: float, r: float) -> float | None:
 
 def float_div(l: Any, r: Any) -> Any:
     if is_float(l) and is_float(r):
-        if r == 0:
-            if l == 0 or math.isnan(l):
-                return IEEEConst(math.nan)
-            return IEEEConst(
-                math.copysign(math.inf, math.copysign(1, l) * math.copysign(1, r))
-            )
-        return l / r
+        return IEEEConst(ieee_div(l, r)) if r == 0 else l / r
 
     numerator = as_float_expr(l)
     denominator = as_float_expr(r)
@@ -478,18 +472,18 @@ def arith_over_conditional(op: ArithOp, l: Any, r: Any) -> tuple[Any, bool]:
 # -- comparisons -------------------------------------------------------------------------------
 
 
+_ORDERED = {
+    CmpOp.EQ: operator.eq,
+    CmpOp.NE: operator.ne,
+    CmpOp.LT: operator.lt,
+    CmpOp.LE: operator.le,
+    CmpOp.GT: operator.gt,
+    CmpOp.GE: operator.ge,
+}
+
+
 def compare_ordered(op: CmpOp, l: Any, r: Any) -> bool:
-    if op == CmpOp.EQ:
-        return l == r
-    if op == CmpOp.NE:
-        return l != r
-    if op == CmpOp.LT:
-        return l < r
-    if op == CmpOp.LE:
-        return l <= r
-    if op == CmpOp.GT:
-        return l > r
-    return l >= r
+    return _ORDERED[op](l, r)
 
 
 def compare(op: CmpOp, l: Any, r: Any) -> Expr:
