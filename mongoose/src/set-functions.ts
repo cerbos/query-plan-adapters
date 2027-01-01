@@ -8,6 +8,12 @@ import type { PlanExpression, PlanExpressionOperand, Value } from "@cerbos/core"
 
 const SET_FUNCTIONS = new Set(["hasAll", "hasAny", "hasOnly", "hasExactly"]);
 
+/** `literal.hasAll(list)` is `list.hasOnly(literal)`, and the reverse. */
+const FLIPPED = new Map([
+  ["hasAll", "hasOnly"],
+  ["hasOnly", "hasAll"],
+]);
+
 const call = (operator: string, operands: PlanExpressionOperand[]): PlanExpression => ({
   operator,
   operands,
@@ -51,10 +57,7 @@ function setFunction(
   const values = firstValues ?? secondValues ?? [];
   const subset = (): PlanExpression => call("isSubset", [list, literal]);
 
-  const operator =
-    flipped && called === "hasAll" ? "hasOnly" : flipped && called === "hasOnly" ? "hasAll" : called;
-
-  switch (operator) {
+  switch (flipped ? (FLIPPED.get(called) ?? called) : called) {
     case "hasAny":
       return call("hasIntersection", [list, literal]);
     case "hasAll":

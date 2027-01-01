@@ -19,7 +19,7 @@ import {
   valueTypeOf,
 } from "./mapper";
 import { getOperandAt, isExpression, isValue, isVariable } from "./operands";
-import { isBoolean, isString, triple } from "./narrowing";
+import { isBoolean, isString, lookup, triple } from "./narrowing";
 import type { MongoValue } from "./expression";
 
 /**
@@ -68,34 +68,27 @@ export const truth = (node: PlanExpressionOperand, mapper: ScopedMapper, bound: 
 
   if (!isExpression(node)) throw new UnsupportedQueryPlanError("Invalid Cerbos expression structure");
 
-  switch (node.operator) {
-    case "and":
-      return allOf(node.operands.map((child) => truth(child, mapper, bound)));
-    case "or":
-      return anyOf(node.operands.map((child) => truth(child, mapper, bound)));
-    case "not":
-      return negate(truth(getOperandAt(node.operands, 0, "not requires an operand"), mapper, bound));
-    case "exists":
-    case "all":
-    case "exists_one":
-      return macro(node, mapper, bound);
-    case "if":
-      return ternary(node, mapper, bound);
-    case "has":
-      return presence(node, mapper, bound);
-    case "filter":
-    case "map":
-    case "except":
-    case "intersect":
-    case "list":
-    case "struct":
-      // A list or map where CEL needs a boolean is a runtime type error.
-      return null;
-    default:
-      if (LEAF_OPERATORS.has(node.operator)) return leaf(node, mapper, bound);
-      throw new UnsupportedQueryPlanError(`${node.operator} has no three-valued aggregation form`);
+  const { operator, operands } = node;
+
+  if (operator === "and" || operator === "or") {
+    const values = operands.map((child) => truth(child, mapper, bound));
+
+    return operator === "and" ? allOf(values) : anyOf(values);
   }
+
+  if (operator === "not") return negate(truth(getOperandAt(operands, 0, "not requires an operand"), mapper, bound));
+
+  // A list or map where CEL needs a boolean is a runtime type error.
+  if (NON_BOOLEAN_OPERATORS.has(operator)) return null;
+
+  const evaluate = lookup(TRUTH_OPERATORS, operator) ?? (LEAF_OPERATORS.has(operator) ? leaf : undefined);
+
+  if (!evaluate) throw new UnsupportedQueryPlanError(`${operator} has no three-valued aggregation form`);
+
+  return evaluate(node, mapper, bound);
 };
+
+const NON_BOOLEAN_OPERATORS = new Set(["filter", "map", "except", "intersect", "list", "struct"]);
 
 const allOf = (values: MongoValue[]): MongoValue =>
   withValues(values, (list) => ({
@@ -563,4 +556,12 @@ const elementMapper = (
   };
 
   return { lookup, nullableDefault, bound: [...outer.bound, variable] };
+};
+
+const TRUTH_OPERATORS: Record<string, (node: PlanExpression, mapper: ScopedMapper, bound: Bound) => MongoValue> = {
+  exists: macro,
+  all: macro,
+  exists_one: macro,
+  if: ternary,
+  has: presence,
 };
