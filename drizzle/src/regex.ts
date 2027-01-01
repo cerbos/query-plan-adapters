@@ -172,7 +172,7 @@ class Parser {
 
       if (next === undefined || next === "|" || next === ")") return nodes;
       const atom = this.atom();
-      nodes.push(this.quantified(atom));
+      nodes.push(optionalAnchor(this.quantified(atom)));
     }
   }
 
@@ -194,10 +194,6 @@ class Parser {
 
       // RE2 rejects a repeated repetition (`a**`, "invalid nested repetition operator").
       if (node.kind === "repeat") throw new InvalidPattern();
-
-      if (node.kind === "begin" || node.kind === "end") {
-        throw unsupported(this.pattern, "a repeated anchor is not read");
-      }
 
       // A trailing `?` makes the repetition lazy, which changes WHERE it matches, not WHETHER.
       if (this.peek() === "?") this.position += 1;
@@ -414,6 +410,59 @@ class Parser {
   }
 }
 
+const isAnchor = (node: Node): boolean => node.kind === "begin" || node.kind === "end";
+
+const NOTHING: Node = { kind: "group", alternatives: [[]] };
+
+/**
+ * A repeated anchor. An anchor consumes nothing, so one copy is as good as several, and a match
+ * through an optional anchor is one the pattern without it already has: `^*` is nothing at all.
+ */
+const optionalAnchor = (node: Node): Node => {
+  if (node.kind !== "repeat" || !isAnchor(node.node)) return node;
+
+  return node.min === 0 ? NOTHING : node.node;
+};
+
+/** The fewest characters a node consumes. */
+const minLength = (node: Node): number => {
+  switch (node.kind) {
+    case "begin":
+    case "end":
+      return 0;
+    case "group":
+      return Math.min(...node.alternatives.map((sequence) => sequence.reduce((sum, inner) => sum + minLength(inner), 0)));
+    case "repeat":
+      return node.min * minLength(node.node);
+    default:
+      return 1;
+  }
+};
+
+/**
+ * Whether an anchor inside the sequence can never hold: text after the end, or before the start.
+ * `$` is the end of the text, since no multi-line flag is read.
+ */
+const anchorsContradict = (nodes: Node[]): boolean =>
+  nodes.some(
+    (node, index) =>
+      (node.kind === "end" && nodes.slice(index + 1).some((after) => minLength(after) > 0)) ||
+      (node.kind === "begin" && nodes.slice(0, index).some((before) => minLength(before) > 0)),
+  );
+
+/**
+ * A pattern that is one group matches what the group's alternatives match, so an anchor inside
+ * such a group (`(^o|e$)`) is read where it would be at the top level.
+ */
+const topLevelAlternatives = (sequence: Node[]): Node[][] => {
+  const [only] = sequence;
+
+  if (sequence.length !== 1 || only?.kind !== "group") return [sequence];
+  const alternatives = only.alternatives.flatMap(topLevelAlternatives);
+
+  return alternatives.some((alternative) => alternative.some(isAnchor)) ? alternatives : [sequence];
+};
+
 /**
  * Go's `repeatIsValid`: each repetition divides the budget by its count (its maximum, or its
  * minimum when unbounded), and a count beyond what is left is invalid.
@@ -523,7 +572,9 @@ const planAlternative = (pattern: string, sequence: Node[]): RegexPlan | "never"
     nodes.pop();
   }
 
-  if (nodes.some((node) => node.kind === "begin" || node.kind === "end")) {
+  if (anchorsContradict(nodes)) return "never";
+
+  if (nodes.some(isAnchor)) {
     throw unsupported(pattern, "an anchor inside the pattern is not read");
   }
 
@@ -615,7 +666,7 @@ export const compileRegex = (pattern: string): RegexPlan[] | "error" => {
     throw error;
   }
 
-  return alternatives.flatMap((alternative) => {
+  return alternatives.flatMap(topLevelAlternatives).flatMap((alternative) => {
     const plan = planAlternative(pattern, alternative);
 
     return plan === "never" ? [] : [plan];

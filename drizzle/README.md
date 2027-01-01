@@ -465,7 +465,9 @@ with the exact string predicates above:
 - every character from a small set: `^[ab@#]+$`;
 - a prefix and a suffix around a run of `.`, which excludes a newline: `^a.*b$`.
 
-A top-level alternation (`^o|e$`) is the OR of its branches. `(?i)` folds case as RE2 does, including
+A top-level alternation (`^o|e$`) is the OR of its branches, and so is a pattern that is one group
+holding anchors (`(^o|e$)`). A repeated anchor is the anchor, or nothing when it is optional (`^*a$`
+is `a$`), and a branch with text after `$` or before `^` (`a$b`) matches nothing. `(?i)` folds case as RE2 does, including
 `k` to KELVIN SIGN and `s` to LONG S, and refuses a non-ASCII letter. A pattern RE2 rejects — a
 lookahead, `a**`, a backreference `(a)\1` — is an error in CEL, so it becomes an UNKNOWN condition. Anything else throws:
 negated classes, `\b`, flags other than a leading `(?i)`, a pattern whose literal expansion passes 256
@@ -542,7 +544,7 @@ case in the tier; planner-divergence cases are skipped, not run, and count as no
 | --- | --- |
 | core | 45 / 45 |
 | extended | 117 / 124 |
-| adversarial | 609 / 755 |
+| adversarial | 613 / 755 |
 
 Every case that runs and does not pass is refused with `UnsupportedQueryPlanError`; none returns
 wrong rows on 0.58.0. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its
