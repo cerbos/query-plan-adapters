@@ -8,6 +8,10 @@
   `FLOAT`, a constant no float reads as equals nothing, and an ordering against one throws
   `UnsupportedPlanShapeException`. Re-declare `float` fields as `FLOAT`.
 
+### Fixed
+
+- `matches()` with a lazy repetition (`^a+?$`, `^a{2}?$`) no longer returns documents whose value is shorter than the repetition allows. Lucene has no lazy repetition and read the trailing `?` as "or nothing", so `^a+?$` matched the empty string. The marker is now dropped: it never changes whether the whole value matches.
+
 ### Changed
 
 - Conditional plans now resolve string indexes and list functions in one traversal, reducing translation overhead.

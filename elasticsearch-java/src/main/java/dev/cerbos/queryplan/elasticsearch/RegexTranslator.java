@@ -163,8 +163,15 @@ final class RegexTranslator {
                     translated.append(current);
                 }
                 case '?' -> {
-                    last = last == Token.REPETITION ? Token.LAZY : repetition(last, pattern, index);
-                    translated.append(current);
+                    if (last == Token.REPETITION) {
+                        // RE2's lazy marker changes which match is preferred, never whether the
+                        // whole value matches. Lucene has no lazy repetition and would read it
+                        // as "or nothing", so `a+?` would match the empty string.
+                        last = Token.LAZY;
+                    } else {
+                        last = repetition(last, pattern, index);
+                        translated.append(current);
+                    }
                 }
                 default -> atom(quoted(current));
             }
