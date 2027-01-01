@@ -67,6 +67,7 @@ class Col(Expr):
     path: tuple[str, ...]
     explicit_null: bool = False
     type: ValueType = ValueType.DEFAULT
+    omitted: bool = False
 
 
 @dataclass(frozen=True)

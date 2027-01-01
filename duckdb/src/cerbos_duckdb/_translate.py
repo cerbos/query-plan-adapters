@@ -243,6 +243,7 @@ def _element_col(alias: str, e: Entry) -> Col:
         ("v", *e.path),
         e.null_convention == NullConvention.EXPLICIT,
         e.value_type,
+        e.null_convention == NullConvention.OMITTED,
     )
 
 
@@ -356,6 +357,7 @@ class Builder:
             entry.path,
             entry.null_convention == NullConvention.EXPLICIT,
             entry.value_type,
+            entry.null_convention == NullConvention.OMITTED,
         )
         return Subquery(SubqueryKind.SCALAR, s.from_, s.correlate, None, select)
 
@@ -1205,6 +1207,7 @@ class Builder:
             entry.path,
             entry.null_convention == NullConvention.EXPLICIT,
             entry.value_type,
+            entry.null_convention == NullConvention.OMITTED,
         )
 
     # -- list shapes ---------------------------------------------------------------------------

@@ -11,8 +11,8 @@
   `string()` of an int spells it as CEL does. `double()` over a string, and an `int()` value
   compared with a double attribute, stay refused.
 - **Breaking:** fixed over-grants. A computed value (arithmetic, `size()`, `upperAscii()`, a
-  ternary whose condition is UNKNOWN) compared with `null` matched the rows where CEL raises, and
-  is now UNKNOWN there. `%` over a double expression such as `(x + 1.0) % 2` was computed where
+  ternary whose condition is UNKNOWN or whose arm reads an omitted attribute) compared with `null`
+  matched the rows where CEL raises, and is now UNKNOWN there. `%` over a double expression such as `(x + 1.0) % 2` was computed where
   CEL has no overload, and is now refused like `%` over an attribute. `x in` a scalar read
   through a `Join` was translated as an equality where CEL has no overload, and is now UNKNOWN.
   `size()` or `upperAscii()` compared with a constant of another type went through DuckDB's

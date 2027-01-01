@@ -699,9 +699,11 @@ def _equals_null(op: CmpOp, x: Expr) -> Expr:
     if isinstance(x, Case):
         else_ = None if x.else_ is None else _equals_null(op, x.else_)
         return Case(tuple((c, _equals_null(op, t)) for c, t in x.whens), else_)
-    if isinstance(x, (Col, Lit)) or (
-        isinstance(x, Subquery) and x.kind == SubqueryKind.SCALAR
-    ):
+    scalar = isinstance(x, Subquery) and x.kind == SubqueryKind.SCALAR
+    col = x.select if scalar else x
+    if isinstance(col, Col) and col.omitted:
+        return omitted_null_comparison(op, x)
+    if isinstance(x, (Col, Lit)) or scalar:
         return IsNull(x, op == CmpOp.NE)
     # A computed value is never CEL's null: where SQL gives NULL, CEL raised.
     return when(IsNull(x, True), BoolConst(op == CmpOp.NE))
