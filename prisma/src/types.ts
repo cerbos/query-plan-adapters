@@ -71,6 +71,9 @@ export function settleTypeMismatches(
   context: TranslationContext,
   positive = true
 ): PlanExpressionOperand {
+  // A field that is not a boolean where CEL needs one is a no-overload error on every row.
+  if (isNamedOperand(expr)) return isNonBooleanField(expr, context) ? { value: !positive } : expr;
+
   if (!isOperatorOperand(expr)) return expr;
 
   switch (expr.operator) {
@@ -769,6 +772,16 @@ export function formatCelDouble(x: number): string {
 
 // -- the leaves ----------------------------------------------------------------------------------
 
+/** A field CEL cannot read as a boolean: a list, or a column declared as another scalar type. */
+function isNonBooleanField(operand: PlanExpressionOperand, context: TranslationContext): boolean {
+  if (!isNamedOperand(operand)) return false;
+
+  if (lookupMapping(context.mapper, operand.name)?.relation?.type === "many") return true;
+  const { valueType } = resolveFieldReference(operand.name, context);
+
+  return valueType !== undefined && valueType !== "boolean";
+}
+
 function leafOutcomes(
   expr: OperatorOperand,
   context: TranslationContext
@@ -787,6 +800,11 @@ function leafOutcomes(
   // A list where a boolean is required: CEL's logical operators raise a no-overload error on it,
   // and a condition that is not a boolean denies.
   if (LIST_OPERATORS.has(operator)) return { error: true };
+
+  // A ternary whose condition is not a boolean selects neither branch.
+  if (operator === "if" && operands.length === 3 && isNonBooleanField(operands[0]!, context)) {
+    return { error: true };
+  }
 
   if (COMPARISON_OPERATORS.has(operator) && operands.length === 2) {
     const [left, right] = pair(operands);

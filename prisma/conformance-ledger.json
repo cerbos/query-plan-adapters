@@ -282,10 +282,6 @@
       "status": "unsupported",
       "reason": "exists_one requires counting matching elements, which Prisma where-filters cannot express; the adapter throws instead of silently degrading to exists"
     },
-    "collection/exists/bare-number-element": {
-      "status": "unsupported",
-      "reason": "A number element in boolean position is a CEL type error that no Prisma filter keeps out under both polarities, so the exists() body is refused."
-    },
     "collection/exists/body-reads-to-one-map-key": {
       "status": "unsupported",
       "reason": "Request.resource.attr.stepParent.aOptionalString inside a lambda over request.resource.attr.tags: a Prisma relation filter reads only the fields of the element it iterates, so a column of the row or of an enclosing element would be read from the element instead."
@@ -309,10 +305,6 @@
     "collection/exists/literal-list-element-as-contains-needle": {
       "status": "unsupported",
       "reason": "The planner unrolls the exists over the literal list into one contains() per element, and the \"%_o\" needle carries LIKE metacharacters: Prisma emits LIKE without an ESCAPE clause and does not escape wildcards, and a substring, unlike a prefix, bounds no range of the column."
-    },
-    "collection/exists/negated-bare-number-element": {
-      "status": "unsupported",
-      "reason": "`!n` over a number element is a CEL no-overload error that no Prisma filter keeps out under both polarities, so the exists() body is refused."
     },
     "collection/exists/negated-nested-body-reads-outer-element": {
       "status": "unsupported",
@@ -700,10 +692,6 @@
       "status": "unsupported",
       "reason": "A number attribute as a ternary condition is a CEL type error on every row, which denies; Prisma has no filter that errors, so the adapter refuses a non-boolean field in boolean position."
     },
-    "conditional/ternary/non-boolean-condition-boolean-branches": {
-      "status": "unsupported",
-      "reason": "A number attribute as a ternary condition is a CEL type error on every row, which denies; Prisma has no filter that errors, so the adapter refuses a non-boolean field in boolean position."
-    },
     "conditional/ternary/string-match-receiver": {
       "status": "unsupported",
       "reason": "A ternary is distributed into its branches only as an operand of a comparison; as the receiver of contains() it is refused."
@@ -724,45 +712,9 @@
       "status": "unsupported",
       "reason": "Both operands carry a column: a_optional_string is compared against a concatenation of a constant with the primary key. Prisma's arithmetic solving inverts the constant off the VALUE side to reach a plain column filter, which requires the other side to be a value; a concatenation involving a second column has no Prisma filter form"
     },
-    "logic/and/non-boolean-operand-in-value": {
-      "status": "unsupported",
-      "reason": "`aString && aBool` reads a string field as a boolean: a CEL no-overload error that only a false aBool absorbs, and Prisma has no filter that answers UNKNOWN for the string operand, so a non-boolean field in boolean position is refused."
-    },
-    "logic/and/non-boolean-operand-in-value-negated": {
-      "status": "unsupported",
-      "reason": "`aString && aBool` reads a string field as a boolean, a CEL no-overload error under both polarities that no Prisma filter keeps out (a NOT over any filter selects it), so it is refused."
-    },
-    "logic/bare/list-attribute": {
-      "status": "unsupported",
-      "reason": "A list attribute in boolean position is a CEL type error, while a relation filter on its elements matches a list holding true, so it is refused."
-    },
-    "logic/bare/number-attribute": {
-      "status": "unsupported",
-      "reason": "A number attribute in boolean position is a CEL type error, which denies under negation as well, and Prisma has no filter that answers UNKNOWN for it."
-    },
-    "logic/bare/string-attribute": {
-      "status": "unsupported",
-      "reason": "A string attribute in boolean position is a CEL type error, which denies under negation as well, and Prisma has no filter that answers UNKNOWN for it."
-    },
-    "logic/not/bare-list-attribute": {
-      "status": "unsupported",
-      "reason": "`!R.attr.aBoolList` reads a list as a boolean, a CEL no-overload error under both polarities that no Prisma filter keeps out, so it is refused."
-    },
-    "logic/not/bare-number-attribute": {
-      "status": "unsupported",
-      "reason": "`!R.attr.aNumber` reads a number field as a boolean, a CEL no-overload error under both polarities that no Prisma filter keeps out (a NOT over any filter selects it), so it is refused."
-    },
-    "logic/not/bare-string-attribute": {
-      "status": "unsupported",
-      "reason": "`!R.attr.aString` reads a string field as a boolean, a CEL no-overload error under both polarities that no Prisma filter keeps out (a NOT over any filter selects it), so it is refused."
-    },
     "logic/not/deep-mixed-nesting": {
       "status": "unsupported",
       "reason": "`t.name == R.attr.aString` inside the exists compares a tag column with a root column, which is cross-model: Prisma field references only compare fields of the same model, so the macro is refused before the negation is pushed through."
-    },
-    "logic/or/non-boolean-operand-in-value": {
-      "status": "unsupported",
-      "reason": "`aString || aBool` reads a string field as a boolean: a CEL no-overload error that only a true aBool absorbs, and Prisma has no filter that answers UNKNOWN for the string operand, so a non-boolean field in boolean position is refused."
     },
     "membership/in/arithmetic-int-in-fractional-list": {
       "status": "unsupported",
