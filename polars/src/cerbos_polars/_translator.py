@@ -1424,9 +1424,9 @@ class Translator:
         )
 
     def _list_index(self, container: Op, key: Op) -> Op:
-        if key.kind == "int" or key.is_const and _integral_const(key):
+        if key.kind == "int" or _integral_const(key):
             index = self._numeric(key, "int")
-        elif key.kind == "null" or key.kind in ("string", "bool"):
+        elif key.kind in ("null", "string", "bool") or key.is_const:
             return Op(pl.lit(None), "null", pl.Null, depth=container.depth)
         else:
             raise _refuse(
@@ -1462,6 +1462,7 @@ class Translator:
                 sample.dtype,
                 err=err,
                 depth=_depth(index, *container.items),
+                intlike=all(item.intlike for item in container.items),
             )
         assert container.expr is not None and container.elem is not None
         length = container.expr.list.len()

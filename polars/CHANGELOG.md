@@ -22,6 +22,9 @@
 - Hierarchies split on different delimiters are compared, and `hierarchy()` of a list literal of
   strings, such as `hierarchy(["projects", R.id])`, translates, instead of raising
   `UnsupportedPlanError`.
+- A list indexed by a ternary over whole numbers, such as `[1, 2][R.attr.flag ? 1 : 0]`, translates,
+  and one indexed by a fractional constant (`R.attr.tags[0.5]`) is the error CEL raises, instead of
+  raising `UnsupportedPlanError`.
 
 ### Fixed
 

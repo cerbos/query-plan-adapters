@@ -9,10 +9,6 @@
       "status": "unsupported",
       "reason": "A ternary whose branches are double and int has no single Polars type."
     },
-    "arithmetic/divide/int-by-list-index": {
-      "status": "unsupported",
-      "reason": "A list indexed by a double is not translated: CEL accepts only an integral value there, which the column type cannot promise."
-    },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
       "reason": "Division by a literal zero: the plan's JSON writes -0.0 as -0, which the HTTP SDK reads as the integer 0, so the infinity's sign cannot be known."
@@ -140,10 +136,6 @@
     "collection/filter/size-of-ternary-over-filtered-literals": {
       "status": "unsupported",
       "reason": "A ternary over list or map literals is not translated."
-    },
-    "collection/index/fractional-position": {
-      "status": "unsupported",
-      "reason": "A list indexed by a double is not translated: CEL accepts only an integral value there, which the column type cannot promise."
     },
     "column/equals/float-inexact": {
       "status": "unsupported",
