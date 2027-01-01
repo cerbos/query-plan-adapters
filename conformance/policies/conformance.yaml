@@ -648,6 +648,15 @@ resourcePolicy:
       condition:
         match:
           expr: int(R.attr.aNumber) * 4503599627370496 > 0
+    # arithmetic/modulo/double-expression-operand
+    - actions:
+        - arithmetic/modulo/double-expression-operand
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: (R.attr.aNumber + R.attr.aNumber) % 2 == 0 || R.attr.aString == "one"
     # cast/double/malformed-string
     - actions:
         - cast/double/malformed-string
@@ -945,6 +954,33 @@ resourcePolicy:
       condition:
         match:
           expr: string(R.attr.aNumber) == "-0"
+    # cast/double/number-attribute
+    - actions:
+        - cast/double/number-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: double(R.attr.aNumber) == 2147483647.0 || double(R.attr.aNumber) < -4.5
+    # cast/double/negated-number-through-to-one
+    - actions:
+        - cast/double/negated-number-through-to-one
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(double(R.attr.peer.aNumber) >= 10.0)'
+    # cast/double/negated-double-attribute
+    - actions:
+        - cast/double/negated-double-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(double(R.attr.aDouble) < 0.0)'
     # collection/all/conjunctive-body
     - actions:
         - collection/all/conjunctive-body
@@ -2235,6 +2271,69 @@ resourcePolicy:
       condition:
         match:
           expr: 'R.attr.tagNames.all(t, "x" in (R.attr.aNumber <= 1 ? ["a", "x"] : []))'
+    # collection/has-intersection/negated-two-resource-lists-through-to-one
+    - actions:
+        - collection/has-intersection/negated-two-resource-lists-through-to-one
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!hasIntersection(R.attr.tagNames, R.attr.mainCategory.subNames)'
+    # collection/has-intersection/negated-list-holding-missing-attribute
+    - actions:
+        - collection/has-intersection/negated-list-holding-missing-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!hasIntersection(R.attr.tagNames, [R.attr.aOptionalString])'
+    # collection/has-all/list-holding-attribute
+    - actions:
+        - collection/has-all/list-holding-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tagNames.hasAll([R.attr.aString])
+    # collection/has-only/attribute-list-receiver
+    - actions:
+        - collection/has-only/attribute-list-receiver
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '[R.attr.owner].hasOnly(R.attr.tagNames)'
+    # collection/has-exactly/mapped-names-against-list
+    - actions:
+        - collection/has-exactly/mapped-names-against-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tags.map(t, t.name).hasExactly(R.attr.tagNames)
+    # collection/has-any/bool-list-against-number-list
+    - actions:
+        - collection/has-any/bool-list-against-number-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aBoolList.hasAny(R.attr.aNumberList) || R.attr.aNumber == 5
+    # collection/is-subset/two-resource-lists
+    - actions:
+        - collection/is-subset/two-resource-lists
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tagNames.isSubset(R.attr.tags.map(t, t.id))
     # column/equals/enum
     - actions:
         - column/equals/enum
@@ -4557,6 +4656,24 @@ resourcePolicy:
       condition:
         match:
           expr: '!(R.attr.aOptionalString in (R.attr.aNumber > 2 ? [] : ["x"]))'
+    # membership/in/scalar-through-to-one-haystack
+    - actions:
+        - membership/in/scalar-through-to-one-haystack
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '"one" in R.attr.parent.aString || R.attr.aNumber == 5'
+    # membership/in/negated-projected-list-in-scalar-list
+    - actions:
+        - membership/in/negated-projected-list-in-scalar-list
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.mainCategory.subNames in ["x", "y"])'
     # null/all/negated-null-element
     - actions:
         - null/all/negated-null-element
@@ -5129,6 +5246,42 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.stepParent != "x"
+    # null/equals/arithmetic-result-against-null
+    - actions:
+        - null/equals/arithmetic-result-against-null
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aNumber + R.attr.aNumber == null || R.attr.aNumber == 5
+    # null/equals/ternary-with-unknown-condition-against-null
+    - actions:
+        - null/equals/ternary-with-unknown-condition-against-null
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: 'dyn(R.attr.aBool ? "a" : "b") == null || R.attr.aNumber == 5'
+    # null/equals/ternary-arm-omitted-attribute-against-null
+    - actions:
+        - null/equals/ternary-arm-omitted-attribute-against-null
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '(R.attr.aBool ? R.attr.aString : "x") == null || R.attr.aNumber == 5'
+    # null/equals/ternary-arm-explicit-null-attribute-against-null
+    - actions:
+        - null/equals/ternary-arm-explicit-null-attribute-against-null
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '(R.attr.aBool ? R.attr.owner : "b") == null'
     # principal/all/empty-list
     - actions:
         - principal/all/empty-list
@@ -5390,6 +5543,15 @@ resourcePolicy:
       condition:
         match:
           expr: P.attr.manyTeams.exists_one(v, v.contains("a:b") || R.attr.aBool)
+    # principal/filter/negated-as-whole-condition-over-non-null-attribute
+    - actions:
+        - principal/filter/negated-as-whole-condition-over-non-null-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!dyn(P.attr.fewTeams.filter(t, t == R.attr.createdBy)) || R.attr.aNumber == 5'
     # regex/matches/anchored-prefix
     - actions:
         - regex/matches/anchored-prefix
@@ -5921,6 +6083,15 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.aString.matches("(^o|e$)")
+    # regex/matches/lazy-repetition
+    - actions:
+        - regex/matches/lazy-repetition
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aString.matches("^(ab)+?$")
     # relation/all/negated-to-one-chain
     - actions:
         - relation/all/negated-to-one-chain
@@ -7442,6 +7613,33 @@ resourcePolicy:
       condition:
         match:
           expr: '!(R.attr.scope.upperAscii() == "\\s")'
+    # string/lower-ascii/non-ascii-untouched
+    - actions:
+        - string/lower-ascii/non-ascii-untouched
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aString.lowerAscii() == "é-x-é" || R.attr.aString.lowerAscii() == "one"
+    # string/lower-ascii/equals-mixed-case-literal
+    - actions:
+        - string/lower-ascii/equals-mixed-case-literal
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.aString.lowerAscii() == "One" || R.attr.aString.lowerAscii() == "É-x-É"
+    # string/lower-ascii/negated-unreachable-literal
+    - actions:
+        - string/lower-ascii/negated-unreachable-literal
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(R.attr.scope.lowerAscii() == "DEPT")'
     # timestamp/equals/field-to-field-without-conversion
     - actions:
         - timestamp/equals/field-to-field-without-conversion
@@ -7757,6 +7955,33 @@ resourcePolicy:
       condition:
         match:
           expr: timestamp(R.attr.createdAt) + duration("2562047h") != timestamp("2036-06-06T06:06:06Z")
+    # timestamp/get-full-year/equals-year-boundary-instant
+    - actions:
+        - timestamp/get-full-year/equals-year-boundary-instant
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: timestamp(R.attr.createdAt).getFullYear() == 2037
+    # timestamp/get-full-year/negated-greater-than
+    - actions:
+        - timestamp/get-full-year/negated-greater-than
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(timestamp(R.attr.createdAt).getFullYear() > 2020)'
+    # timestamp/get-full-year/negated-malformed-string
+    - actions:
+        - timestamp/get-full-year/negated-malformed-string
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(timestamp(R.attr.createdBy).getFullYear() == 2024)'
     # type-mismatch/add/negated-boolean-plus-number
     - actions:
         - type-mismatch/add/negated-boolean-plus-number
@@ -8450,3 +8675,30 @@ resourcePolicy:
       condition:
         match:
           expr: '!R.attr.aNumber.matches("5") || R.attr.aString == "one"'
+    # type-mismatch/has-intersection/to-one-scalar
+    - actions:
+        - type-mismatch/has-intersection/to-one-scalar
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: hasIntersection(R.attr.parent.aString, ["one"]) || R.attr.aNumber == 5
+    # type-mismatch/has-intersection/negated-to-one-scalar
+    - actions:
+        - type-mismatch/has-intersection/negated-to-one-scalar
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!hasIntersection(R.attr.parent.aString, ["one"]) || R.attr.aNumber == 5'
+    # type-mismatch/equals/size-against-string
+    - actions:
+        - type-mismatch/equals/size-against-string
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: dyn(size(R.attr.tags)) == "2" || R.attr.aNumber == 5

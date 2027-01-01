@@ -1064,3 +1064,56 @@ cases:
   condition:
     match:
       expr: 'R.attr.tagNames.all(t, "x" in (R.attr.aNumber <= 1 ? ["a", "x"] : []))'
+- id: 'collection/has-intersection/negated-two-resource-lists-through-to-one'
+  tier: adversarial
+  intent: 'The negation of hasIntersection between a resource list and a list read through a to-one hop (!hasIntersection(tagNames, mainCategory.subNames)).'
+  trap: 'No row''s tag names meet its category''s names, so the negation allows exactly the rows that have a mainCategory. A row without one is a missing attribute and is denied; NOT EXISTS over the joined lists grants it.'
+  condition:
+    match:
+      expr: '!hasIntersection(R.attr.tagNames, R.attr.mainCategory.subNames)'
+- id: 'collection/has-intersection/negated-list-holding-missing-attribute'
+  tier: adversarial
+  intent: 'The negation of hasIntersection between a resource list and a list built from an optional attribute (!hasIntersection(tagNames, [aOptionalString])).'
+  trap: 'Building [aOptionalString] is an error on a row without the attribute, which denies under both polarities. Reading the missing element as "no element matched" makes the negation true and grants a2, a4, a8, c2 and e1.'
+  condition:
+    match:
+      expr: '!hasIntersection(R.attr.tagNames, [R.attr.aOptionalString])'
+- id: 'collection/has-all/list-holding-attribute'
+  since: 0.58.0
+  tier: adversarial
+  intent: 'hasAll of a resource list and a list built from an attribute (tagNames.hasAll([aString])).'
+  trap: 'The argument is read per row, so it cannot be folded into an IN list: only a9 and b4 name themselves in their tags. j1 has no aString, an error, not an empty list every row contains.'
+  condition:
+    match:
+      expr: 'R.attr.tagNames.hasAll([R.attr.aString])'
+- id: 'collection/has-only/attribute-list-receiver'
+  since: 0.58.0
+  tier: adversarial
+  intent: 'hasOnly with a list built from a nullable attribute as the receiver ([owner].hasOnly(tagNames)).'
+  trap: 'owner sends an explicit null, which is an element, not an error, and CEL finds null in a list that holds null: e1 is allowed beside a9 and b4. SQL equality never matches NULL with NULL, and a2''s null owner is not in its empty list.'
+  condition:
+    match:
+      expr: '[R.attr.owner].hasOnly(R.attr.tagNames)'
+- id: 'collection/has-exactly/mapped-names-against-list'
+  since: 0.58.0
+  tier: adversarial
+  intent: 'hasExactly of a map() projection and a resource list (tags.map(t, t.name).hasExactly(tagNames)).'
+  trap: 'Both sides read the same tags, so every row whose tags all carry a name is allowed. A nameless tag makes map() an error, so b5, b6 and e1 are denied, where comparing NULL names as equal, or skipping them, grants the rows.'
+  condition:
+    match:
+      expr: 'R.attr.tags.map(t, t.name).hasExactly(R.attr.tagNames)'
+- id: 'collection/has-any/bool-list-against-number-list'
+  since: 0.58.0
+  tier: adversarial
+  intent: 'hasAny between a bool list and a number list, beside aNumber == 5.'
+  trap: 'CEL never equates true with 1 or false with 0, so no row''s lists meet. A store that keeps a boolean as 1 joins b4''s [true] to its [1] and c1''s false to its 0.'
+  condition:
+    match:
+      expr: 'R.attr.aBoolList.hasAny(R.attr.aNumberList) || R.attr.aNumber == 5'
+- id: 'collection/is-subset/two-resource-lists'
+  tier: adversarial
+  intent: 'isSubset between two resource lists (tagNames.isSubset(tags.map(t, t.id))).'
+  trap: 'Neither side is a constant. An empty tagNames is a subset of anything, and b4''s tag has the same id and name; every other tagged row names a tag no id spells.'
+  condition:
+    match:
+      expr: 'R.attr.tagNames.isSubset(R.attr.tags.map(t, t.id))'

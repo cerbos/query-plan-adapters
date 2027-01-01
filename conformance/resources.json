@@ -1246,6 +1246,28 @@
       "attr": {
         "aBool": true,
         "aBoolList": [],
+        "aDouble": 62.3,
+        "aNumber": 62,
+        "aNumberList": [],
+        "aOptionalString": "set",
+        "aString": "É-X-É",
+        "categories": [],
+        "coOwner": null,
+        "createdAt": "2036-06-06T06:06:06Z",
+        "createdBy": "2024-06-01T00:00:00Z",
+        "obj": {
+          "inner": "É-X-É"
+        },
+        "owner": "set",
+        "tagNames": [],
+        "tags": []
+      },
+      "id": "h8"
+    },
+    {
+      "attr": {
+        "aBool": true,
+        "aBoolList": [],
         "aDouble": 1000000,
         "aNumber": 24,
         "aNumberList": [],

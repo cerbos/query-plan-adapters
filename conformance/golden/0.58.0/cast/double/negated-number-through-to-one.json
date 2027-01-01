@@ -1,0 +1,62 @@
+{
+  "allowed": [
+    "a3",
+    "b1"
+  ],
+  "degenerateReason": null,
+  "id": "cast/double/negated-number-through-to-one",
+  "intent": "The negation of double() of a number read through the to-one peer (!(double(peer.aNumber) >= 10.0)).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.peer.aNumber"
+                      }
+                    ],
+                    "operator": "double"
+                  }
+                },
+                {
+                  "value": 10
+                }
+              ],
+              "operator": "ge"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "cast/double/negated-number-through-to-one",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(double(R.attr.peer.aNumber) >= 10.0)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A row with no peer is a missing attribute, so it is denied under both polarities: only a3 and b1, whose peers hold 2 and 5, are allowed. A LEFT JOIN read as NULL under NOT, or a cast wrapped in COALESCE, grants the peerless rows."
+}

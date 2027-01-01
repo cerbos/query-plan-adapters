@@ -254,3 +254,24 @@ cases:
   condition:
     match:
       expr: 'timestamp(R.attr.createdAt) + duration("2562047h") != timestamp("2036-06-06T06:06:06Z")'
+- id: 'timestamp/get-full-year/equals-year-boundary-instant'
+  tier: adversarial
+  intent: 'The UTC year of a timestamp attribute compared for equality (timestamp(createdAt).getFullYear() == 2037).'
+  trap: 'a2 was created at 2037-01-01T00:00:00Z, the first instant of the year. A range whose lower bound is exclusive drops it, and a store that extracts the year in a session time zone west of UTC reads 2036.'
+  condition:
+    match:
+      expr: 'timestamp(R.attr.createdAt).getFullYear() == 2037'
+- id: 'timestamp/get-full-year/negated-greater-than'
+  tier: adversarial
+  intent: 'The negation of a year ordering (!(timestamp(createdAt).getFullYear() > 2020)).'
+  trap: 'The year is an int, so > 2020 starts at 2021-01-01, not at 2020-01-01: a1 and a5, both in March 2020, are allowed. a3 has no createdAt, an error the negation must not grant; NOT over a NULL year or a NULL range does.'
+  condition:
+    match:
+      expr: '!(timestamp(R.attr.createdAt).getFullYear() > 2020)'
+- id: 'timestamp/get-full-year/negated-malformed-string'
+  tier: adversarial
+  intent: 'The negation of a year equality over an attribute held as text (!(timestamp(createdBy).getFullYear() == 2024)).'
+  trap: 'h5''s createdBy is "not-a-timestamp": the conversion errors and the row is denied under the negation too. Reading the year from the first four characters, or a cast that yields NULL or year 0, grants h5.'
+  condition:
+    match:
+      expr: '!(timestamp(R.attr.createdBy).getFullYear() == 2024)'

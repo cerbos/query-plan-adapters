@@ -1,0 +1,105 @@
+{
+  "allowed": [
+    "a1"
+  ],
+  "degenerateReason": null,
+  "id": "principal/filter/negated-as-whole-condition-over-non-null-attribute",
+  "intent": "A filter() over a principal list negated where CEL needs a boolean (!dyn(fewTeams.filter(t, t == createdBy))), beside aNumber == 5.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "expression": {
+                          "operands": [
+                            {
+                              "value": [
+                                "set",
+                                "",
+                                "%_o"
+                              ]
+                            },
+                            {
+                              "expression": {
+                                "operands": [
+                                  {
+                                    "expression": {
+                                      "operands": [
+                                        {
+                                          "variable": "t"
+                                        },
+                                        {
+                                          "variable": "request.resource.attr.createdBy"
+                                        }
+                                      ],
+                                      "operator": "eq"
+                                    }
+                                  },
+                                  {
+                                    "variable": "t"
+                                  }
+                                ],
+                                "operator": "lambda"
+                              }
+                            }
+                          ],
+                          "operator": "filter"
+                        }
+                      }
+                    ],
+                    "operator": "dyn"
+                  }
+                }
+              ],
+              "operator": "not"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aNumber"
+                },
+                {
+                  "value": 5
+                }
+              ],
+              "operator": "eq"
+            }
+          }
+        ],
+        "operator": "or"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "principal/filter/negated-as-whole-condition-over-non-null-attribute",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!dyn(P.attr.fewTeams.filter(t, t == R.attr.createdBy)) || R.attr.aNumber == 5"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "! over a list has no overload, so the left disjunct is an error on every row. createdBy is never null, so no null guard hides a NOT (or a $nor) that reads \"not a true boolean\" as a match on every row."
+}

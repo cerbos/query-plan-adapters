@@ -297,3 +297,24 @@ cases:
   condition:
     match:
       expr: '!(R.attr.scope.upperAscii() == "\\s")'
+- id: 'string/lower-ascii/non-ascii-untouched'
+  tier: adversarial
+  intent: 'lowerAscii() on a string attribute compared with two lower-case literals, one holding non-ASCII letters.'
+  trap: 'lowerAscii folds only ASCII letters, so h8 "É-X-É" becomes "É-x-É" and is denied; a Unicode-aware LOWER yields "é-x-é" and grants it beside h7. a1 and c1 both fold to "one".'
+  condition:
+    match:
+      expr: 'R.attr.aString.lowerAscii() == "é-x-é" || R.attr.aString.lowerAscii() == "one"'
+- id: 'string/lower-ascii/equals-mixed-case-literal'
+  tier: adversarial
+  intent: 'lowerAscii() compared with a literal that holds an ASCII uppercase letter ("One") and with one whose only capitals are non-ASCII ("É-x-É").'
+  trap: 'A lower-cased string never holds an ASCII uppercase letter, so "One" matches no row, while h8 folds to exactly "É-x-É". A case-insensitive collation such as MySQL''s default grants a1 and c1 for "One", and h7 beside h8 for the other.'
+  condition:
+    match:
+      expr: 'R.attr.aString.lowerAscii() == "One" || R.attr.aString.lowerAscii() == "É-x-É"'
+- id: 'string/lower-ascii/negated-unreachable-literal'
+  tier: adversarial
+  intent: '!(scope.lowerAscii() == "DEPT"): lowerAscii never yields an uppercase letter, so the equality is false for every non-null scope.'
+  trap: 'Rows with no scope error in CEL and are denied. Lowering the impossible equality to a constant false grants them under the negation, and a case-insensitive comparison denies a1, whose scope is "dept".'
+  condition:
+    match:
+      expr: '!(R.attr.scope.lowerAscii() == "DEPT")'

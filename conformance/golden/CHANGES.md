@@ -2,20 +2,21 @@
 
 # PDP 0.57.0 → 0.58.0
 
-What changes for the 924 cases between the previous PDP (`0.57.0`) and the current one (`0.58.0`).
+What changes for the 952 cases between the previous PDP (`0.57.0`) and the current one (`0.58.0`).
 
 | Change | Cases |
 |---|---|
 | Plan | 0 |
 | Allowed set | 0 |
 | Plan error | 0 |
-| New on `0.58.0` | 27 |
+| New on `0.58.0` | 31 |
 
 ## New on `0.58.0`
 
 These cases name a `since` newer than the previous PDP, which cannot compile them, so it records no golden for them.
 
 - `collection/has-all/empty-literal-list`
+- `collection/has-all/list-holding-attribute`
 - `collection/has-all/mapped-names`
 - `collection/has-all/negated`
 - `collection/has-all/numbers-across-types`
@@ -24,6 +25,7 @@ These cases name a `since` newer than the previous PDP, which cannot compile the
 - `collection/has-all/single-element`
 - `collection/has-all/two-elements`
 - `collection/has-all/value-first`
+- `collection/has-any/bool-list-against-number-list`
 - `collection/has-any/empty-literal-list`
 - `collection/has-any/negated-mapped-names`
 - `collection/has-any/numbers-beside-null-element`
@@ -31,9 +33,11 @@ These cases name a `since` newer than the previous PDP, which cannot compile the
 - `collection/has-any/value-first`
 - `collection/has-exactly/duplicate-literals-value-first`
 - `collection/has-exactly/empty-literal-list`
+- `collection/has-exactly/mapped-names-against-list`
 - `collection/has-exactly/negated`
 - `collection/has-exactly/numbers-in-any-order`
 - `collection/has-exactly/single-element`
+- `collection/has-only/attribute-list-receiver`
 - `collection/has-only/bool-list-two-literals`
 - `collection/has-only/chained-relation-names-value-first`
 - `collection/has-only/empty-literal-list`

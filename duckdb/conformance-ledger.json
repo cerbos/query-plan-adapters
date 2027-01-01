@@ -53,6 +53,10 @@
       "status": "unsupported",
       "reason": "a map literal translates only with constant values."
     },
+    "arithmetic/modulo/double-expression-operand": {
+      "status": "unsupported",
+      "reason": "modulus over an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double and CEL's % is integer-only, so the PDP denies every row."
+    },
     "arithmetic/modulo/negated-double-operand": {
       "status": "unsupported",
       "reason": "modulus over an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double and CEL's % is integer-only, so the PDP denies every row."
@@ -144,6 +148,17 @@
     "collection/filter/size-of-ternary-over-filtered-literals": {
       "status": "unsupported",
       "reason": "a list or map literal has no SQL representation as a plain value."
+    },
+    "collection/has-exactly/mapped-names-against-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "isSubset translates a map() projection only within a stored list, a list() value or a literal list: SQL has no list to read from a map() or filter() result on the right, and hasExactly needs the subset both ways."
+    },
+    "collection/is-subset/two-resource-lists": {
+      "status": "unsupported",
+      "reason": "isSubset translates a stored list, a list() value, a literal list or a map() projection within a stored list, a list() value or a literal list: SQL has no list to read from a map() or filter() result on the right."
     },
     "collection/map/negated-membership-missing-parent-needle": {
       "status": "unsupported",
@@ -293,6 +308,18 @@
       "status": "unsupported",
       "reason": "`+` with a null operand is a CEL no-overload error."
     },
+    "string/lower-ascii/equals-mixed-case-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not translated."
+    },
+    "string/lower-ascii/negated-unreachable-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not translated."
+    },
+    "string/lower-ascii/non-ascii-untouched": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not translated."
+    },
     "timestamp/equals/bare-attribute-against-another-spelling": {
       "status": "unsupported",
       "reason": "A bare timestamp attribute compares as its RFC 3339 string in CEL, and a stored timestamp has lost that spelling; use timestamp() on both operands."
@@ -300,6 +327,18 @@
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "bare temporal attributes compare RFC 3339 strings in CEL; stored timestamps lose the original spelling; use timestamp() on both operands."
+    },
+    "timestamp/get-full-year/equals-year-boundary-instant": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not translated."
+    },
+    "timestamp/get-full-year/negated-greater-than": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not translated."
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not translated."
     },
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",

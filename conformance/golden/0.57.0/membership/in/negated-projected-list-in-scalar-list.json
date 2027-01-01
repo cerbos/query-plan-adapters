@@ -1,0 +1,61 @@
+{
+  "allowed": [
+    "a1",
+    "a6",
+    "a8",
+    "c1",
+    "i9"
+  ],
+  "degenerateReason": null,
+  "id": "membership/in/negated-projected-list-in-scalar-list",
+  "intent": "A list read through a to-one hop tested for membership in a list of scalars, negated (!(mainCategory.subNames in [\"x\", \"y\"])).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.mainCategory.subNames"
+                },
+                {
+                  "value": [
+                    "x",
+                    "y"
+                  ]
+                }
+              ],
+              "operator": "in"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "membership/in/negated-projected-list-in-scalar-list",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(R.attr.mainCategory.subNames in [\"x\", \"y\"])"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A list equals no scalar, so the membership is false and the negation true, but only where mainCategory exists. A row without one is a missing-path error and stays denied; a constant FALSE under NOT grants it."
+}

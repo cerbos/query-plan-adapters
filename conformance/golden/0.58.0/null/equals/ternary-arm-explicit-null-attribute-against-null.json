@@ -1,0 +1,62 @@
+{
+  "allowed": [
+    "a4",
+    "a8",
+    "e1"
+  ],
+  "degenerateReason": null,
+  "id": "null/equals/ternary-arm-explicit-null-attribute-against-null",
+  "intent": "A ternary whose arm reads an attribute that sends an explicit null, compared with null ((aBool ? owner : \"b\") == null).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aBool"
+                },
+                {
+                  "variable": "request.resource.attr.owner"
+                },
+                {
+                  "value": "b"
+                }
+              ],
+              "operator": "if"
+            }
+          },
+          {
+            "value": null
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "null/equals/ternary-arm-explicit-null-attribute-against-null",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "(R.attr.aBool ? R.attr.owner : \"b\") == null"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Here the value really is null wherever aBool is true and owner is null. A guard that answers \"a computed value is never null\" denies those rows; a missing aBool is still an error."
+}

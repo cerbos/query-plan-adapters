@@ -605,3 +605,24 @@ cases:
   condition:
     match:
       expr: '!R.attr.aNumber.matches("5") || R.attr.aString == "one"'
+- id: 'type-mismatch/has-intersection/to-one-scalar'
+  tier: adversarial
+  intent: 'hasIntersection() whose first argument is a string read through a to-one relation, beside aNumber == 5.'
+  trap: 'A string is not a list: the call is an error on every row. Reading the to-one hop as a one-element collection turns it into parent.aString == "one" and grants e1.'
+  condition:
+    match:
+      expr: 'hasIntersection(R.attr.parent.aString, ["one"]) || R.attr.aNumber == 5'
+- id: 'type-mismatch/has-intersection/negated-to-one-scalar'
+  tier: adversarial
+  intent: 'The same call under a negation, beside aNumber == 5.'
+  trap: 'The negation of an error is still an error. NOT over the best-effort filter grants every row whose parent''s aString differs from "one".'
+  condition:
+    match:
+      expr: '!hasIntersection(R.attr.parent.aString, ["one"]) || R.attr.aNumber == 5'
+- id: 'type-mismatch/equals/size-against-string'
+  tier: adversarial
+  intent: 'The size of a relation compared with a string (dyn(size(tags)) == "2"), beside aNumber == 5.'
+  trap: 'An int never equals a string. A store that casts the string to a number matches every row holding two tags: a3, a6 and b6.'
+  condition:
+    match:
+      expr: 'dyn(size(R.attr.tags)) == "2" || R.attr.aNumber == 5'

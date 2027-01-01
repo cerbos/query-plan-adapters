@@ -480,3 +480,31 @@ cases:
   condition:
     match:
       expr: 'R.attr.stepParent != "x"'
+- id: 'null/equals/arithmetic-result-against-null'
+  tier: adversarial
+  intent: 'A sum of two attributes compared with null (aNumber + aNumber == null), beside aNumber == 5.'
+  trap: 'A sum is never null: where the attribute is missing CEL raises, and the row is denied. IS NULL over the SQL sum is true for exactly that row, j2.'
+  condition:
+    match:
+      expr: 'R.attr.aNumber + R.attr.aNumber == null || R.attr.aNumber == 5'
+- id: 'null/equals/ternary-with-unknown-condition-against-null'
+  tier: adversarial
+  intent: 'A ternary over two string literals compared with null (dyn(aBool ? "a" : "b") == null), beside aNumber == 5.'
+  trap: 'Neither arm is null, and a missing aBool is an error. A CASE with no ELSE, or one guarded by the condition being known, is NULL on j3, m1 and m2, and IS NULL grants them.'
+  condition:
+    match:
+      expr: 'dyn(R.attr.aBool ? "a" : "b") == null || R.attr.aNumber == 5'
+- id: 'null/equals/ternary-arm-omitted-attribute-against-null'
+  tier: adversarial
+  intent: 'A ternary whose arm reads an omitted-when-null attribute, compared with null ((aBool ? aString : "x") == null), beside aNumber == 5.'
+  trap: 'j1 has no aString and a true aBool: the chosen arm is a missing attribute, an error, not a null value. The NULL column read through CASE makes IS NULL true and grants j1.'
+  condition:
+    match:
+      expr: '(R.attr.aBool ? R.attr.aString : "x") == null || R.attr.aNumber == 5'
+- id: 'null/equals/ternary-arm-explicit-null-attribute-against-null'
+  tier: adversarial
+  intent: 'A ternary whose arm reads an attribute that sends an explicit null, compared with null ((aBool ? owner : "b") == null).'
+  trap: 'Here the value really is null wherever aBool is true and owner is null. A guard that answers "a computed value is never null" denies those rows; a missing aBool is still an error.'
+  condition:
+    match:
+      expr: '(R.attr.aBool ? R.attr.owner : "b") == null'

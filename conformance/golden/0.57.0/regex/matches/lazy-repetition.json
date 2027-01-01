@@ -1,0 +1,47 @@
+{
+  "allowed": [
+    "h3"
+  ],
+  "degenerateReason": null,
+  "id": "regex/matches/lazy-repetition",
+  "intent": "matches() with a lazy repetition anchored on both ends (^(ab)+?$).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.aString"
+          },
+          {
+            "value": "^(ab)+?$"
+          }
+        ],
+        "operator": "matches"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "regex/matches/lazy-repetition",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aString.matches(\"^(ab)+?$\")"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "RE2 reads +? as one or more, preferring the shortest match, so only h3 \"ab\" matches. A dialect with no lazy repetition (Lucene) reads the trailing ? as \"optional\" and also matches a8, whose aString is empty."
+}

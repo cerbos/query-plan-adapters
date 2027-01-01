@@ -416,3 +416,10 @@ cases:
   condition:
     match:
       expr: 'R.attr.aString.matches("(^o|e$)")'
+- id: 'regex/matches/lazy-repetition'
+  tier: adversarial
+  intent: 'matches() with a lazy repetition anchored on both ends (^(ab)+?$).'
+  trap: 'RE2 reads +? as one or more, preferring the shortest match, so only h3 "ab" matches. A dialect with no lazy repetition (Lucene) reads the trailing ? as "optional" and also matches a8, whose aString is empty.'
+  condition:
+    match:
+      expr: 'R.attr.aString.matches("^(ab)+?$")'

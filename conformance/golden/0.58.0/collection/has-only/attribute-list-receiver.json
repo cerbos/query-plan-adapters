@@ -1,0 +1,56 @@
+{
+  "allowed": [
+    "a9",
+    "b4",
+    "e1"
+  ],
+  "degenerateReason": null,
+  "id": "collection/has-only/attribute-list-receiver",
+  "intent": "hasOnly with a list built from a nullable attribute as the receiver ([owner].hasOnly(tagNames)).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.owner"
+                }
+              ],
+              "operator": "list"
+            }
+          },
+          {
+            "variable": "request.resource.attr.tagNames"
+          }
+        ],
+        "operator": "hasOnly"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/has-only/attribute-list-receiver",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "[R.attr.owner].hasOnly(R.attr.tagNames)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "owner sends an explicit null, which is an element, not an error, and CEL finds null in a list that holds null: e1 is allowed beside a9 and b4. SQL equality never matches NULL with NULL, and a2's null owner is not in its empty list."
+}

@@ -13,6 +13,8 @@
   expression for `DataFrame.filter` and `LazyFrame.filter`, eager or on the streaming engine. Every
   shape it cannot translate exactly raises `UnsupportedPlanError`. Needs Python 3.11+ and
   Polars 2.2+.
+- `lowerAscii()` on a string and `getFullYear()` of a timestamp translate: the planner-operator
+  list the adapter checks a plan against did not name them, so both raised `UnsupportedPlanError`.
 - `"key" in m` over a struct column translates as `has(m.key)`, and `== null` / `!= null` on a
   `Datetime` column translate instead of raising `UnsupportedPlanError`.
 - `timestamp()` over a millisecond or microsecond `Datetime` column, and a timestamp literal outside

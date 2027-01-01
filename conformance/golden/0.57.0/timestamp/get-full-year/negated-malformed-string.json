@@ -1,0 +1,73 @@
+{
+  "allowed": [
+    "a2",
+    "a4",
+    "a5",
+    "a7",
+    "b3",
+    "h4"
+  ],
+  "degenerateReason": null,
+  "id": "timestamp/get-full-year/negated-malformed-string",
+  "intent": "The negation of a year equality over an attribute held as text (!(timestamp(createdBy).getFullYear() == 2024)).",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "expression": {
+                          "operands": [
+                            {
+                              "variable": "request.resource.attr.createdBy"
+                            }
+                          ],
+                          "operator": "timestamp"
+                        }
+                      }
+                    ],
+                    "operator": "getFullYear"
+                  }
+                },
+                {
+                  "value": 2024
+                }
+              ],
+              "operator": "eq"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "timestamp/get-full-year/negated-malformed-string",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!(timestamp(R.attr.createdBy).getFullYear() == 2024)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "h5's createdBy is \"not-a-timestamp\": the conversion errors and the row is denied under the negation too. Reading the year from the first four characters, or a cast that yields NULL or year 0, grants h5."
+}

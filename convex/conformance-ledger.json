@@ -25,6 +25,10 @@
       "status": "unsupported",
       "reason": "division by a constant zero whose sign is indeterminate: a query plan is JSON-encoded on its way into a Convex function and JSON has no -0, so the adapter cannot tell +Infinity from -Infinity."
     },
+    "arithmetic/modulo/double-expression-operand": {
+      "status": "unsupported",
+      "reason": "The modulo dividend is the sum of two attributes, whose numeric type the plan does not carry: the PDP adds two JSON numbers as doubles, so `%` has no overload there, and the adapter refuses rather than let JavaScript answer it."
+    },
     "arithmetic/multiply/size-int64-overflow": {
       "status": "unsupported",
       "reason": "An int literal at or past 2^53 beside an int: the plan carries it as a double, which cannot say which int the policy wrote."
@@ -88,6 +92,10 @@
     "principal/filter/as-whole-condition": {
       "status": "unsupported",
       "reason": "dyn() only defers the type check, so the condition is filter() in a boolean position; refused for the same reason as `collection/filter/as-whole-condition`"
+    },
+    "principal/filter/negated-as-whole-condition-over-non-null-attribute": {
+      "status": "unsupported",
+      "reason": "filter() as a whole condition is refused under either polarity: it returns a list, which has no boolean meaning."
     },
     "principal/map/as-whole-condition": {
       "status": "unsupported",

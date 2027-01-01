@@ -27,9 +27,6 @@ module Cerbos
 
       Normalised = Struct.new(:kind, :condition)
 
-      # Operators the adapter translates that no golden holds yet, so the generated set lacks them.
-      TRANSLATED_OPERATORS = (PLANNER_OPERATORS | %w[getFullYear lowerAscii]).freeze
-
       module_function
 
       # @return [Normalised]
@@ -47,7 +44,7 @@ module Cerbos
       # @api private
       def assert_planner_operators(operand)
         return operand unless operand.is_a?(Expression)
-        raise UnsupportedError, "Unsupported operator: #{operand.operator}" unless TRANSLATED_OPERATORS.include?(operand.operator)
+        raise UnsupportedError, "Unsupported operator: #{operand.operator}" unless PLANNER_OPERATORS.include?(operand.operator)
 
         operand.operands.each { |child| assert_planner_operators(child) }
         operand
