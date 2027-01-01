@@ -68,75 +68,70 @@ export function buildPrismaFilterFromCerbosExpression(
     throw new UnsupportedQueryPlanError("Invalid Cerbos expression structure");
   }
 
-  // Every plan operator this adapter translates. Adding an operator is adding a case here;
-  // anything else is refused as unsupported.
   const { operator, operands } = expression;
   assertLogicalOperands(operator, operands);
+  const handler = lookup(OPERATOR_HANDLERS, operator);
 
-  switch (operator) {
-    case "and":
-      return {
-        AND: operands.map((operand) =>
-          buildPrismaFilterFromCerbosExpression(operand, context)
-        ),
-      };
-    case "or":
-      return {
-        OR: operands.map((operand) =>
-          buildPrismaFilterFromCerbosExpression(operand, context)
-        ),
-      };
-    case "not": {
-      const operand = operands[0];
-
-      if (!operand) {
-        throw new UnsupportedQueryPlanError("not operator requires an operand");
-      }
-
-      return buildNegatedFilter(operand, context);
-    }
-
-    case "if":
-      return handleBooleanTernaryOperator(operands, context);
-    case "eq":
-    case "ne":
-    case "lt":
-    case "le":
-    case "gt":
-    case "ge":
-      return handleRelationalOperator(operator, operands, context);
-    case "in":
-      return handleInOperator(operands, context);
-    case "contains":
-    case "startsWith":
-    case "endsWith":
-      return handleStringOperator(operator, operands, context);
-    case "matches":
-      return handleMatchesOperator(operands, context);
-    case "has":
-      return handleHasOperator(operands, context, false);
-    case "hasIntersection":
-      return handleHasIntersectionOperator(operands, context);
-    case "lambda":
-      return handleLambdaOperator(operands, context);
-    case "exists":
-    case "exists_one":
-    case "all":
-    case "except":
-    case "filter":
-      return handleCollectionOperator(operator, operands, context);
-    case "map":
-      return handleMapOperator(operands, context);
-    case "overlaps":
-      return handleOverlapsOperator(operands, context);
-    case "ancestorOf":
-      return handleAncestorDescendantOperator(operands, context, "ancestor");
-    case "descendentOf":
-      return handleAncestorDescendantOperator(operands, context, "descendant");
-    default:
-      throw new UnsupportedQueryPlanError(`Unsupported operator: ${operator}`);
+  if (handler === undefined) {
+    throw new UnsupportedQueryPlanError(`Unsupported operator: ${operator}`);
   }
+
+  return handler(operands, context, operator);
 }
+
+type OperatorHandler = (
+  operands: PlanExpressionOperand[],
+  context: TranslationContext,
+  operator: string
+) => PrismaFilter;
+
+const relational: OperatorHandler = (operands, context, operator) =>
+  handleRelationalOperator(operator, operands, context);
+
+const stringMatch: OperatorHandler = (operands, context, operator) =>
+  handleStringOperator(operator, operands, context);
+
+const collection: OperatorHandler = (operands, context, operator) =>
+  handleCollectionOperator(operator, operands, context);
+
+// Every plan operator this adapter translates. Adding an operator is adding an entry here;
+// anything else is refused as unsupported. Each entry calls its handler lazily: the handler
+// modules import this one back.
+const OPERATOR_HANDLERS: Record<string, OperatorHandler> = {
+  and: (operands, context) => ({
+    AND: operands.map((operand) => buildPrismaFilterFromCerbosExpression(operand, context)),
+  }),
+  or: (operands, context) => ({
+    OR: operands.map((operand) => buildPrismaFilterFromCerbosExpression(operand, context)),
+  }),
+  not: (operands, context) =>
+    buildNegatedFilter(assertDefined(operands[0], "not operator requires an operand"), context),
+  if: (operands, context) => handleBooleanTernaryOperator(operands, context),
+  eq: relational,
+  ne: relational,
+  lt: relational,
+  le: relational,
+  gt: relational,
+  ge: relational,
+  in: (operands, context) => handleInOperator(operands, context),
+  contains: stringMatch,
+  startsWith: stringMatch,
+  endsWith: stringMatch,
+  matches: (operands, context) => handleMatchesOperator(operands, context),
+  has: (operands, context) => handleHasOperator(operands, context, false),
+  hasIntersection: (operands, context) => handleHasIntersectionOperator(operands, context),
+  lambda: (operands, context) => handleLambdaOperator(operands, context),
+  exists: collection,
+  exists_one: collection,
+  all: collection,
+  except: collection,
+  filter: collection,
+  map: (operands, context) => handleMapOperator(operands, context),
+  overlaps: (operands, context) => handleOverlapsOperator(operands, context),
+  ancestorOf: (operands, context) => handleAncestorDescendantOperator(operands, context, "ancestor"),
+  descendentOf: (operands, context) =>
+    handleAncestorDescendantOperator(operands, context, "descendant"),
+};
 
 /**
  * Builds the filter for `!expr`. Plain field predicates negate correctly with Prisma's NOT
