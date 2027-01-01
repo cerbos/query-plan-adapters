@@ -1123,6 +1123,9 @@ class Translator:
     def _op_upperAscii(self, node: Expr, env, depth) -> Op:
         return self._case(node, env, depth, True)
 
+    def _op_lowerAscii(self, node: Expr, env, depth) -> Op:
+        return self._case(node, env, depth, False)
+
     def _op_int(self, node: Expr, env, depth) -> Op:
         (a,) = self.args(node, env, depth, 1)
         a = _strict(a)
@@ -1284,6 +1287,14 @@ class Translator:
             pl.Duration("ns"),
             depth=a.depth,
         )
+
+    def _op_getFullYear(self, node: Expr, env, depth) -> Op:
+        (a,) = self.args(node, env, depth, 1)
+        if a.kind != "timestamp":
+            raise _refuse(f"getFullYear() of a {a.kind} is not translated")
+        millis = (_epoch_nanos(a) // 10**6).cast(pl.Int64)
+        year = millis.cast(pl.Datetime("ms", "UTC")).dt.year().cast(pl.Int64)
+        return Op(year, "int", pl.Int64, depth=a.depth)
 
     def _op_hierarchy(self, node: Expr, env, depth) -> Op:
         if len(node.operands) not in (1, 2):
