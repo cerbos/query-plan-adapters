@@ -183,8 +183,20 @@ module Cerbos
         if temporal_mismatch?(*operands, mapper)
           return ORDERINGS.include?(operator) ? nil : operator == "ne"
         end
+        return operator == "ne" if scalar_against_map?(operator, operands, mapper)
 
         compare(operator, *operands.map { |op| build(op, mapper) })
+      end
+
+      # `==` or `!=` between a map constant and a field that declares a scalar value_type, which
+      # never equals a map: the answer is settled without reading the field's value.
+      def scalar_against_map?(operator, operands, mapper)
+        map = operands.find { |op| value?(op) && op.value.is_a?(Hash) }
+        field = operands.find { |op| variable?(op) }
+        return false unless map && field && %w[eq ne].include?(operator)
+
+        config = mapper.resolve_config(field.name)
+        !config.nil? && !config.value_type.nil? && config.value_type != :object_id && config.value_parser.nil?
       end
 
       def build_not(operands, mapper)
@@ -305,6 +317,7 @@ module Cerbos
 
         left, right = operands
         return nil if [left, right].any? { |op| op.nil? || (value?(op) && !composite?(op.value)) }
+        return nil if scalar_against_map?(operator, operands, mapper)
 
         {"$expr" => equality_decidable(build(left, mapper), build(right, mapper))}
       end

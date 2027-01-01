@@ -11,6 +11,9 @@
   list as the list. A list where CEL needs a boolean (`dyn(R.attr.tags.filter(...)) || ...`) and
   `hasIntersection` against a map are CEL errors: they now match no document under either
   polarity instead of being refused.
+- Translates `==` and `!=` between a map constant and a field that declares a scalar `value_type`
+  inside an expression (a ternary branch, a negated conjunction): the field never equals a map,
+  as the filter form already answered. It was refused there.
 - Added `value_type: :object_id` for a `BSON::ObjectId` field or an array of them. A constant that
   is an ObjectId's lower-case hex is sent as a `BSON::ObjectId`, any other constant equals no stored
   id, and an expression reads the field as its hex string. The README quick start now declares it:
