@@ -31,7 +31,7 @@
     },
     "arithmetic/divide/int-by-ternary": {
       "status": "unsupported",
-      "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column divided by a non-zero whole constant, and refuses any other divisor."
+      "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column or a size() divided by a non-zero whole constant, and refuses any other divisor."
     },
     "arithmetic/divide/negated-different-offsets": {
       "status": "unsupported",
@@ -39,15 +39,11 @@
     },
     "arithmetic/divide/negated-int-by-ternary": {
       "status": "unsupported",
-      "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column divided by a non-zero whole constant, and refuses any other divisor."
+      "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column or a size() divided by a non-zero whole constant, and refuses any other divisor."
     },
     "arithmetic/divide/negated-same-offsets": {
       "status": "unsupported",
       "reason": "Drizzle cannot read the sign of a zero portably in SQL. The adapter refuses division by a computed difference when the two possible infinities would give opposite results."
-    },
-    "arithmetic/divide/negated-size-truncates": {
-      "status": "unsupported",
-      "reason": "Cannot translate '/' over a CEL int: CEL's int division truncates toward zero and errors on a zero divisor, so the adapter lowers it only for int() of an integer column divided by a non-zero whole constant, where each store has an exact truncating integer division."
     },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
@@ -56,10 +52,6 @@
     "arithmetic/divide/nested-division-divisor": {
       "status": "unsupported",
       "reason": "Nested division cannot be lowered safely: SQL may evaluate an inner zero divisor before the outer non-finite comparison guards."
-    },
-    "arithmetic/divide/size-truncates": {
-      "status": "unsupported",
-      "reason": "Cannot translate '/' over a CEL int: CEL's int division truncates toward zero and errors on a zero divisor, so the adapter lowers it only for int() of an integer column divided by a non-zero whole constant, where each store has an exact truncating integer division."
     },
     "arithmetic/divide/zero-divisor-in-list-literal": {
       "status": "unsupported",
@@ -71,15 +63,11 @@
     },
     "arithmetic/modulo/by-size-of-empty-string": {
       "status": "unsupported",
-      "reason": "Cannot translate '%': CEL's modulo is defined only over integers, so the adapter lowers it only for int() of an integer column by a non-zero whole constant or by int() of an integer column plus or minus a whole constant. A double constant is a no-overload error in CEL, and a zero constant divisor raises on PostgreSQL."
+      "reason": "Cannot translate '%': CEL's modulo is defined only over integers, so the adapter lowers it only for int() of an integer column or a size() by a non-zero whole constant or by int() of an integer column plus or minus a whole constant. A double constant is a no-overload error in CEL, and a zero constant divisor raises on PostgreSQL."
     },
     "arithmetic/modulo/literal-zero-divisor-negated": {
       "status": "unsupported",
       "reason": "A modulo by a zero constant is a CEL error that denies under both polarities, and PostgreSQL raises division by zero rather than returning NULL, so the adapter lowers % only by a non-zero whole constant."
-    },
-    "arithmetic/modulo/size-of-string": {
-      "status": "unsupported",
-      "reason": "Cannot translate '%': CEL's modulo is defined only over integers, so the adapter lowers it only for int() of an integer column by a non-zero whole constant or by int() of an integer column plus or minus a whole constant. A double constant is a no-overload error in CEL, and a zero constant divisor raises on PostgreSQL."
     },
     "arithmetic/multiply/nan-times-zero-plus-column": {
       "status": "unsupported",

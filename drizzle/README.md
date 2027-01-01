@@ -243,6 +243,8 @@ still reads that column by position.
   empty list, or one holding a list or a map, still throws.
 - `(a && b) == true` and `(a || b) == false` are the connective itself and its negation, as
   `pred == true` is for every other predicate.
+- `size(x) / 2` and `size(x) % 3` are CEL int arithmetic, as `int(<integer column>)` is: the
+  division truncates, over a string or a list held in one column and a non-zero whole constant.
 - `double(x)` over a number column is `x`: an attribute reaches CEL from JSON, where every number
   is already a double. `double()` of a string still throws.
 - A two-variable macro (`L.exists(i, v, ...)`) throws: an element's index or a map's key is not a
@@ -540,7 +542,7 @@ case in the tier; planner-divergence cases are skipped, not run, and count as no
 | --- | --- |
 | core | 45 / 45 |
 | extended | 117 / 124 |
-| adversarial | 606 / 755 |
+| adversarial | 609 / 755 |
 
 Every case that runs and does not pass is refused with `UnsupportedQueryPlanError`; none returns
 wrong rows on 0.58.0. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its

@@ -418,9 +418,27 @@ const mixesIntWithDouble = (
 };
 
 /**
+ * The column that says which store computes an int dividend: the integer column `int()` converts,
+ * or the string or list column `size()` measures. Both are whole numbers on every store, and a
+ * size is never negative.
+ */
+const intDividendColumn = (
+  operand: PlanExpressionOperand,
+  mapper: ResolvedMapper,
+): AnyColumn | undefined => {
+  if (!isOperatorCall(operand, "size") || !isExpressionOperand(operand)) {
+    return integerConversionColumn(operand, mapper);
+  }
+
+  const [measured] = operand.operands;
+
+  return operand.operands.length === 1 && measured ? columnForOperand(measured, mapper) : undefined;
+};
+
+/**
  * CEL's `/` over ints truncates toward zero, where a double division makes `int(3) / 2` 1.5; a
  * zero divisor is an error, and an int beside a double is a no-overload error. It is lowered only
- * for `int()` of an integer column divided by a non-zero whole constant, with each store's
+ * for `int()` of an integer column, or a `size()`, divided by a non-zero whole constant, with each store's
  * truncating integer division: SQLite's and PostgreSQL's `/` over two integers, MySQL's `DIV`
  * (whose `/` returns a decimal). The constant is inlined as an integer literal, since a bound
  * JavaScript number may reach SQLite as a REAL and turn the division back into a double one.
@@ -431,7 +449,7 @@ const buildIntDivision = (
   mapper: ResolvedMapper,
   options: BuildFilterOptions,
 ): SQL => {
-  const dividend = integerConversionColumn(leftOperand, mapper);
+  const dividend = intDividendColumn(leftOperand, mapper);
   const divisor = resolveConstantNumber(rightOperand);
   const dialect = dividend === undefined ? undefined : columnDialect(dividend);
 
@@ -444,7 +462,7 @@ const buildIntDivision = (
   ) {
     throw new UnsupportedQueryPlanError(
       "Cannot translate '/' over a CEL int: CEL's int division truncates toward zero and errors " +
-        "on a zero divisor, so the adapter lowers it only for int() of an integer column divided " +
+        "on a zero divisor, so the adapter lowers it only for int() of an integer column or a size() divided " +
         "by a non-zero whole constant, where each store has an exact truncating integer division",
     );
   }
@@ -475,7 +493,7 @@ const buildModulo = (
     return sql`cast(null as float(53))`;
   }
 
-  const dividend = integerConversionColumn(leftOperand, mapper);
+  const dividend = intDividendColumn(leftOperand, mapper);
   const divisor = resolveConstantNumber(rightOperand);
 
   if (
@@ -497,7 +515,7 @@ const buildModulo = (
   ) {
     throw new UnsupportedQueryPlanError(
       "Cannot translate '%': CEL's modulo is defined only over integers, so the adapter lowers " +
-        "it only for int() of an integer column by a non-zero whole constant or by int() of an " +
+        "it only for int() of an integer column or a size() by a non-zero whole constant or by int() of an " +
         "integer column plus or minus a whole constant. A double constant is a no-overload error in CEL, and " +
         "a zero constant divisor raises on PostgreSQL",
     );
