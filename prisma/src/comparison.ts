@@ -880,32 +880,49 @@ function handleArithmeticComparison(
     );
   }
 
-  let fieldRef: ResolvedFieldReference;
-  let constant: Value;
-  let fieldIsLeft: boolean;
+  const { fieldRef, constant, fieldIsLeft } = fieldAndConstant(arithOp, arithLeft, arithRight);
 
-  if (isResolvedFieldReference(arithLeft) && isResolvedValue(arithRight)) {
-    fieldRef = arithLeft;
-    constant = arithRight.value;
-    fieldIsLeft = true;
-  } else if (
-    isResolvedValue(arithLeft) &&
-    isResolvedFieldReference(arithRight)
-  ) {
-    fieldRef = arithRight;
-    constant = arithLeft.value;
-    fieldIsLeft = false;
-  } else {
+  // The comparison operator was normalized arithmetic-side-first by the caller; if the
+  // arithmetic was written on the RIGHT of the comparison, direction was already mirrored.
+  const effectiveOperator = arithIsLeft ? operator : mirrorOperator(operator);
+
+  if (arithOp === "add" && isString(constant)) {
+    return concatenationComparison(
+      context,
+      fieldRef,
+      constant,
+      fieldIsLeft,
+      effectiveOperator,
+      other.value
+    );
+  }
+
+  if (!isNumber(constant) || !isNumber(other.value)) {
+    throw new UnsupportedQueryPlanError(`${arithOp} comparison requires numeric operands`);
+  }
+
+  const step = arithmeticStep(arithOp, constant, fieldIsLeft);
+
+  return solveColumnFunction(context, { fieldRef, ...step }, effectiveOperator, other.value);
+}
+
+/** The one column and the one constant of a binary arithmetic, refusing a CEL no-overload pair. */
+function fieldAndConstant(
+  arithOp: string,
+  left: ResolvedOperand,
+  right: ResolvedOperand
+): { fieldRef: ResolvedFieldReference; constant: Value; fieldIsLeft: boolean } {
+  const fieldIsLeft = isResolvedFieldReference(left);
+  const [field, value] = fieldIsLeft ? [left, right] : [right, left];
+
+  if (!isResolvedFieldReference(field) || !isResolvedValue(value)) {
     throw new UnsupportedQueryPlanError(
       `${arithOp} operator requires exactly one field reference and one value, or two values`
     );
   }
 
-  // The comparison operator was normalized arithmetic-side-first by the caller; if the
-  // arithmetic was written on the RIGHT of the comparison, direction was already mirrored.
-  let effectiveOperator = arithIsLeft ? operator : mirrorOperator(operator);
-
-  const declared = fieldRef.valueType;
+  const constant = value.value;
+  const declared = field.valueType;
   const declaredString = declared === "string";
 
   if (
@@ -918,41 +935,40 @@ function handleArithmeticComparison(
     );
   }
 
-  // String concatenation solving (eq/ne only).
-  if (arithOp === "add" && isString(constant)) {
-    if (effectiveOperator !== "eq" && effectiveOperator !== "ne") {
-      throw new UnsupportedQueryPlanError(
-        `Operator ${effectiveOperator} is not supported with string concatenation`
-      );
-    }
+  return { fieldRef: field, constant, fieldIsLeft };
+}
 
-    const solvedValue = solveAdd(other.value, constant, fieldIsLeft);
-
-    if (solvedValue === null) {
-      // A contradictory / exhaustive pair remains SQL UNKNOWN for a missing field.
-      // An empty IN or an empty filter loses that error when an outer NOT is applied.
-      const equality = buildFieldFilter(fieldRef, "equals", other.value);
-      const inequality = buildFieldFilter(fieldRef, "not", other.value);
-
-      return effectiveOperator === "eq"
-        ? { AND: [equality, inequality] }
-        : { OR: [equality, inequality] };
-    }
-
-    // null + "x" is a CEL error, so the solved comparison stays UNKNOWN for a NULL column even
-    // where the field is sent as an explicit null.
-    const erroring = { ...fieldRef, nullAttributeRepresentation: "omitted" as const };
-
-    return buildComparisonFilter(context, erroring, effectiveOperator, solvedValue);
+/** `column + "lit" == bound` (and `!=`), solved for the column by stripping the literal. */
+function concatenationComparison(
+  context: TranslationContext,
+  fieldRef: ResolvedFieldReference,
+  constant: string,
+  fieldIsLeft: boolean,
+  operator: string,
+  bound: Value
+): PrismaFilter {
+  if (operator !== "eq" && operator !== "ne") {
+    throw new UnsupportedQueryPlanError(
+      `Operator ${operator} is not supported with string concatenation`
+    );
   }
 
-  if (!isNumber(constant) || !isNumber(other.value)) {
-    throw new UnsupportedQueryPlanError(`${arithOp} comparison requires numeric operands`);
+  const solvedValue = solveAdd(bound, constant, fieldIsLeft);
+
+  if (solvedValue === null) {
+    // A contradictory / exhaustive pair remains SQL UNKNOWN for a missing field.
+    // An empty IN or an empty filter loses that error when an outer NOT is applied.
+    const equality = buildFieldFilter(fieldRef, "equals", bound);
+    const inequality = buildFieldFilter(fieldRef, "not", bound);
+
+    return operator === "eq" ? { AND: [equality, inequality] } : { OR: [equality, inequality] };
   }
 
-  const step = arithmeticStep(arithOp, constant, fieldIsLeft);
+  // null + "x" is a CEL error, so the solved comparison stays UNKNOWN for a NULL column even
+  // where the field is sent as an explicit null.
+  const erroring = { ...fieldRef, nullAttributeRepresentation: "omitted" as const };
 
-  return solveColumnFunction(context, { fieldRef, ...step }, effectiveOperator, other.value);
+  return buildComparisonFilter(context, erroring, operator, solvedValue);
 }
 
 /** The column side of a comparison as a monotone function of its one column. */
