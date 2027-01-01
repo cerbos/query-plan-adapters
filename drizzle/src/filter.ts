@@ -836,7 +836,7 @@ const hierarchy = (operator: "ancestorOf" | "descendentOf" | "overlaps"): Condit
     withPolarity(buildHierarchyFilter(operator, operands, mapper, options), negated);
 
 /** The operators read in condition position; macros are dispatched after these. */
-const CONDITION_BUILDERS: Record<string, ConditionBuilder> = {
+const CONDITION_BUILDERS = {
   and: connective("and"),
   or: connective("or"),
   not: negation,
@@ -876,7 +876,7 @@ const CONDITION_BUILDERS: Record<string, ConditionBuilder> = {
   ancestorOf: hierarchy("ancestorOf"),
   descendentOf: hierarchy("descendentOf"),
   overlaps: hierarchy("overlaps"),
-};
+} satisfies Record<string, ConditionBuilder>;
 
 /**
  * Build a boolean filter from a plan operand, tracking negation polarity instead of

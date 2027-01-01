@@ -984,13 +984,13 @@ const compareElementsAndPredicates: ComparisonStage = (context, left, right) => 
     return buildIndexedComparison(operator, indexed, indexed === left ? right : left, mapper, options, negated);
   }
 
-  const equalityShape = isEquality(operator)
+  const wholeValue = isEquality(operator)
     ? buildRenderedComparison(context, left, right) ??
       buildOrderedListEquality(operator, left, right, mapper, options, negated)
     : undefined;
 
   const positioned =
-    equalityShape ?? buildPositionedComparison(operator, left, right, mapper, options, negated);
+    wholeValue ?? buildPositionedComparison(operator, left, right, mapper, options, negated);
 
   if (positioned !== undefined || !isEquality(operator)) return positioned;
 
