@@ -57,157 +57,115 @@ internal sealed partial class Translator
     private Term TranslateExpression(PlanExpression e, ImmutableDictionary<string, Term> scope)
     {
         var ops = e.Operands;
+        var op = e.Operator;
         Term Arg(int i) => Translate(ops[i], scope);
-        void Arity(int n)
+        IList<Operand> Arity(int n) => ops.Count == n
+            ? ops
+            : throw new QueryPlanRefusedException($"Operator '{op}' takes {n} operands, and the plan gives it {ops.Count}.");
+        Term Only() => Translate(Arity(1)[0], scope);
+        Term Unary(Func<Term, Term> f) => Over(Only(), f);
+        Term Binary(Func<Term, Term, Term> f) => Over(Translate(Arity(2)[0], scope), Arg(1), f);
+        Term Comparison(Func<Term, Term, Term> f, bool symmetric) => Over(
+            Translate(Arity(2)[0], scope, SingleAdmitted(ops[0], ops[1])),
+            Translate(ops[1], scope, symmetric && SingleAdmitted(ops[1], ops[0])),
+            f);
+        return op switch
         {
-            if (ops.Count != n)
-            {
-                throw new QueryPlanRefusedException($"Operator '{e.Operator}' takes {n} operands, and the plan gives it {ops.Count}.");
-            }
-        }
-        Term Unary(Func<Term, Term> f)
-        {
-            Arity(1);
-            return Over(Arg(0), f);
-        }
-        Term Binary(Func<Term, Term, Term> f)
-        {
-            Arity(2);
-            return Over(Arg(0), Arg(1), f);
-        }
-        Term Comparison(Func<Term, Term, Term> f, bool symmetric)
-        {
-            Arity(2);
-            return Over(
-                Translate(ops[0], scope, SingleAdmitted(ops[0], ops[1])),
-                Translate(ops[1], scope, symmetric && SingleAdmitted(ops[1], ops[0])),
-                f);
-        }
-        // size() is a CEL int, which % requires.
-        Term SizeAsInt(int i)
-        {
-            var term = Arg(i);
-            if (ops[i].Expression?.Operator != "size") return term;
-            return term switch
-            {
-                ScalarTerm { Kind: ScalarKind.Double } s => s with { Value = Expression.Convert(s.Value, typeof(long?)), Kind = ScalarKind.Int },
-                ConstTerm { Value: double d } when Cel.IsIntLiteral(d, out var n) => new ConstTerm(n),
-                _ => term,
-            };
-        }
+            "and" => BoolTerm.AllOf(ops.Select(o => AsBool(Translate(o, scope)))),
+            "or" => BoolTerm.AnyOf(ops.Select(o => AsBool(Translate(o, scope)))),
+            "not" => AsBool(Only()).Negate(),
+            "if" => Ternary(AsBool(Translate(Arity(3)[0], scope)), Arg(1), Arg(2)),
+            "eq" or "ne" or "lt" or "le" or "gt" or "ge" => Comparison((a, b) => Compare(op, a, b), symmetric: true),
+            "in" => Comparison(In, symmetric: false),
+            "startsWith" or "endsWith" or "contains" => Binary((a, b) => StringMatch(op, a, b)),
+            "matches" => Binary(Matches),
+            "size" => Unary(Size),
+            "has" => Has(Arity(1)[0], scope),
+            "mod" => Over(SizeAsInt(Arity(2)[0], scope), SizeAsInt(ops[1], scope), (a, b) => Arithmetic(op, a, b)),
+            // Compare operands in the same scope, before parameterization hides their literal
+            // values. For a conditional operand each arm divides only by itself.
+            "div" when ops.Count == 2 && ops[0].Equals(ops[1]) => Over(Arg(0), term => Arithmetic("div", term, term)),
+            "add" or "sub" or "mult" or "div" => Binary((a, b) => Arithmetic(op, a, b)),
+            "exists" or "all" or "exists_one" or "filter" or "map" => Macro(op, ops, scope),
+            "hasIntersection" or "has_intersection" => Binary(HasIntersection),
+            "except" or "intersect" or "isSubset" => Binary((a, b) => ListFunction(op, a, b)),
+            "list" => ListOf([.. ops.Select(o => Translate(o, scope))]),
+            "struct" => Struct(ops, scope),
+            "timestamp" => Unary(Timestamp),
+            "timeSince" => Unary(TimeSince),
+            "getFullYear" => Unary(FullYear),
+            "duration" => Duration(Only()),
+            "string" => Unary(ToText),
+            "double" => Unary(ToDouble),
+            "int" => Unary(ToInt),
+            "upperAscii" or "lowerAscii" => Unary(t => AsciiCase(op == "upperAscii", t)),
+            "get-field" => GetField(Arity(2), scope),
+            "index" => IndexOf(Arity(2), scope),
+            "hierarchy" => HierarchyOf(ops.Select(o => Translate(o, scope)).ToList()),
+            "ancestorOf" or "descendentOf" or "overlaps" => Binary((a, b) => HierarchyRelation(op, a, b)),
+            "immediateChildOf" or "immediateParentOf" or "siblingOf" or "commonAncestors" =>
+                throw Refuse($"The hierarchy function {op}() has no translation in this adapter."),
+            "lambda" => throw Refuse("A lambda appears outside a macro."),
+            _ => throw Refuse($"Operator '{op}' has no translation."),
+        };
+    }
 
-        switch (e.Operator)
+    /// <summary>size() is a CEL int, which % requires.</summary>
+    private Term SizeAsInt(Operand operand, ImmutableDictionary<string, Term> scope)
+    {
+        var term = Translate(operand, scope);
+        if (operand.Expression?.Operator != "size") return term;
+        return term switch
         {
-            case "and" or "or":
-                {
-                    var terms = ops.Select(o => AsBool(Translate(o, scope))).ToList();
-                    var trues = terms.Select(t => t.True).ToArray();
-                    var falses = terms.Select(t => t.False).ToArray();
-                    return e.Operator == "and"
-                        ? new BoolTerm(Ex.And(trues), Ex.Or(falses))
-                        : new BoolTerm(Ex.Or(trues), Ex.And(falses));
-                }
-            case "not":
-                Arity(1);
-                return AsBool(Arg(0)).Negate();
-            case "if":
-                Arity(3);
-                return Ternary(AsBool(Arg(0)), Arg(1), Arg(2));
-            case "eq" or "ne" or "lt" or "le" or "gt" or "ge":
-                return Comparison((a, b) => Compare(e.Operator, a, b), symmetric: true);
-            case "in":
-                return Comparison(In, symmetric: false);
-            case "startsWith" or "endsWith" or "contains":
-                return Binary((a, b) => StringMatch(e.Operator, a, b));
-            case "matches":
-                return Binary(Matches);
-            case "size":
-                return Unary(Size);
-            case "has":
-                Arity(1);
-                return Has(ops[0], scope);
-            case "mod":
-                Arity(2);
-                return Over(SizeAsInt(0), SizeAsInt(1), (a, b) => Arithmetic(e.Operator, a, b));
-            case "div" when ops.Count == 2 && ops[0].Equals(ops[1]):
-                // Compare operands in the same scope, before parameterization hides their literal
-                // values. For a conditional operand each arm divides only by itself.
-                return Over(Arg(0), term => Arithmetic("div", term, term));
-            case "add" or "sub" or "mult" or "div":
-                return Binary((a, b) => Arithmetic(e.Operator, a, b));
-            case "exists" or "all" or "exists_one" or "filter" or "map":
-                return Macro(e.Operator, ops, scope);
-            case "hasIntersection" or "has_intersection":
-                return Binary(HasIntersection);
-            case "except" or "intersect" or "isSubset":
-                return Binary((a, b) => ListFunction(e.Operator, a, b));
-            case "list":
-                {
-                    var items = ops.Select(o => Translate(o, scope)).ToList();
-                    return items.All(i => i is ConstTerm) ? new ConstTerm(items.Select(i => ((ConstTerm)i).Value).ToList()) : new TermList(items);
-                }
-            case "struct":
-                return Struct(ops, scope);
-            case "timestamp":
-                return Unary(Timestamp);
-            case "timeSince":
-                return Unary(TimeSince);
-            case "getFullYear":
-                return Unary(FullYear);
-            case "duration":
-                Arity(1);
-                return Arg(0) is ConstTerm { Value: string s }
-                    ? Cel.ParseDuration(s) is { } d ? new ConstTerm(d) : ErrorTerm.Instance
-                    : throw Refuse("duration() over a value read from the store has no translation; only a literal duration is supported.");
-            case "string":
-                return Unary(ToText);
-            case "double":
-                return Unary(t => t switch
-                {
-                    ConstTerm { Value: double } c => c,
-                    ConstTerm { Value: long l } => new ConstTerm((double)l),
-                    ScalarTerm { Kind: ScalarKind.Double } num => num.Strict(),
-                    ScalarTerm { Kind: ScalarKind.Int } i => new ScalarTerm(Expression.Convert(i.Strict().Value, typeof(double?)), i.Strict().Defined, ScalarKind.Double, false),
-                    _ => throw Refuse("double() is translated only over a number: a SQL CAST of a string accepts spellings CEL rejects as malformed."),
-                });
-            case "int":
-                return Unary(ToInt);
-            case "upperAscii" or "lowerAscii":
-                return Unary(t => AsciiCase(e.Operator == "upperAscii", t));
-            case "get-field":
-                Arity(2);
-                if (ops[1].NodeCase != Operand.NodeOneofCase.Variable)
-                {
-                    throw Refuse("get-field() names its field with something other than an identifier.");
-                }
-                if (ops[0].NodeCase == Operand.NodeOneofCase.Variable && Compound(ops[0].Variable, ops[1].Variable, scope) is { } field)
-                {
-                    return field;
-                }
-                return Over(Arg(0), t => Member(t, ops[1].Variable, ops[1].Variable));
-            case "index":
-                Arity(2);
-                if (ops[0].NodeCase == Operand.NodeOneofCase.Variable && ops[1].NodeCase == Operand.NodeOneofCase.Value
-                    && ops[1].Value.KindCase == Google.Protobuf.WellKnownTypes.Value.KindOneofCase.StringValue
-                    && Compound(ops[0].Variable, ops[1].Value.StringValue, scope) is { } member)
-                {
-                    return member;
-                }
-                return Over(Arg(0), Arg(1), Index);
-            case "hierarchy":
-                return HierarchyOf(ops.Select(o => Translate(o, scope)).ToList());
-            case "ancestorOf" or "descendentOf" or "overlaps":
-                return Binary((a, b) => HierarchyRelation(e.Operator, a, b));
-            case "immediateChildOf" or "immediateParentOf" or "siblingOf" or "commonAncestors":
-                throw Refuse($"The hierarchy function {e.Operator}() has no translation in this adapter.");
-            case "lambda":
-                throw Refuse("A lambda appears outside a macro.");
-            default:
-                throw Refuse($"Operator '{e.Operator}' has no translation.");
+            ScalarTerm { Kind: ScalarKind.Double } s => s with { Value = Expression.Convert(s.Value, typeof(long?)), Kind = ScalarKind.Int },
+            ConstTerm { Value: double d } when Cel.IsIntLiteral(d, out var n) => new ConstTerm(n),
+            _ => term,
+        };
+    }
+
+    private static Term ListOf(IReadOnlyList<Term> items) =>
+        items.All(i => i is ConstTerm) ? new ConstTerm(items.Select(i => ((ConstTerm)i).Value).ToList()) : new TermList(items);
+
+    private static Term Duration(Term term) => term is ConstTerm { Value: string s }
+        ? Cel.ParseDuration(s) is { } d ? new ConstTerm(d) : ErrorTerm.Instance
+        : throw Refuse("duration() over a value read from the store has no translation; only a literal duration is supported.");
+
+    private static Term ToDouble(Term term) => term switch
+    {
+        ConstTerm { Value: double } c => c,
+        ConstTerm { Value: long l } => new ConstTerm((double)l),
+        ScalarTerm { Kind: ScalarKind.Double } num => num.Strict(),
+        ScalarTerm { Kind: ScalarKind.Int } i => new ScalarTerm(Expression.Convert(i.Strict().Value, typeof(double?)), i.Strict().Defined, ScalarKind.Double, false),
+        _ => throw Refuse("double() is translated only over a number: a SQL CAST of a string accepts spellings CEL rejects as malformed."),
+    };
+
+    private Term GetField(IList<Operand> ops, ImmutableDictionary<string, Term> scope)
+    {
+        if (ops[1].NodeCase != Operand.NodeOneofCase.Variable)
+        {
+            throw Refuse("get-field() names its field with something other than an identifier.");
         }
+        if (ops[0].NodeCase == Operand.NodeOneofCase.Variable && Compound(ops[0].Variable, ops[1].Variable, scope) is { } field)
+        {
+            return field;
+        }
+        return Over(Translate(ops[0], scope), t => Member(t, ops[1].Variable, ops[1].Variable));
+    }
+
+    private Term IndexOf(IList<Operand> ops, ImmutableDictionary<string, Term> scope)
+    {
+        if (ops[0].NodeCase == Operand.NodeOneofCase.Variable && ops[1].NodeCase == Operand.NodeOneofCase.Value
+            && ops[1].Value.KindCase == Google.Protobuf.WellKnownTypes.Value.KindOneofCase.StringValue
+            && Compound(ops[0].Variable, ops[1].Value.StringValue, scope) is { } member)
+        {
+            return member;
+        }
+        return Over(Translate(ops[0], scope), Translate(ops[1], scope), Index);
     }
 
     private static QueryPlanRefusedException Refuse(string message) => new(message);
+
+    private static QueryPlanRefusedException NumberTextRefusal() => Refuse("string() of a number is translated only against a literal: CEL's rendering of a number has no SQL spelling that agrees with it on every provider.");
 
     // -- conditional values ---------------------------------------------------------------------
 
@@ -588,7 +546,14 @@ internal sealed partial class Translator
         _ => "eq",
     };
 
-    private static BoolTerm Decided(bool holds) => holds ? new BoolTerm(Ex.True, Ex.False) : new BoolTerm(Ex.False, Ex.True);
+    private static BoolTerm Decided(bool holds) => Settled(holds, Ex.True);
+
+    /// <summary>The same answer on every row where <paramref name="defined"/> holds.</summary>
+    private static BoolTerm Settled(bool holds, Expression defined) => holds ? new BoolTerm(defined, Ex.False) : new BoolTerm(Ex.False, defined);
+
+    /// <summary>A comparison whose left side lies wholly below, or wholly above, its right side.</summary>
+    private static BoolTerm Apart(string op, bool below, Expression defined) =>
+        Settled(op switch { "lt" or "le" => below, "gt" or "ge" => !below, "ne" => true, _ => false }, defined);
 
     private BoolTerm Compare(string op, Term left, Term right)
     {
@@ -620,6 +585,8 @@ internal sealed partial class Translator
         };
     }
 
+    private static List<Term> Constants(IEnumerable<object> items) => [.. items.Select(i => (Term)new ConstTerm(i))];
+
     private static bool NotAList(Term t) => t is ScalarTerm or BoolTerm or ErrorTerm || (t is ConstTerm && !IsList(t));
 
     private static bool IsList(Term t) => t is ListTerm or TermList or GuardedList or CountedList or ConcatList or ConstTerm { Value: List<object> };
@@ -636,19 +603,13 @@ internal sealed partial class Translator
             case (ScalarKind.Int, double d):
                 {
                     var strict = s.Strict();
-                    if (double.IsNaN(d)) return op == "ne" ? new BoolTerm(strict.Defined, Ex.False) : new BoolTerm(Ex.False, strict.Defined);
+                    if (double.IsNaN(d)) return Settled(op == "ne", strict.Defined);
                     if (IntLiteral(d, out var exact)) return Compare(op, s, new ConstTerm(exact));
-                    if (d >= IntUpper || d < IntLower)
-                    {
-                        var below = d >= IntUpper;
-                        var holds = op switch { "lt" or "le" => below, "gt" or "ge" => !below, "ne" => true, _ => false };
-                        return holds ? new BoolTerm(strict.Defined, Ex.False) : new BoolTerm(Ex.False, strict.Defined);
-                    }
+                    if (d >= IntUpper || d < IntLower) return Apart(op, d >= IntUpper, strict.Defined);
                     // A fraction: the column is below it exactly when at most its floor, above when at least its ceiling.
                     return op switch
                     {
-                        "eq" => new BoolTerm(Ex.False, strict.Defined),
-                        "ne" => new BoolTerm(strict.Defined, Ex.False),
+                        "eq" or "ne" => Settled(op == "ne", strict.Defined),
                         "lt" or "le" => Compare("le", s, new ConstTerm((long)Math.Floor(d))),
                         _ => Compare("ge", s, new ConstTerm((long)Math.Ceiling(d))),
                     };
@@ -662,8 +623,7 @@ internal sealed partial class Translator
                     var roundedDown = Cel.CompareIntDouble(l, nearest) > 0;
                     return op switch
                     {
-                        "eq" => new BoolTerm(Ex.False, strict.Defined),
-                        "ne" => new BoolTerm(strict.Defined, Ex.False),
+                        "eq" or "ne" => Settled(op == "ne", strict.Defined),
                         "lt" or "le" => Compare(roundedDown ? "le" : "lt", s, new ConstTerm(nearest)),
                         _ => Compare(roundedDown ? "gt" : "ge", s, new ConstTerm(nearest)),
                     };
@@ -688,12 +648,7 @@ internal sealed partial class Translator
                 _ => c >= 0,
             } : null,
         };
-        return result switch
-        {
-            true => Decided(true),
-            false => Decided(false),
-            null => BoolTerm.Error,
-        };
+        return result is { } holds ? Decided(holds) : BoolTerm.Error;
     }
 
     private BoolTerm Equality(ScalarTerm s, Term other)
@@ -702,21 +657,17 @@ internal sealed partial class Translator
         {
             return s.Nullable
                 ? new BoolTerm(Ex.And(s.Defined, Ex.IsNull(s.Value)), Ex.And(s.Defined, Ex.NotNull(s.Value)))
-                : new BoolTerm(Ex.False, s.Defined);
+                : Settled(false, s.Defined);
         }
         if (other is ConstTerm c)
         {
             var kind = ConstKind(c.Value);
             RefuseTextualTimestamp(s.Kind, kind);
-            if (kind != s.Kind)
-            {
-                return new BoolTerm(Ex.False, s.Defined);
-            }
-            if (c.Value is double d && !double.IsFinite(d) || (c.Value is CelTimestamp ts && ts.ToDateTime(TicksPerUnit).Truncated)
+            // A value of another type, or one the store cannot hold: PostgreSQL text holds no NUL.
+            if (kind != s.Kind || (c.Value is double d && !double.IsFinite(d)) || (c.Value is CelTimestamp ts && ts.ToDateTime(TicksPerUnit).Truncated)
                 || (_provider == DatabaseProvider.PostgreSql && c.Value is string text && text.Contains('\0', StringComparison.Ordinal)))
             {
-                // A value the store cannot hold: PostgreSQL text holds no NUL.
-                return new BoolTerm(Ex.False, s.Defined);
+                return Settled(false, s.Defined);
             }
             var equal = ValueEquals(s, ConstExpression(c.Value, s.Value.Type));
             return new BoolTerm(
@@ -731,10 +682,7 @@ internal sealed partial class Translator
         }
         var defined = Ex.And(s.Defined, t.Defined);
         var bothNull = s.Nullable && t.Nullable ? Ex.And(Ex.IsNull(s.Value), Ex.IsNull(t.Value)) : Ex.False;
-        if (s.Kind != t.Kind)
-        {
-            return new BoolTerm(Ex.And(defined, bothNull), Ex.And(defined, Ex.Not(bothNull)));
-        }
+        if (s.Kind != t.Kind) return Test(defined, bothNull);
         var eq = ValueEquals(s, t.Value);
         var present = Ex.And(Ex.NotNull(s.Value), Ex.NotNull(t.Value));
         var oneNull = Ex.Or(
@@ -750,9 +698,12 @@ internal sealed partial class Translator
         if ((a == ScalarKind.TimestampString && b is ScalarKind.String or ScalarKind.TimestampString)
             || (b == ScalarKind.TimestampString && a is ScalarKind.String))
         {
-            throw Refuse("A timestamp column reaches CEL as an RFC 3339 string whose exact spelling the store does not keep, so comparing it as a string has no translation. Wrap it in timestamp().");
+            throw TextualTimestampRefusal();
         }
     }
+
+    private static QueryPlanRefusedException TextualTimestampRefusal() =>
+        Refuse("A timestamp column reaches CEL as an RFC 3339 string whose exact spelling the store does not keep, so comparing it as a string has no translation. Wrap it in timestamp().");
 
     /// <summary>Equality of two present values of one kind, as CEL means it.</summary>
     private Expression ValueEquals(ScalarTerm s, Expression other)
@@ -788,9 +739,7 @@ internal sealed partial class Translator
         if (other is ConstTerm { Value: double special } && !double.IsFinite(special))
         {
             // A column holds only finite numbers: every one is below +Infinity and above -Infinity.
-            var finite = s.Strict().Defined;
-            var holds = op is "lt" or "le" ? special > 0 : special < 0;
-            return holds ? new BoolTerm(finite, Ex.False) : new BoolTerm(Ex.False, finite);
+            return Settled(op is "lt" or "le" ? special > 0 : special < 0, s.Strict().Defined);
         }
         var strict = s.Strict();
         Expression otherValue;
@@ -897,7 +846,7 @@ internal sealed partial class Translator
             case (NumberTextTerm text, ConstTerm):
                 return Unequal(op, text.Number.Strict().Defined);
             case (NumberTextTerm, _):
-                throw Refuse("string() of a number is translated only against a literal: CEL's rendering of a number has no SQL spelling that agrees with it on every provider.");
+                throw NumberTextRefusal();
             case (ShiftedTimestampTerm shifted, ConstTerm { Value: CelTimestamp t }):
                 {
                     // x + d CMP t holds exactly when x CMP t - d, where x + d stays inside CEL's range.
@@ -909,12 +858,10 @@ internal sealed partial class Translator
                     if (bound.CompareTo(CelTimestamp.Max) > 0 || bound.CompareTo(CelTimestamp.Min) < 0)
                     {
                         // The solved bound lies outside the range a column can hold, so every row falls on one side of it.
-                        var below = bound.CompareTo(CelTimestamp.Max) > 0;
-                        var holds = op switch { "lt" or "le" => below, "gt" or "ge" => !below, "ne" => true, _ => false };
-                        return holds ? new BoolTerm(inRange, Ex.False) : new BoolTerm(Ex.False, inRange);
+                        return Apart(op, bound.CompareTo(CelTimestamp.Max) > 0, inRange);
                     }
                     var solved = Compare(op, ts, new ConstTerm(bound));
-                    return new BoolTerm(Ex.And(inRange, solved.True), Ex.And(inRange, solved.False));
+                    return solved.When(inRange);
                 }
             case (ShiftedTimestampTerm shifted, ConstTerm):
                 return Unequal(op, shifted.Timestamp.Strict().Defined);
@@ -943,10 +890,9 @@ internal sealed partial class Translator
     private BoolTerm CompareYear(string op, ScalarTerm timestamp, double number)
     {
         var defined = timestamp.Defined;
-        if (double.IsNaN(number)) return op == "ne" ? new BoolTerm(defined, Ex.False) : new BoolTerm(Ex.False, defined);
-        BoolTerm AtLeast(double year) =>
-            year <= 1 ? new BoolTerm(defined, Ex.False)
-            : year > 9999 ? new BoolTerm(Ex.False, defined)
+        if (double.IsNaN(number)) return Settled(op == "ne", defined);
+        BoolTerm AtLeast(double year) => year is <= 1 or > 9999
+            ? Settled(year <= 1, defined)
             : Compare("ge", timestamp, new ConstTerm(CelTimestamp.Parse($"{(int)year:D4}-01-01T00:00:00Z")!.Value));
         var (floor, ceiling) = (Math.Floor(number), Math.Ceiling(number));
         switch (op)
@@ -962,21 +908,14 @@ internal sealed partial class Translator
             default:
                 {
                     var (from, next) = (AtLeast(number), AtLeast(number + 1));
-                    var equal = floor == number
-                        ? new BoolTerm(Ex.And(from.True, next.False), Ex.Or(from.False, next.True))
-                        : new BoolTerm(Ex.False, defined);
+                    var equal = floor == number ? BoolTerm.AllOf([from, next.Negate()]) : Settled(false, defined);
                     return op == "eq" ? equal : equal.Negate();
                 }
         }
     }
 
     /// <summary>A value of one type beside a literal of another: unequal where defined, and unordered.</summary>
-    private static BoolTerm Unequal(string op, Expression defined) => op switch
-    {
-        "eq" => new BoolTerm(Ex.False, defined),
-        "ne" => new BoolTerm(defined, Ex.False),
-        _ => BoolTerm.Error,
-    };
+    private static BoolTerm Unequal(string op, Expression defined) => op is "eq" or "ne" ? Settled(op == "ne", defined) : BoolTerm.Error;
 
     /// <summary>
     /// <c>string(number) == literal</c> holds exactly when the literal is CEL's spelling of a value and
@@ -1013,18 +952,18 @@ internal sealed partial class Translator
         switch (a, b)
         {
             case (ListTerm l, ConstTerm { Value: List<object> { Count: 0 } }):
-                equal = new BoolTerm(Ex.And(l.Defined, Ex.Not(Ex.Call(nameof(Enumerable.Any), l.ElementType, l.Source))), Ex.And(l.Defined, Ex.Call(nameof(Enumerable.Any), l.ElementType, l.Source)));
+                equal = Test(l.Defined, Ex.Not(Ex.Call(nameof(Enumerable.Any), l.ElementType, l.Source)));
                 break;
             case (ListTerm { Position: { } } l, ConstTerm { Value: List<object> items }):
-                equal = ListEquals(l, items.Select(i => (Term)new ConstTerm(i)).ToList());
+                equal = ListEquals(l, Constants(items));
                 break;
             case (ListTerm, ConstTerm { Value: List<object> }):
                 throw Refuse("Comparing a whole list read from the store needs the position of each element: declare a position column in the attribute map, and compare the list itself, since a list filtered by except() or filter() keeps no positions.");
             case (TermList list, ConstTerm { Value: List<object> items }):
-                equal = ItemsEqual(list.Items, items.Select(i => (Term)new ConstTerm(i)).ToList(), list.Defined);
+                equal = ItemsEqual(list.Items, Constants(items), list.Defined);
                 break;
             case (GuardedList g, ConstTerm { Value: List<object> { Count: 0 } }):
-                equal = new BoolTerm(Ex.And(g.Defined, Ex.Not(Ex.Or([.. g.Items.Select(i => i.Keep)]))), Ex.And(g.Defined, Ex.Or([.. g.Items.Select(i => i.Keep)])));
+                equal = Test(g.Defined, Ex.Not(Ex.Or([.. g.Items.Select(i => i.Keep)])));
                 break;
             case (CountedList counted, ConstTerm { Value: List<object> { Count: 0 } }):
                 equal = counted.Empty;
@@ -1051,17 +990,20 @@ internal sealed partial class Translator
             var eq = Compare("eq", l.Element(e), items[k]);
             holds.Add(Any(l, e, Ex.And(at, eq.True)));
         }
-        var all = Ex.And([.. holds]);
-        return new BoolTerm(Ex.And(l.Defined, all), Ex.And(l.Defined, Ex.Not(all)));
+        return Test(l.Defined, Ex.And([.. holds]));
     }
 
     private BoolTerm ItemsEqual(IReadOnlyList<Term> left, IReadOnlyList<Term> right, Expression defined)
     {
         if (left.Count != right.Count) return new BoolTerm(Ex.False, defined);
-        var pairs = left.Zip(right).Select(p => Compare("eq", p.First, p.Second)).ToList();
-        return new BoolTerm(
-            Ex.And([defined, .. pairs.Select(p => p.True)]),
-            Ex.And(defined, Ex.Or([.. pairs.Select(p => p.False)])));
+        return Every(defined, left.Zip(right).Select(p => Compare("eq", p.First, p.Second)));
+    }
+
+    /// <summary>Every term holds, where <paramref name="defined"/> does.</summary>
+    private static BoolTerm Every(Expression defined, IEnumerable<BoolTerm> terms)
+    {
+        var list = terms.ToList();
+        return new BoolTerm(Ex.And([defined, .. list.Select(t => t.True)]), Ex.And(defined, Ex.Or([.. list.Select(t => t.False)])));
     }
 
     // -- membership -----------------------------------------------------------------------------
@@ -1074,9 +1016,9 @@ internal sealed partial class Translator
         switch (haystack)
         {
             case ConstTerm { Value: List<object> items }:
-                return InItems(needle, needleDefined, items.Select(i => (Term)new ConstTerm(i)));
+                return InItems(needle, needleDefined, Constants(items));
             case TermList list:
-                return list.Guard(InItems(needle, needleDefined, list.Items));
+                return InItems(needle, needleDefined, list.Items).When(list.Defined);
             case GuardedList g:
                 {
                     var hits = g.Items.Select(i => (i.Keep, Hit: Compare("eq", needle, i.Item))).ToList();
@@ -1139,6 +1081,10 @@ internal sealed partial class Translator
         return Ex.Call(nameof(Enumerable.All), l.ElementType, l.Source, Ex.Lambda(body, e));
     }
 
+    /// <summary>Some row satisfies <paramref name="p"/>, or none can: an error where <paramref name="defined"/> does not hold.</summary>
+    private static BoolTerm Exists(ListTerm l, ParameterExpression e, BoolTerm p, Expression defined) =>
+        new(Ex.And(defined, Any(l, e, p.True)), Ex.And(defined, All(l, e, p.False)));
+
     private static Expression Count(ListTerm l, ParameterExpression e, Expression body) =>
         Ex.IsFalse(body) ? Expression.Constant(0) : Ex.Call(nameof(Enumerable.Count), l.ElementType, l.Source, Ex.Lambda(body, e));
 
@@ -1151,28 +1097,22 @@ internal sealed partial class Translator
         }
         // An operand that is no list has no hasIntersection overload: a CEL error on every row.
         if (NotAList(a) || NotAList(b)) return BoolTerm.Error;
-        if (a is not ListTerm && b is ListTerm) (a, b) = (b, a);
-        if (a is ListTerm l && b is ListTerm or TermList or ConstTerm { Value: List<object> })
+        // Related rows first, then a list literal with columns in it, then a literal.
+        if ((b is ListTerm && a is not ListTerm) || (b is TermList && a is ConstTerm)) (a, b) = (b, a);
+        switch (a, b)
         {
-            var e = Expression.Parameter(l.ElementType, "e");
-            var hit = In(l.Element(e), b);
-            return new BoolTerm(Ex.And(l.Defined, Any(l, e, hit.True)), Ex.And(l.Defined, All(l, e, hit.False)));
+            case (ListTerm l, ListTerm or TermList or ConstTerm):
+                {
+                    var e = Expression.Parameter(l.ElementType, "e");
+                    return Exists(l, e, In(l.Element(e), b), l.Defined);
+                }
+            case (TermList list, TermList or ConstTerm):
+                return BoolTerm.AnyOf(list.Items.Select(i => In(i, b))).When(list.Defined);
+            default:
+                return IsList(a) || IsList(b)
+                    ? throw Refuse("hasIntersection() over a list built by except(), intersect(), filter() or + has no translation.")
+                    : BoolTerm.Error;
         }
-        if (a is TermList && b is ConstTerm { Value: List<object> } or TermList)
-        {
-            var list = (TermList)a;
-            var hits = list.Items.Select(i => In(i, b)).ToList();
-            return list.Guard(new BoolTerm(Ex.Or([.. hits.Select(h => h.True)]), Ex.And([.. hits.Select(h => h.False)])));
-        }
-        if (a is ListTerm or TermList or ConstTerm { Value: List<object> } && b is ConstTerm { Value: List<object> } or TermList or ListTerm)
-        {
-            return HasIntersection(b, a);
-        }
-        if (IsList(a) || IsList(b))
-        {
-            throw Refuse("hasIntersection() over a list built by except(), intersect(), filter() or + has no translation.");
-        }
-        return BoolTerm.Error;
     }
 
     // -- list functions -------------------------------------------------------------------------
@@ -1195,59 +1135,53 @@ internal sealed partial class Translator
         {
             return FoldListFunction(op, x, y);
         }
-        switch (op)
+        return op switch
         {
-            case "except":
-                switch (a, b)
+            "except" => Except(a, b),
+            "intersect" => (a, b) switch
+            {
+                (ListTerm l, ConstTerm { Value: List<object> items }) => Intersect(l, items, rowsFirst: true),
+                (ConstTerm { Value: List<object> items }, ListTerm l) => Intersect(l, items, rowsFirst: false),
+                _ => throw Refuse("intersect() is translated between related rows and a literal."),
+            },
+            _ => IsSubset(a, b),
+        };
+    }
+
+    private Term Except(Term a, Term b)
+    {
+        switch (a, b)
+        {
+            case (ListTerm l, ConstTerm or TermList or ListTerm):
                 {
-                    case (ListTerm l, ConstTerm or TermList or ListTerm):
-                        {
-                            var e = Expression.Parameter(l.ElementType, "e");
-                            var keep = In(l.Element(e), b).False;
-                            return new ListTerm(Ex.Call(nameof(Enumerable.Where), l.ElementType, l.Source, Ex.Lambda(keep, e)), l.ElementType, l.Element, Ex.And(l.Defined, DefinedOf(b)));
-                        }
-                    case (ConstTerm { Value: List<object> items }, ListTerm or TermList):
-                        {
-                            var guarded = items.Select(i => (Term)new ConstTerm(i)).Select(i => (In(i, b).False, i)).ToList();
-                            return new GuardedList(guarded, DefinedOf(b));
-                        }
-                    default:
-                        throw Refuse("except() is translated from related rows, or from a literal less a list read from the store.");
+                    var e = Expression.Parameter(l.ElementType, "e");
+                    var keep = In(l.Element(e), b).False;
+                    return new ListTerm(Ex.Call(nameof(Enumerable.Where), l.ElementType, l.Source, Ex.Lambda(keep, e)), l.ElementType, l.Element, Ex.And(l.Defined, DefinedOf(b)));
                 }
-            case "intersect":
-                switch (a, b)
-                {
-                    case (ListTerm l, ConstTerm { Value: List<object> items }):
-                        return Intersect(l, items, rowsFirst: true);
-                    case (ConstTerm { Value: List<object> items }, ListTerm l):
-                        return Intersect(l, items, rowsFirst: false);
-                    default:
-                        throw Refuse("intersect() is translated between related rows and a literal.");
-                }
+            case (ConstTerm { Value: List<object> items }, ListTerm or TermList):
+                return new GuardedList([.. Constants(items).Select(i => (In(i, b).False, i))], DefinedOf(b));
             default:
+                throw Refuse("except() is translated from related rows, or from a literal less a list read from the store.");
+        }
+    }
+
+    private BoolTerm IsSubset(Term a, Term b)
+    {
+        if (b is not (ConstTerm or TermList or ListTerm)) throw Refuse("isSubset() of a list built by except(), intersect(), filter() or + has no translation.");
+        var defined = Ex.And(DefinedOf(a), DefinedOf(b));
+        switch (a)
+        {
+            case ListTerm l:
                 {
-                    if (b is not (ConstTerm or TermList or ListTerm)) throw Refuse("isSubset() of a list built by except(), intersect(), filter() or + has no translation.");
-                    var defined = Ex.And(DefinedOf(a), DefinedOf(b));
-                    switch (a)
-                    {
-                        case ListTerm l:
-                            {
-                                var e = Expression.Parameter(l.ElementType, "e");
-                                var hit = In(l.Element(e), b);
-                                return new BoolTerm(Ex.And(defined, All(l, e, hit.True)), Ex.And(defined, Any(l, e, hit.False)));
-                            }
-                        case ConstTerm or TermList:
-                            {
-                                var items = a is TermList list ? list.Items : [.. ((List<object>)((ConstTerm)a).Value).Select(i => (Term)new ConstTerm(i))];
-                                var hits = items.Select(i => In(i, b)).ToList();
-                                return new BoolTerm(
-                                    Ex.And([defined, .. hits.Select(h => h.True)]),
-                                    Ex.And(defined, Ex.Or([.. hits.Select(h => h.False)])));
-                            }
-                        default:
-                            throw Refuse("isSubset() over a list built by except(), intersect(), filter() or + has no translation.");
-                    }
+                    var e = Expression.Parameter(l.ElementType, "e");
+                    return Exists(l, e, In(l.Element(e), b).Negate(), defined).Negate();
                 }
+            case TermList list:
+                return Every(defined, list.Items.Select(i => In(i, b)));
+            case ConstTerm { Value: List<object> items }:
+                return Every(defined, Constants(items).Select(i => In(i, b)));
+            default:
+                throw Refuse("isSubset() over a list built by except(), intersect(), filter() or + has no translation.");
         }
     }
 
@@ -1292,7 +1226,7 @@ internal sealed partial class Translator
         if (receiver is ErrorTerm || argument is ErrorTerm) return BoolTerm.Error;
         if (receiver is ScalarTerm { Kind: ScalarKind.TimestampString } || argument is ScalarTerm { Kind: ScalarKind.TimestampString })
         {
-            RefuseTextualTimestamp(ScalarKind.TimestampString, ScalarKind.String);
+            throw TextualTimestampRefusal();
         }
         if (receiver is ConstTerm { Value: string r } && argument is ConstTerm { Value: string n })
         {
@@ -1305,22 +1239,28 @@ internal sealed partial class Translator
         }
         if (receiver is NumberTextTerm || argument is NumberTextTerm)
         {
-            throw Refuse("string() of a number is translated only against a literal: CEL's rendering of a number has no SQL spelling that agrees with it on every provider.");
+            throw NumberTextRefusal();
         }
-        if (receiver is not ScalarTerm { Kind: ScalarKind.String } && receiver is not ConstTerm { Value: string })
+        if ((NotAString(receiver, $"{op}() over a list or object has no translation.")
+            ?? NotAString(argument, $"{op}() with a list or object argument has no translation.")) is { } error)
         {
-            return receiver is ScalarTerm or ConstTerm ? BoolTerm.Error : throw Refuse($"{op}() over a list or object has no translation.");
-        }
-        if (argument is not ScalarTerm { Kind: ScalarKind.String } && argument is not ConstTerm { Value: string })
-        {
-            return argument is ScalarTerm or ConstTerm ? BoolTerm.Error : throw Refuse($"{op}() with a list or object argument has no translation.");
+            return error;
         }
         var (value, valueDefined) = StringOperand(receiver);
         var (needle, needleDefined) = StringOperand(argument);
-        var match = Match(op, value, needle, (argument as ConstTerm)?.Value as string);
-        var defined = Ex.And(valueDefined, needleDefined);
-        return new BoolTerm(Ex.And(defined, match), Ex.And(defined, Ex.Not(match)));
+        return Test(Ex.And(valueDefined, needleDefined), Match(op, value, needle, (argument as ConstTerm)?.Value as string));
     }
+
+    /// <summary>Null for a string; for any other scalar the CEL error a string function makes of it.</summary>
+    private static BoolTerm? NotAString(Term t, string refusal) => t switch
+    {
+        ScalarTerm { Kind: ScalarKind.String } or ConstTerm { Value: string } => null,
+        ScalarTerm or ConstTerm => BoolTerm.Error,
+        _ => throw Refuse(refusal),
+    };
+
+    /// <summary>A two-valued predicate, an error where <paramref name="defined"/> does not hold.</summary>
+    private static BoolTerm Test(Expression defined, Expression predicate) => new(Ex.And(defined, predicate), Ex.And(defined, Ex.Not(predicate)));
 
     private static (Expression Value, Expression Defined) StringOperand(Term t) => t switch
     {
@@ -1423,9 +1363,11 @@ internal sealed partial class Translator
 
     private Term Size(Term term)
     {
-        if (term is CaseTerm) return Over(term, Size);
+        static ScalarTerm Number(Expression count, Expression defined) => new(Expression.Convert(count, typeof(double?)), defined, ScalarKind.Double, false);
         switch (term)
         {
+            case CaseTerm:
+                return Over(term, Size);
             case ConstTerm { Value: string s }:
                 return new ConstTerm((double)Cel.CodePointLength(s));
             case ConstTerm { Value: List<object> l }:
@@ -1433,42 +1375,20 @@ internal sealed partial class Translator
             case ConstTerm { Value: Dictionary<string, object> m }:
                 return new ConstTerm((double)m.Count);
             case ScalarTerm { Kind: ScalarKind.String } s:
-                var strict = s.Strict();
-                return new ScalarTerm(Expression.Convert(StringLength(strict.Value), typeof(double?)), strict.Defined, ScalarKind.Double, false);
+                return Number(StringLength(s.Strict().Value), s.Strict().Defined);
             case ScalarTerm { Kind: ScalarKind.TimestampString }:
-                RefuseTextualTimestamp(ScalarKind.TimestampString, ScalarKind.String);
-                return ErrorTerm.Instance;
+                throw TextualTimestampRefusal();
             case ListTerm l:
-                return new ScalarTerm(
-                    Expression.Convert(Ex.Call(nameof(Enumerable.Count), l.ElementType, l.Source), typeof(double?)),
-                    l.Defined, ScalarKind.Double, false);
+                return Number(Ex.Call(nameof(Enumerable.Count), l.ElementType, l.Source), l.Defined);
             case TermList t:
                 return new ScalarTerm(Ex.Parameter((double?)t.Items.Count, typeof(double?)), t.Defined, ScalarKind.Double, false);
             case GuardedList g:
-                {
-                    Expression count = Expression.Constant(0);
-                    foreach (var (keep, _) in g.Items)
-                    {
-                        count = Expression.Add(count, Expression.Condition(keep, Expression.Constant(1), Expression.Constant(0)));
-                    }
-                    return new ScalarTerm(Expression.Convert(count, typeof(double?)), g.Defined, ScalarKind.Double, false);
-                }
+                return Number(g.Items.Aggregate((Expression)Expression.Constant(0), (count, i) =>
+                    Expression.Add(count, Expression.Condition(i.Keep, Expression.Constant(1), Expression.Constant(0)))), g.Defined);
             case CountedList c:
-                return new ScalarTerm(Expression.Convert(c.Count, typeof(double?)), c.Defined, ScalarKind.Double, false);
+                return Number(c.Count, c.Defined);
             case ConcatList c:
-                {
-                    var parts = c.Parts.Select(Size).ToList();
-                    if (parts.Any(p => p is ErrorTerm)) return ErrorTerm.Instance;
-                    var sizes = parts.Select(p => p switch
-                    {
-                        ScalarTerm s => s,
-                        ConstTerm { Value: double n } => new ScalarTerm(Expression.Constant((double?)n, typeof(double?)), Ex.True, ScalarKind.Double, false),
-                        _ => throw Refuse("size() of a concatenation of conditional lists has no translation."),
-                    }).ToList();
-                    return new ScalarTerm(
-                        sizes.Skip(1).Aggregate(sizes[0].Value, (sum, s) => Expression.Add(sum, s.Value)),
-                        Ex.And([.. sizes.Select(s => s.Defined)]), ScalarKind.Double, false);
-                }
+                return ConcatSize(c);
             case NumberTextTerm:
                 throw Refuse("size() of string() of a number has no translation: CEL's rendering of a number has no SQL spelling that agrees with it on every provider.");
             case ScalarTerm or ConstTerm or ErrorTerm or BoolTerm or ShiftedTimestampTerm or SinceTerm:
@@ -1476,6 +1396,21 @@ internal sealed partial class Translator
             default:
                 throw Refuse("size() of an object has no translation.");
         }
+    }
+
+    private Term ConcatSize(ConcatList c)
+    {
+        var parts = c.Parts.Select(Size).ToList();
+        if (parts.Any(p => p is ErrorTerm)) return ErrorTerm.Instance;
+        var sizes = parts.Select(p => p switch
+        {
+            ScalarTerm s => s,
+            ConstTerm { Value: double n } => new ScalarTerm(Expression.Constant((double?)n, typeof(double?)), Ex.True, ScalarKind.Double, false),
+            _ => throw Refuse("size() of a concatenation of conditional lists has no translation."),
+        }).ToList();
+        return new ScalarTerm(
+            sizes.Skip(1).Aggregate(sizes[0].Value, (sum, s) => Expression.Add(sum, s.Value)),
+            Ex.And([.. sizes.Select(s => s.Defined)]), ScalarKind.Double, false);
     }
 
     /// <summary>
@@ -1501,8 +1436,7 @@ internal sealed partial class Translator
                     return new ScalarTerm(value, strict.Defined, ScalarKind.String, false);
                 }
             case ScalarTerm { Kind: ScalarKind.TimestampString }:
-                RefuseTextualTimestamp(ScalarKind.TimestampString, ScalarKind.String);
-                return ErrorTerm.Instance;
+                throw TextualTimestampRefusal();
             case ScalarTerm or ConstTerm or ErrorTerm or BoolTerm:
                 return ErrorTerm.Instance;
             default:
@@ -1524,12 +1458,9 @@ internal sealed partial class Translator
         {
             return pattern is ConstTerm ? BoolTerm.Error : throw Refuse("matches() with a pattern read from the store has no translation: the pattern is lowered when the plan is translated.");
         }
-        if (receiver is ScalarTerm { Kind: ScalarKind.TimestampString }) RefuseTextualTimestamp(ScalarKind.TimestampString, ScalarKind.String);
-        if (receiver is NumberTextTerm) throw Refuse("string() of a number is translated only against a literal: CEL's rendering of a number has no SQL spelling that agrees with it on every provider.");
-        if (receiver is not (ConstTerm { Value: string } or ScalarTerm { Kind: ScalarKind.String }))
-        {
-            return receiver is ScalarTerm or ConstTerm ? BoolTerm.Error : throw Refuse("matches() over a list or object has no translation.");
-        }
+        if (receiver is ScalarTerm { Kind: ScalarKind.TimestampString }) throw TextualTimestampRefusal();
+        if (receiver is NumberTextTerm) throw NumberTextRefusal();
+        if (NotAString(receiver, "matches() over a list or object has no translation.") is { } error) return error;
         var plans = RegexLowering.Compile(p);
         if (plans is null) return BoolTerm.Error;
         if (receiver is ConstTerm { Value: string value })
@@ -1545,12 +1476,7 @@ internal sealed partial class Translator
 
     private BoolTerm LowerRegex(RegexLowering.Plan plan, ScalarTerm value)
     {
-        BoolTerm AnyOf(IEnumerable<BoolTerm> terms)
-        {
-            var list = terms.ToList();
-            return new BoolTerm(Ex.Or([.. list.Select(t => t.True)]), Ex.And([.. list.Select(t => t.False)]));
-        }
-        BoolTerm AllOf(params BoolTerm[] terms) => new(Ex.And([.. terms.Select(t => t.True)]), Ex.Or([.. terms.Select(t => t.False)]));
+        BoolTerm AllOf(params BoolTerm[] terms) => BoolTerm.AllOf(terms);
         BoolTerm AtLeast(int characters) => characters > 0 ? Compare("ge", Size(value), new ConstTerm((double)characters)) : Decided(true);
         BoolTerm NoNewline() => StringMatch("contains", value, new ConstTerm("\n")).Negate();
         switch (plan)
@@ -1558,7 +1484,7 @@ internal sealed partial class Translator
             case RegexLowering.OneOf e:
                 return In(value, new ConstTerm(e.Literals.Cast<object>().ToList()));
             case RegexLowering.Matches m:
-                return AnyOf(m.Literals.Select(l => StringMatch(m.Operator, value, new ConstTerm(l))));
+                return BoolTerm.AnyOf(m.Literals.Select(l => StringMatch(m.Operator, value, new ConstTerm(l))));
             case RegexLowering.AllCharactersIn a:
                 {
                     // Remove every allowed character; nothing may be left.
@@ -1570,7 +1496,7 @@ internal sealed partial class Translator
                 return AllOf(NoNewline(), AtLeast(n.Min));
             case RegexLowering.PrefixSuffix p:
                 return AllOf(
-                    AnyOf(p.Pairs.Select(pair => AllOf(
+                    BoolTerm.AnyOf(p.Pairs.Select(pair => AllOf(
                         StringMatch("startsWith", value, new ConstTerm(pair.Prefix)),
                         StringMatch("endsWith", value, new ConstTerm(pair.Suffix)),
                         AtLeast(Cel.CodePointLength(pair.Prefix) + p.Min + Cel.CodePointLength(pair.Suffix))))),
@@ -1649,7 +1575,7 @@ internal sealed partial class Translator
         // CEL's has() errors when the object holding the tested field is itself absent.
         var enclosing = name[..name.LastIndexOf('.')];
         var defined = enclosing.Count(c => c == '.') < 2 ? Ex.True : HasPrefix(enclosing)?.True ?? Ex.True;
-        return new BoolTerm(Ex.And(defined, present), Ex.And(defined, Ex.Not(present)));
+        return Test(defined, present);
     }
 
     // -- arithmetic -----------------------------------------------------------------------------
@@ -1657,29 +1583,10 @@ internal sealed partial class Translator
     private Term Arithmetic(string op, Term left, Term right)
     {
         if (left is CaseTerm || right is CaseTerm) return Over(left, right, (x, y) => Arithmetic(op, x, y));
-        if (left is ConstTerm { Value: var a } && right is ConstTerm { Value: var b })
-        {
-            return FoldArithmetic(op, a, b);
-        }
+        if (left is ConstTerm { Value: var a } && right is ConstTerm { Value: var b }) return FoldArithmetic(op, a, b);
         if (left is ErrorTerm || right is ErrorTerm) return ErrorTerm.Instance;
-        if (IsList(left) && IsList(right))
-        {
-            return op == "add" ? Concat(left, right) : ErrorTerm.Instance;
-        }
-        if (IsList(left) || IsList(right) || left is ObjectTerm || right is ObjectTerm)
-        {
-            return left is ListTerm or TermList or ConstTerm or ScalarTerm && right is ListTerm or TermList or ConstTerm or ScalarTerm
-                ? ErrorTerm.Instance
-                : throw Refuse($"Arithmetic over a list built by except(), intersect(), filter() or + has no translation.");
-        }
-        if (left is ScalarTerm { Kind: ScalarKind.Timestamp } or ShiftedTimestampTerm && right is ConstTerm { Value: CelDuration d1 } && op is "add" or "sub")
-        {
-            return Shift(left, op == "add" ? d1.Nanos : -d1.Nanos);
-        }
-        if (left is ConstTerm { Value: CelDuration d2 } && right is ScalarTerm { Kind: ScalarKind.Timestamp } or ShiftedTimestampTerm && op == "add")
-        {
-            return Shift(right, d2.Nanos);
-        }
+        if (IsList(left) || IsList(right) || left is ObjectTerm || right is ObjectTerm) return ListArithmetic(op, left, right);
+        if (Shifted(op, left, right) is { } shifted) return shifted;
         if (left is not (ScalarTerm or ConstTerm) || right is not (ScalarTerm or ConstTerm))
         {
             throw Refuse("Arithmetic over string() of a number, a shifted timestamp or timeSince() has no translation.");
@@ -1687,48 +1594,67 @@ internal sealed partial class Translator
         // A whole-number literal beside an int is an int: CEL has no int + double overload, so the policy compiled with an int literal.
         (left, right) = (CountAsInt(left), CountAsInt(right));
         (left, right) = (IntLiteralBeside(left, right), IntLiteralBeside(right, left));
-        var kind = KindOf(left);
-        if (kind != KindOf(right) || kind is null)
+        var (kind, other) = (KindOf(left), KindOf(right));
+        if (kind != other || kind is null) return MixedArithmetic(left, right, kind, other);
+        return kind switch
         {
-            // A timestamp column read bare is a string to CEL, which no number or boolean adds to.
-            if ((kind == ScalarKind.TimestampString && KindOf(right) is ScalarKind.Double or ScalarKind.Int or ScalarKind.Bool)
-                || (KindOf(right) == ScalarKind.TimestampString && kind is ScalarKind.Double or ScalarKind.Int or ScalarKind.Bool))
-            {
-                return ErrorTerm.Instance;
-            }
-            if (kind is ScalarKind.Timestamp or ScalarKind.TimestampString || KindOf(right) is ScalarKind.Timestamp or ScalarKind.TimestampString
-                || left is ConstTerm { Value: CelDuration } || right is ConstTerm { Value: CelDuration })
-            {
-                throw Refuse("Timestamp arithmetic over a column has no translation.");
-            }
-            return ErrorTerm.Instance;
-        }
-        if (kind == ScalarKind.String) return op == "add" ? Concatenate(left, right) : ErrorTerm.Instance;
-        if (kind == ScalarKind.Int) return IntArithmetic(op, left, right);
-        if (kind != ScalarKind.Double)
-        {
-            return kind == ScalarKind.Bool ? ErrorTerm.Instance : throw Refuse("Timestamp arithmetic over a column has no translation.");
-        }
+            ScalarKind.String => op == "add" ? Concatenate(left, right) : ErrorTerm.Instance,
+            ScalarKind.Int => IntArithmetic(op, left, right),
+            ScalarKind.Double => DoubleArithmetic(op, left, right),
+            ScalarKind.Bool => ErrorTerm.Instance,
+            _ => throw Refuse("Timestamp arithmetic over a column has no translation."),
+        };
+    }
+
+    private static Term ListArithmetic(string op, Term left, Term right)
+    {
+        if (IsList(left) && IsList(right)) return op == "add" ? Concat(left, right) : ErrorTerm.Instance;
+        return left is ListTerm or TermList or ConstTerm or ScalarTerm && right is ListTerm or TermList or ConstTerm or ScalarTerm
+            ? ErrorTerm.Instance
+            : throw Refuse($"Arithmetic over a list built by except(), intersect(), filter() or + has no translation.");
+    }
+
+    /// <summary>A timestamp read from the store plus or minus a literal duration, or null for any other operands.</summary>
+    private static Term? Shifted(string op, Term left, Term right) => (left, right) switch
+    {
+        (ScalarTerm { Kind: ScalarKind.Timestamp } or ShiftedTimestampTerm, ConstTerm { Value: CelDuration d }) when op is "add" or "sub" =>
+            Shift(left, op == "add" ? d.Nanos : -d.Nanos),
+        (ConstTerm { Value: CelDuration d }, ScalarTerm { Kind: ScalarKind.Timestamp } or ShiftedTimestampTerm) when op == "add" => Shift(right, d.Nanos),
+        _ => null,
+    };
+
+    /// <summary>Operands of two CEL types: no overload, so an error, unless a timestamp the store would have to compute is involved.</summary>
+    private static Term MixedArithmetic(Term left, Term right, ScalarKind? kind, ScalarKind? other)
+    {
+        static bool Plain(ScalarKind? k) => k is ScalarKind.Double or ScalarKind.Int or ScalarKind.Bool;
+        static bool Timed(ScalarKind? k, Term t) => k is ScalarKind.Timestamp or ScalarKind.TimestampString || t is ConstTerm { Value: CelDuration };
+        // A timestamp column read bare is a string to CEL, which no number or boolean adds to.
+        if ((kind == ScalarKind.TimestampString && Plain(other)) || (other == ScalarKind.TimestampString && Plain(kind))) return ErrorTerm.Instance;
+        return Timed(kind, left) || Timed(other, right) ? throw Refuse("Timestamp arithmetic over a column has no translation.") : ErrorTerm.Instance;
+    }
+
+    private Term DoubleArithmetic(string op, Term left, Term right)
+    {
         if (op == "mod") return ErrorTerm.Instance;
         if (left is ConstTerm { Value: double x } && !double.IsFinite(x)) return NonFinite(op, x, (ScalarTerm)right, constantFirst: true);
         if (right is ConstTerm { Value: double y } && !double.IsFinite(y)) return NonFinite(op, y, (ScalarTerm)left, constantFirst: false);
-        if (op == "div" && right is ConstTerm { Value: 0.0 } or ScalarTerm)
-        {
-            return Divide(left, right);
-        }
+        if (op == "div" && right is ConstTerm { Value: 0.0 } or ScalarTerm) return Divide(left, right);
         var (l, ld) = Leaf(left, typeof(double?));
         var (r, rd) = Leaf(right, typeof(double?));
-        Expression value = op switch
-        {
-            "add" => Expression.Add(l, r),
-            "sub" => Expression.Subtract(l, r),
-            "mult" => Expression.Multiply(l, r),
-            _ => Expression.Divide(l, r),
-        };
+        var value = Operation(op, l, r);
         var fits = _provider == DatabaseProvider.Sqlite ? null : FitsInDouble(op, l, r, right);
         if (fits is null) return new ScalarTerm(value, Ex.And(ld, rd), ScalarKind.Double, false);
         return new ScalarTerm(Expression.Condition(fits, value, Expression.Constant(null, typeof(double?))), Ex.And(ld, rd, fits), ScalarKind.Double, false);
     }
+
+    private static Expression Operation(string op, Expression l, Expression r) => op switch
+    {
+        "add" => Expression.Add(l, r),
+        "sub" => Expression.Subtract(l, r),
+        "mult" => Expression.Multiply(l, r),
+        "div" => Expression.Divide(l, r),
+        _ => Expression.Modulo(l, r),
+    };
 
     /// <summary>
     /// PostgreSQL and SQL Server fail the whole query on a double that overflows, where CEL yields an
@@ -1821,22 +1747,10 @@ internal sealed partial class Translator
             var zero = Expression.Equal(r, Expression.Constant(0L, typeof(long?)));
             var overflow = Ex.And(Expression.Equal(l, Expression.Constant(long.MinValue, typeof(long?))), Expression.Equal(r, Expression.Constant(-1L, typeof(long?))));
             var legal = Ex.And(Ex.Not(zero), Ex.Not(overflow));
-            var result = op == "div" ? Expression.Divide(l, r) : Expression.Modulo(l, r);
-            return new ScalarTerm(Expression.Condition(legal, result, Expression.Constant(null, typeof(long?))), Ex.And(defined, legal), ScalarKind.Int, false);
+            return new ScalarTerm(Expression.Condition(legal, Operation(op, l, r), Expression.Constant(null, typeof(long?))), Ex.And(defined, legal), ScalarKind.Int, false);
         }
-        Expression value = op switch
-        {
-            "add" => Expression.Add(l, r),
-            "sub" => Expression.Subtract(l, r),
-            _ => Expression.Multiply(l, r),
-        };
-        var (ld2, rd2) = (Expression.Convert(l, typeof(double?)), Expression.Convert(r, typeof(double?)));
-        Expression approximate = op switch
-        {
-            "add" => Expression.Add(ld2, rd2),
-            "sub" => Expression.Subtract(ld2, rd2),
-            _ => Expression.Multiply(ld2, rd2),
-        };
+        var value = Operation(op, l, r);
+        var approximate = Operation(op, Expression.Convert(l, typeof(double?)), Expression.Convert(r, typeof(double?)));
         var fits = Ex.And(
             Expression.GreaterThanOrEqual(approximate, Expression.Constant(-IntOverflowMargin, typeof(double?))),
             Expression.LessThanOrEqual(approximate, Expression.Constant(IntOverflowMargin, typeof(double?))));
@@ -1955,47 +1869,35 @@ internal sealed partial class Translator
     /// range. Over a string column it is refused: a SQL CAST reads a numeric prefix where CEL requires the
     /// whole string.
     /// </summary>
-    private Term ToInt(Term term)
+    private Term ToInt(Term term) => term switch
     {
-        if (term is CaseTerm) return Over(term, ToInt);
-        switch (term)
-        {
-            case ConstTerm { Value: long } c:
-                return c;
-            case ConstTerm { Value: double d }:
-                return double.IsFinite(d) && d > IntLower && d < IntUpper ? new ConstTerm((long)Math.Truncate(d)) : ErrorTerm.Instance;
-            case ConstTerm { Value: string s }:
-                return Cel.ParseGoInt(s) is { } parsed ? new ConstTerm(parsed) : ErrorTerm.Instance;
-            case ScalarTerm { Kind: ScalarKind.Int } i:
-                return i.Strict();
-            case ScalarTerm { Kind: ScalarKind.Double } n:
-                {
-                    var strict = n.Strict();
-                    var inRange = Ex.And(
-                        Expression.GreaterThan(strict.Value, Expression.Constant(IntLower, typeof(double?))),
-                        Expression.LessThan(strict.Value, Expression.Constant(IntUpper, typeof(double?))));
-                    // SQLite's CAST truncates toward zero; SQL Server and PostgreSQL round, so they truncate first.
-                    var truncated = _provider == DatabaseProvider.Sqlite
-                        ? strict.Value
-                        : Expression.Convert(Expression.Call(MathTruncate, Expression.Convert(strict.Value, typeof(double))), typeof(double?));
-                    // SQL Server may run the CAST before a sibling guard and abort the query.
-                    Expression value = Expression.Convert(truncated, typeof(long?));
-                    if (_provider != DatabaseProvider.Sqlite)
-                        value = Expression.Condition(inRange, value, Expression.Constant(null, typeof(long?)));
-                    return new ScalarTerm(value, Ex.And(strict.Defined, inRange), ScalarKind.Int, false);
-                }
-            case ScalarTerm { Kind: ScalarKind.String }:
-                throw Refuse("int() over a string column has no translation: a SQL CAST reads a numeric prefix where CEL requires the whole string.");
-            case ScalarTerm { Kind: ScalarKind.TimestampString }:
-                RefuseTextualTimestamp(ScalarKind.TimestampString, ScalarKind.String);
-                return ErrorTerm.Instance;
-            case ScalarTerm { Kind: ScalarKind.Timestamp } or ConstTerm { Value: CelTimestamp }:
-                throw Refuse("int() of a timestamp has no translation.");
-            case ScalarTerm or ConstTerm or ErrorTerm or BoolTerm:
-                return ErrorTerm.Instance;
-            default:
-                throw Refuse("int() over a list or object has no translation.");
-        }
+        CaseTerm => Over(term, ToInt),
+        ConstTerm { Value: long } c => c,
+        ConstTerm { Value: double d } => double.IsFinite(d) && d > IntLower && d < IntUpper ? new ConstTerm((long)Math.Truncate(d)) : ErrorTerm.Instance,
+        ConstTerm { Value: string s } => Cel.ParseGoInt(s) is { } parsed ? new ConstTerm(parsed) : ErrorTerm.Instance,
+        ScalarTerm { Kind: ScalarKind.Int } i => i.Strict(),
+        ScalarTerm { Kind: ScalarKind.Double } n => Truncated(n.Strict()),
+        ScalarTerm { Kind: ScalarKind.String } => throw Refuse("int() over a string column has no translation: a SQL CAST reads a numeric prefix where CEL requires the whole string."),
+        ScalarTerm { Kind: ScalarKind.TimestampString } => throw TextualTimestampRefusal(),
+        ScalarTerm { Kind: ScalarKind.Timestamp } or ConstTerm { Value: CelTimestamp } => throw Refuse("int() of a timestamp has no translation."),
+        ScalarTerm or ConstTerm or ErrorTerm or BoolTerm => ErrorTerm.Instance,
+        _ => throw Refuse("int() over a list or object has no translation."),
+    };
+
+    private ScalarTerm Truncated(ScalarTerm strict)
+    {
+        var inRange = Ex.And(
+            Expression.GreaterThan(strict.Value, Expression.Constant(IntLower, typeof(double?))),
+            Expression.LessThan(strict.Value, Expression.Constant(IntUpper, typeof(double?))));
+        // SQLite's CAST truncates toward zero; SQL Server and PostgreSQL round, so they truncate first.
+        var truncated = _provider == DatabaseProvider.Sqlite
+            ? strict.Value
+            : Expression.Convert(Expression.Call(MathTruncate, Expression.Convert(strict.Value, typeof(double))), typeof(double?));
+        // SQL Server may run the CAST before a sibling guard and abort the query.
+        Expression value = Expression.Convert(truncated, typeof(long?));
+        if (_provider != DatabaseProvider.Sqlite)
+            value = Expression.Condition(inRange, value, Expression.Constant(null, typeof(long?)));
+        return new ScalarTerm(value, Ex.And(strict.Defined, inRange), ScalarKind.Int, false);
     }
 
     // -- timestamps -----------------------------------------------------------------------------
@@ -2062,7 +1964,7 @@ internal sealed partial class Translator
     private static List<Term>? SegmentTerms(HierarchyTerm h) => h.Path switch
     {
         ConstTerm { Value: string s } => Segments(s, h.Delimiter).Select(x => (Term)new ConstTerm(x)).ToList(),
-        ConstTerm { Value: List<object> items } => items.Select(x => (Term)new ConstTerm(x)).ToList(),
+        ConstTerm { Value: List<object> items } => Constants(items),
         TermList list => [.. list.Items],
         _ => null,
     };
@@ -2109,16 +2011,12 @@ internal sealed partial class Translator
         var descendantPrefix = delimiter.Length == 0 ? literal : literal + delimiter;
         var startsWith = StringMatch("startsWith", column, new ConstTerm(descendantPrefix));
         var equal = Compare("eq", column, new ConstTerm(literal));
-        var isDescendant = delimiter.Length == 0
-            ? new BoolTerm(Ex.And(startsWith.True, equal.False), Ex.Or(startsWith.False, equal.True))
-            : startsWith;
+        var isDescendant = delimiter.Length == 0 ? BoolTerm.AllOf([startsWith, equal.Negate()]) : startsWith;
         return relation switch
         {
             "ancestorOf" => isAncestor,
             "descendentOf" => isDescendant,
-            _ => new BoolTerm(
-                Ex.Or(equal.True, isAncestor.True, isDescendant.True),
-                Ex.And(equal.False, isAncestor.False, isDescendant.False)),
+            _ => BoolTerm.AnyOf([equal, isAncestor, isDescendant]),
         };
     }
 
@@ -2133,19 +2031,14 @@ internal sealed partial class Translator
             }
         }
         var defined = Ex.And([.. a.Concat(b).Select(TermList.DefinedOf)]);
-        BoolTerm Prefix(List<Term> p, List<Term> q, bool strict)
-        {
-            if (p.Count > q.Count || (strict && p.Count == q.Count)) return new BoolTerm(Ex.False, defined);
-            var pairs = p.Zip(q).Select(pair => Compare("eq", pair.First, pair.Second)).ToList();
-            return new BoolTerm(Ex.And([defined, .. pairs.Select(x => x.True)]), Ex.And(defined, Ex.Or([.. pairs.Select(x => x.False)])));
-        }
+        BoolTerm Prefix(List<Term> p, List<Term> q, bool strict) => p.Count > q.Count || (strict && p.Count == q.Count)
+            ? new BoolTerm(Ex.False, defined)
+            : ItemsEqual(p, [.. q.Take(p.Count)], defined);
         return op switch
         {
             "ancestorOf" => Prefix(a, b, strict: true),
             "descendentOf" => Prefix(b, a, strict: true),
-            _ => Prefix(a, b, strict: false) is var ab && Prefix(b, a, strict: false) is var ba
-                ? new BoolTerm(Ex.Or(ab.True, ba.True), Ex.And(ab.False, ba.False))
-                : throw new InvalidOperationException(),
+            _ => BoolTerm.AnyOf([Prefix(a, b, strict: false), Prefix(b, a, strict: false)]),
         };
     }
 
@@ -2178,7 +2071,7 @@ internal sealed partial class Translator
         {
             case (ListTerm { Position: { } position } l, ConstTerm { Value: double or long } c):
                 {
-                    var i = c.Value is long li ? (double)li : (double)c.Value;
+                    var i = Convert.ToDouble(c.Value, System.Globalization.CultureInfo.InvariantCulture);
                     if (i < 0 || i != Math.Floor(i) || i > int.MaxValue) return ErrorTerm.Instance;
                     var e = Expression.Parameter(l.ElementType, "e");
                     var at = Ex.Lambda(Expression.Equal(Ex.Rebind(position, e), Expression.Constant((int)i)), e);
@@ -2188,16 +2081,17 @@ internal sealed partial class Translator
                     return l.Element(row) switch
                     {
                         ScalarTerm s => s with { Defined = Ex.And(present, s.Defined) },
-                        BoolTerm b => new BoolTerm(Ex.And(present, b.True), Ex.And(present, b.False)),
+                        BoolTerm b => b.When(present),
                         var other => other,
                     };
                 }
             case (ListTerm, ConstTerm { Value: double or long }):
                 throw Refuse("Indexing a list read from the store needs its position column: declare one in the attribute map, since a related table has no row order to read a position from.");
-            case (ConstTerm { Value: List<object> list }, ConstTerm { Value: double i }):
-                return i >= 0 && i < list.Count && i == Math.Floor(i) ? new ConstTerm(list[(int)i]) : ErrorTerm.Instance;
-            case (ConstTerm { Value: List<object> list }, ConstTerm { Value: long i }):
-                return i >= 0 && i < list.Count ? new ConstTerm(list[(int)i]) : ErrorTerm.Instance;
+            case (ConstTerm { Value: List<object> list }, ConstTerm { Value: double or long } c):
+                {
+                    var i = Convert.ToDouble(c.Value, System.Globalization.CultureInfo.InvariantCulture);
+                    return i >= 0 && i < list.Count && i == Math.Floor(i) ? new ConstTerm(list[(int)i]) : ErrorTerm.Instance;
+                }
             case (ConstTerm { Value: Dictionary<string, object> map }, ConstTerm { Value: var key }):
                 return key is string k && map.TryGetValue(k, out var v) ? new ConstTerm(v) : ErrorTerm.Instance;
             case (ConstTerm { Value: Dictionary<string, object> map }, ScalarTerm key):
@@ -2249,7 +2143,7 @@ internal sealed partial class Translator
                 {
                     throw Refuse($"{op}() over a literal list of more than {MaxUnrolledElements} elements is refused, to keep the predicate small.");
                 }
-                return MacroOverItems(op, items.Select(i => (Term)new ConstTerm(i)).ToList(), index, variable, body, scope);
+                return MacroOverItems(op, Constants(items), index, variable, body, scope);
             case TermList list:
                 return MacroOverItems(op, list.Items, index, variable, body, scope, list.Defined);
             case ConstTerm { Value: Dictionary<string, object> }:
@@ -2275,21 +2169,14 @@ internal sealed partial class Translator
         switch (op)
         {
             case "exists":
-                {
-                    var p = AsBool(Translate(body, inner));
-                    return new BoolTerm(Ex.And(l.Defined, Any(l, e, p.True)), Ex.And(l.Defined, All(l, e, p.False)));
-                }
+                return Exists(l, e, AsBool(Translate(body, inner)), l.Defined);
             case "all":
-                {
-                    var p = AsBool(Translate(body, inner));
-                    return new BoolTerm(Ex.And(l.Defined, All(l, e, p.True)), Ex.And(l.Defined, Any(l, e, p.False)));
-                }
+                return Exists(l, e, AsBool(Translate(body, inner)).Negate(), l.Defined).Negate();
             case "exists_one":
                 {
                     var p = AsBool(Translate(body, inner));
                     var decided = Ex.And(l.Defined, All(l, e, Ex.Or(p.True, p.False)));
-                    var one = Expression.Equal(Count(l, e, p.True), Expression.Constant(1));
-                    return new BoolTerm(Ex.And(decided, one), Ex.And(decided, Ex.Not(one)));
+                    return Test(decided, Expression.Equal(Count(l, e, p.True), Expression.Constant(1)));
                 }
             case "filter":
                 {
@@ -2337,23 +2224,10 @@ internal sealed partial class Translator
             var decided = Ex.And([defined, .. results.Select(r => Ex.Or(r.True, r.False))]);
             return new GuardedList([.. results.Select((r, k) => (r.True, items[k]))], decided);
         }
-        BoolTerm result;
-        switch (op)
-        {
-            case "exists":
-                result = new BoolTerm(Ex.Or([.. results.Select(r => r.True)]), Ex.And([.. results.Select(r => r.False)]));
-                break;
-            case "all":
-                result = new BoolTerm(Ex.And([.. results.Select(r => r.True)]), Ex.Or([.. results.Select(r => r.False)]));
-                break;
-            default:
-                {
-                    var exactlyOne = Ex.Or([.. results.Select((r, i) => Ex.And([r.True, .. results.Where((_, j) => j != i).Select(o => o.False)]))]);
-                    var allDecided = Ex.And([.. results.Select(r => Ex.Or(r.True, r.False))]);
-                    result = new BoolTerm(exactlyOne, Ex.And(allDecided, Ex.Not(exactlyOne)));
-                    break;
-                }
-        }
-        return new BoolTerm(Ex.And(defined, result.True), Ex.And(defined, result.False));
+        if (op == "exists") return BoolTerm.AnyOf(results).When(defined);
+        if (op == "all") return BoolTerm.AllOf(results).When(defined);
+        var exactlyOne = Ex.Or([.. results.Select((r, i) => Ex.And([r.True, .. results.Where((_, j) => j != i).Select(o => o.False)]))]);
+        var allDecided = Ex.And([.. results.Select(r => Ex.Or(r.True, r.False))]);
+        return new BoolTerm(exactlyOne, Ex.And(allDecided, Ex.Not(exactlyOne))).When(defined);
     }
 }

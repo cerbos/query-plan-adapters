@@ -140,20 +140,6 @@ internal static class Cel
         _ => throw new QueryPlanRefusedException($"The plan holds a constant of kind {value.KindCase}, which the adapter cannot read."),
     };
 
-    public static string TypeName(object value) => value switch
-    {
-        CelNull => "null",
-        string => "string",
-        double => "double",
-        bool => "bool",
-        List<object> => "list",
-        Dictionary<string, object> => "map",
-        CelTimestamp => "timestamp",
-        CelDuration => "duration",
-        long => "int",
-        _ => value.GetType().Name,
-    };
-
     /// <summary>CEL heterogeneous equality: values of different types are unequal, never an error.</summary>
     public static bool Equal(object a, object b)
     {
@@ -333,16 +319,6 @@ internal static class Cel
         if (position != rest.Length) return null;
         return new CelDuration(new System.Numerics.BigInteger(decimal.Truncate(total)) * sign);
     }
-
-    public static string Describe(object value) => value switch
-    {
-        string s => "\"" + s + "\"",
-        double d => d.ToString("R", CultureInfo.InvariantCulture),
-        long l => l.ToString(CultureInfo.InvariantCulture),
-        bool b => b ? "true" : "false",
-        CelNull => "null",
-        _ => TypeName(value),
-    };
 
     /// <summary>
     /// LIKE's escape character. Not a backslash: MySQL's NO_BACKSLASH_ESCAPES and PostgreSQL's

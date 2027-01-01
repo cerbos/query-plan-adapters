@@ -462,30 +462,9 @@ internal static class RegexLowering
     private static Plan? PlanAlternative(string pattern, IReadOnlyList<Node> sequence)
     {
         var nodes = sequence.ToList();
-        var anchoredStart = false;
-        var anchoredEnd = false;
-        while (nodes.Count > 0 && nodes[0] is BeginNode)
-        {
-            anchoredStart = true;
-            nodes.RemoveAt(0);
-        }
-        while (nodes.Count > 0 && nodes[^1] is EndNode)
-        {
-            anchoredEnd = true;
-            nodes.RemoveAt(nodes.Count - 1);
-        }
+        var anchoredStart = Unanchor(nodes, 0, n => n is BeginNode);
+        var anchoredEnd = Unanchor(nodes, 1, n => n is EndNode);
         if (nodes.Any(n => n is BeginNode or EndNode)) throw Unsupported(pattern, "an anchor inside the pattern is not read");
-        static Node AtLeast(Node node) => node is RepeatNode r ? r with { Max = r.Min } : node;
-        if (!anchoredStart)
-        {
-            while (nodes.Count > 0 && nodes[0] is RepeatNode { Min: 0 }) nodes.RemoveAt(0);
-            if (nodes.Count > 0) nodes[0] = AtLeast(nodes[0]);
-        }
-        if (!anchoredEnd)
-        {
-            while (nodes.Count > 0 && nodes[^1] is RepeatNode { Min: 0 }) nodes.RemoveAt(nodes.Count - 1);
-            if (nodes.Count > 0) nodes[^1] = AtLeast(nodes[^1]);
-        }
 
         var literals = FiniteSequence(nodes);
         if (literals is not null)
@@ -495,35 +474,50 @@ internal static class RegexLowering
                 ? anchoredEnd ? new OneOf(literals) : new Matches("startsWith", literals)
                 : anchoredEnd ? new Matches("endsWith", literals) : new Matches("contains", literals);
         }
-
-        if (anchoredStart && anchoredEnd)
+        if (anchoredStart && anchoredEnd && Unbounded(nodes) is var (plan, matchesNothing))
         {
-            // `^X*$`, `^X+$`, `^X{n,}$` over a set or `.`.
-            if (nodes is [RepeatNode { Max: null } only])
-            {
-                if (only.Inner is DotNode) return new NoNewline(only.Min);
-                if (only.Inner is SetNode { Characters.Count: <= MaxSetSize } set) return new AllCharactersIn(set.Characters, only.Min);
-            }
-            // `^P.*S$`: finite prefix and suffix around one unbounded run of `.`.
-            var runs = nodes.Select((node, index) => (node, index))
-                .Where(p => p.node is RepeatNode { Inner: DotNode, Max: null }).Select(p => p.index).ToList();
-            if (runs.Count == 1)
-            {
-                var run = runs[0];
-                var prefixes = FiniteSequence(nodes.Take(run));
-                var suffixes = FiniteSequence(nodes.Skip(run + 1));
-                if (prefixes is not null && suffixes is not null)
-                {
-                    var pairs = prefixes.SelectMany(prefix => suffixes.Select(suffix => (prefix, suffix))).ToList();
-                    if (pairs.Count == 0) return null;
-                    if (pairs.Count <= MaxLiterals && pairs.All(p => !(p.prefix + p.suffix).Contains('\n')))
-                    {
-                        return new PrefixSuffix(pairs, ((RepeatNode)nodes[run]).Min);
-                    }
-                }
-            }
+            return matchesNothing ? null : plan;
         }
         throw Unsupported(pattern, "what it matches is not a finite set of literals");
+    }
+
+    /// <summary>
+    /// Removes the anchors at one end of a sequence (<paramref name="fromEnd"/> 0 for the start, 1 for the
+    /// end) and says whether there were any. Without one, that end is free: leading or trailing optional
+    /// repetitions go, and the repetition left there keeps only its minimum.
+    /// </summary>
+    private static bool Unanchor(List<Node> nodes, int fromEnd, Func<Node, bool> isAnchor)
+    {
+        int At() => fromEnd * (nodes.Count - 1);
+        var anchored = false;
+        while (nodes.Count > 0 && isAnchor(nodes[At()]))
+        {
+            anchored = true;
+            nodes.RemoveAt(At());
+        }
+        if (anchored) return true;
+        while (nodes.Count > 0 && nodes[At()] is RepeatNode { Min: 0 }) nodes.RemoveAt(At());
+        if (nodes.Count > 0 && nodes[At()] is RepeatNode r) nodes[At()] = r with { Max = r.Min };
+        return false;
+    }
+
+    /// <summary>A fully anchored sequence holding an unbounded repetition, or null for a shape that is not lowered.</summary>
+    private static (Plan? Plan, bool MatchesNothing)? Unbounded(List<Node> nodes)
+    {
+        // `^X*$`, `^X+$`, `^X{n,}$` over a set or `.`.
+        if (nodes is [RepeatNode { Max: null, Inner: DotNode } dots]) return (new NoNewline(dots.Min), false);
+        if (nodes is [RepeatNode { Max: null, Inner: SetNode { Characters.Count: <= MaxSetSize } set } only]) return (new AllCharactersIn(set.Characters, only.Min), false);
+        // `^P.*S$`: finite prefix and suffix around one unbounded run of `.`.
+        var runs = nodes.Select((node, index) => (node, index))
+            .Where(p => p.node is RepeatNode { Inner: DotNode, Max: null }).Select(p => p.index).ToList();
+        if (runs.Count != 1) return null;
+        var (prefixes, suffixes) = (FiniteSequence(nodes.Take(runs[0])), FiniteSequence(nodes.Skip(runs[0] + 1)));
+        if (prefixes is null || suffixes is null) return null;
+        var pairs = prefixes.SelectMany(prefix => suffixes.Select(suffix => (prefix, suffix))).ToList();
+        if (pairs.Count == 0) return (null, true);
+        return pairs.Count <= MaxLiterals && pairs.All(p => !(p.prefix + p.suffix).Contains('\n'))
+            ? (new PrefixSuffix(pairs, ((RepeatNode)nodes[runs[0]]).Min), false)
+            : null;
     }
 
     /// <summary>
@@ -570,12 +564,5 @@ internal static class RegexLowering
             default:
                 throw new InvalidOperationException();
         }
-    }
-
-    internal static string Describe(Plan plan)
-    {
-        var sb = new StringBuilder();
-        sb.Append(plan.GetType().Name);
-        return sb.ToString();
     }
 }

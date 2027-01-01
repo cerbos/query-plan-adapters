@@ -20,6 +20,19 @@ internal sealed record BoolTerm(Expression True, Expression False) : Term
     public static readonly BoolTerm Error = new(Ex.False, Ex.False);
 
     public BoolTerm Negate() => new(False, True);
+
+    /// <summary>True where any term is, false where every term is.</summary>
+    public static BoolTerm AnyOf(IEnumerable<BoolTerm> terms)
+    {
+        var list = terms.ToList();
+        return new(Ex.Or([.. list.Select(t => t.True)]), Ex.And([.. list.Select(t => t.False)]));
+    }
+
+    /// <summary>True where every term is, false where any term is.</summary>
+    public static BoolTerm AllOf(IEnumerable<BoolTerm> terms) => AnyOf(terms.Select(t => t.Negate())).Negate();
+
+    /// <summary>The same boolean, an error wherever <paramref name="defined"/> does not hold.</summary>
+    public BoolTerm When(Expression defined) => new(Ex.And(defined, True), Ex.And(defined, False));
 }
 
 /// <summary>A plan constant: string, double, bool, <see cref="CelNull"/>, list, map, timestamp or duration.</summary>
@@ -105,8 +118,6 @@ internal sealed record TermList(IReadOnlyList<Term> Items) : Term
         HierarchyTerm h => DefinedOf(h.Path),
         _ => Ex.True,
     };
-
-    public BoolTerm Guard(BoolTerm b) => new(Ex.And(Defined, b.True), Ex.And(Defined, b.False));
 }
 
 /// <summary>Expression-tree helpers that fold constants, so a translated plan stays as small as the plan.</summary>
