@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `lowerAscii()` is translated, as `upperAscii()` is: a `REPLACE` per ASCII letter. It was refused
+  as an unsupported operator.
+
 ## v0.6.0
 
 - **Breaking:** `Schema.Mapper` no longer infers a column whose type the adapter cannot compare

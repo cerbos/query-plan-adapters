@@ -1088,15 +1088,15 @@ func (b *builder) value(n *node, m Mapper) (value, error) {
 	case "struct":
 		return structLiteral(n)
 
-	case "upperAscii":
+	case "upperAscii", "lowerAscii":
 		if len(n.operands) != unaryOperands {
-			return nil, fmt.Errorf("'upperAscii' requires exactly one operand")
+			return nil, fmt.Errorf("'%s' requires exactly one operand", n.operator)
 		}
 		v, err := b.value(n.operands[0], m)
 		if err != nil {
 			return nil, err
 		}
-		return upperASCII(v)
+		return asciiFold(v, n.operator == "upperAscii")
 
 	case "duration":
 		if len(n.operands) != unaryOperands {

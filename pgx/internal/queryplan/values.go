@@ -1020,29 +1020,34 @@ func hierarchyOverlaps(l, r value) (Expr, error) {
 	return or(eq, lAnc, rAnc), nil
 }
 
-// upperASCII lowers CEL's upperAscii(), which folds the 26 ASCII letters and leaves every other
-// character as it is. SQL's UPPER() is not that function — MySQL's and PostgreSQL's fold Unicode
-// letters under most collations — so a column is folded letter by letter with REPLACE, which is
-// byte-exact on every dialect.
-func upperASCII(v value) (value, error) {
+// asciiFold lowers CEL's upperAscii() and lowerAscii(), which fold the 26 ASCII letters and leave
+// every other character as it is. SQL's UPPER() and LOWER() are not those functions (MySQL's and
+// PostgreSQL's fold Unicode letters under most collations), so a column is folded letter by letter
+// with REPLACE, which is byte-exact on every dialect.
+func asciiFold(v value, upper bool) (value, error) {
+	const letters = 26
+	from, to := 'A', 'a'
+	if upper {
+		from, to = to, from
+	}
 	if s, ok := v.(string); ok {
 		return strings.Map(func(r rune) rune {
-			if r >= 'a' && r <= 'z' {
-				return r - 'a' + 'A'
+			if r >= from && r < from+letters {
+				return r - from + to
 			}
 			return r
 		}, s), nil
 	}
 	if v == nil || knownNonString(v) {
-		// upperAscii() over a null or a non-string is a CEL no-overload error: UNKNOWN.
+		// Folding a null or a non-string is a CEL no-overload error: UNKNOWN.
 		return Lit{V: nil}, nil
 	}
 	x, err := asExpr(v)
 	if err != nil {
 		return nil, err
 	}
-	for letter := 'a'; letter <= 'z'; letter++ {
-		x = Call{Name: FuncReplace, Args: []Expr{x, Lit{V: string(letter)}, Lit{V: string(letter - 'a' + 'A')}}}
+	for i := range rune(letters) {
+		x = Call{Name: FuncReplace, Args: []Expr{x, Lit{V: string(from + i)}, Lit{V: string(to + i)}}}
 	}
 	return x, nil
 }

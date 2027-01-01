@@ -553,8 +553,8 @@ tags := &cerbosent.Relation{
   elements, UNKNOWN unless every element evaluates; constant map literals, and
   `{"k": v, …}[x] == c`; `m["key"]` as the mapped member `m.key`; `isSubset()` of a stored list
   against a literal list; `except(a, b) == []` and `intersect(a, b) == []`; `c in` the result of
-  `filter()` or `map()`; `upperAscii()`, as a `REPLACE` per ASCII letter so no collation's Unicode
-  case folding applies; and `duration()`, `timestamp() ± duration` and `timeSince()`, folded into
+  `filter()` or `map()`; `upperAscii()` and `lowerAscii()`, as a `REPLACE` per ASCII letter so no
+  collation's Unicode case folding applies; and `duration()`, `timestamp() ± duration` and `timeSince()`, folded into
   the constant side of the comparison. `timeSince()` reads the clock at translation, as `check()`
   reads it at evaluation.
 

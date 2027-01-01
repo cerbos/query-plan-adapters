@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `lowerAscii()` is translated, as `upperAscii()` is: a `REPLACE` per ASCII letter. It was refused
+  as an unsupported operator.
+
 ## v0.5.0
 
 - Added `ValueUUID`, `ValueEnum`, `ValueChar`, `ValueDate` and `ValueFloat`. A comparison on a
