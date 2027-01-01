@@ -264,7 +264,7 @@ def exact(value: Any, *, ordering: bool = False) -> Any:
     if isinstance(value, str):
         return (_ExactOrderedBound if ordering else _ExactBound)(literal(value, String))
     type_ = getattr(value, "type", None)
-    if isinstance(type_, _UpperAsciiString) or not isinstance(
+    if isinstance(type_, _AsciiFoldedString) or not isinstance(
         _base_type(type_), String
     ):
         return value
@@ -683,26 +683,11 @@ def _matches(receiver: Any, pattern: Any) -> Any:
 _ASCII_LOWER = "abcdefghijklmnopqrstuvwxyz"
 
 
-def _upper_ascii(value: Any, _: Any) -> Any:
-    """CEL's ``upperAscii()``: only ``a``-``z`` change, every other character is kept.
+class _AsciiUpper(FunctionElement):
+    """``a``-``z`` replaced by ``A``-``Z``, every other character kept.
 
     ``UPPER`` folds non-ASCII letters too (``é`` to ``É``) on PostgreSQL and MySQL, so
     each ASCII letter is replaced on its own. ``REPLACE`` is exact on every dialect.
-    """
-    if isinstance(value, str):
-        return "".join(ch.upper() if ch in _ASCII_LOWER else ch for ch in value)
-    kind = scalar_kind(value)
-    if kind and kind != "string":
-        return null()
-    if not isinstance(value, (ColumnElement, InstrumentedAttribute)):
-        raise UnsupportedPlanError(
-            "upperAscii() needs a string attribute or literal as its receiver"
-        )
-    return type_coerce(_AsciiUpper(value), _UpperAsciiString(value))
-
-
-class _AsciiUpper(FunctionElement):
-    """``a``-``z`` replaced by ``A``-``Z``, every other character kept.
 
     SQLite before 3.46 overflows its parser stack on 26 nested ``REPLACE`` calls under a
     subquery, so SQLite uses its ASCII-only ``upper()``. An ICU build folds more than
@@ -712,28 +697,64 @@ class _AsciiUpper(FunctionElement):
     name = "cerbos_ascii_upper"
     type = String()
     inherit_cache = True
+    cel_name = "upperAscii"
+    sql_name = "upper"
+    #: The letters this function changes.
+    source = _ASCII_LOWER
+    #: A letter outside ASCII that only a wider fold changes.
+    probe = "\u00e9"
+
+
+class _AsciiLower(_AsciiUpper):
+    """``A``-``Z`` replaced by ``a``-``z``: CEL's ``lowerAscii()``, as ``_AsciiUpper``."""
+
+    name = "cerbos_ascii_lower"
+    inherit_cache = True
+    cel_name = "lowerAscii"
+    sql_name = "lower"
+    source = _ASCII_LOWER.upper()
+    probe = "\u00c9"
 
 
 @compiles(_AsciiUpper)
-def _ascii_upper(element, compiler, **kw):
+def _ascii_fold(element, compiler, **kw):
     (value,) = element.clauses.clauses
-    return compiler.process(_replace_ascii_letters(value, _ASCII_LOWER), **kw)
+    return compiler.process(_replace_ascii_letters(value, element.source), **kw)
 
 
 @compiles(_AsciiUpper, "sqlite")
-def _sqlite_ascii_upper(element, compiler, **kw):
+def _sqlite_ascii_fold(element, compiler, **kw):
     value = compiler.process(element.clauses, **kw)
-    return f"CASE WHEN upper('\u00e9') = '\u00e9' THEN upper({value}) END"
+    fold, probe = element.sql_name, element.probe
+    return f"CASE WHEN {fold}('{probe}') = '{probe}' THEN {fold}({value}) END"
+
+
+def _ascii_fold_fn(fold: type[_AsciiUpper]) -> Callable[[Any, Any], Any]:
+    """CEL's ``upperAscii()`` or ``lowerAscii()``: only ASCII letters change."""
+
+    def apply(value: Any, _: Any) -> Any:
+        if isinstance(value, str):
+            return value.translate(str.maketrans(fold.source, fold.source.swapcase()))
+        kind = scalar_kind(value)
+        if kind and kind != "string":
+            return null()
+        if not isinstance(value, (ColumnElement, InstrumentedAttribute)):
+            raise UnsupportedPlanError(
+                f"{fold.cel_name}() needs a string attribute or literal as its receiver"
+            )
+        return type_coerce(fold(value), _AsciiFoldedString(value, fold))
+
+    return apply
 
 
 def _replace_ascii_letters(value: Any, letters: str) -> Any:
     result: Any = value
     for ch in letters:
-        result = func.replace(result, ch, ch.upper(), type_=String)
+        result = func.replace(result, ch, ch.swapcase(), type_=String)
     return result
 
 
-def _upper_ascii_equals(receiver: Any, text: str) -> Any:
+def _ascii_fold_equals(receiver: Any, text: str, fold: type[_AsciiUpper]) -> Any:
     """``upperAscii(receiver) == text``, replacing only the letters ``text`` holds.
 
     ``upperAscii()`` never yields a lowercase ASCII letter, so a ``text`` holding one
@@ -741,34 +762,35 @@ def _upper_ascii_equals(receiver: Any, text: str) -> Any:
     hold in upper case cannot match whether or not it is replaced, so replacing only
     ``text``'s own letters answers the same. That keeps the nesting shallow: SQLite
     before 3.46 overflows its parser stack on all 26 nested ``REPLACE`` calls under a
-    subquery.
+    subquery. ``lowerAscii()`` is the mirror image.
     """
-    if any(ch in _ASCII_LOWER for ch in text):
+    if any(ch in fold.source for ch in text):
         return case((is_not_null(receiver), false()))
-    letters = "".join(sorted({ch.lower() for ch in text} & set(_ASCII_LOWER)))
+    letters = "".join(ch for ch in fold.source if ch.swapcase() in text)
     return _eq(_replace_ascii_letters(receiver, letters), text)
 
 
-class _UpperAsciiString(String):
-    """The type of an ``upperAscii()`` result, which remembers its receiver.
+class _AsciiFoldedString(String):
+    """The type of an ``upperAscii()`` or ``lowerAscii()`` result, which remembers its receiver.
 
     Equality and membership against string literals, and the NULL tests, read the
-    receiver directly (see :func:`_upper_ascii_equals`); anything else compares the
+    receiver directly (see :func:`_ascii_fold_equals`); anything else compares the
     full 26-letter ``REPLACE`` chain.
     """
 
-    def __init__(self, receiver: Any) -> None:
+    def __init__(self, receiver: Any, fold: type[_AsciiUpper] = _AsciiUpper) -> None:
         super().__init__()
         self.receiver = receiver
+        self.fold = fold
 
     class comparator_factory(String.Comparator):
         def operate(self, op: Any, *other: Any, **kwargs: Any) -> Any:
-            receiver = self.type.receiver
+            receiver, fold = self.type.receiver, self.type.fold
             target = other[0] if other else None
             if op is operators.eq and isinstance(target, str):
-                return _upper_ascii_equals(receiver, target)
+                return _ascii_fold_equals(receiver, target, fold)
             if op is operators.ne and isinstance(target, str):
-                return not_(_upper_ascii_equals(receiver, target))
+                return not_(_ascii_fold_equals(receiver, target, fold))
             if (
                 op is operators.in_op
                 and isinstance(target, (list, tuple))
@@ -776,7 +798,7 @@ class _UpperAsciiString(String):
                 and all(isinstance(member, str) for member in target)
             ):
                 return or_(
-                    *(_upper_ascii_equals(receiver, member) for member in target)
+                    *(_ascii_fold_equals(receiver, member, fold) for member in target)
                 )
             if op in (operators.is_, operators.is_not) and target is None:
                 return (
@@ -1008,7 +1030,7 @@ def _apply_comparison(operator: str, left: Any, right: Any) -> Any:
 
 def _apply_exact_comparison(operator: str, left: Any, right: Any) -> Any:
     upper = any(
-        isinstance(getattr(value, "type", None), _UpperAsciiString)
+        isinstance(getattr(value, "type", None), _AsciiFoldedString)
         for value in (left, right)
     )
     if not upper and "string" in (scalar_kind(left), scalar_kind(right)):
@@ -1199,7 +1221,7 @@ def _in(c: Any, values: Any) -> Any:
     predicates = []
     if comparable:
         if any(isinstance(member, str) for member in comparable) and not isinstance(
-            getattr(c, "type", None), _UpperAsciiString
+            getattr(c, "type", None), _AsciiFoldedString
         ):
             predicates.append(_exact_in(c, comparable))
         else:
@@ -1389,7 +1411,8 @@ OPERATOR_FNS = MappingProxyType(
         "timestamp": _timestamp,
         "duration": _duration,
         "timeSince": _time_since,
-        "upperAscii": _upper_ascii,
+        "upperAscii": _ascii_fold_fn(_AsciiUpper),
+        "lowerAscii": _ascii_fold_fn(_AsciiLower),
         "hierarchy": _hierarchy,
         "ancestorOf": _ancestor_of,
         "descendentOf": _descendent_of,
@@ -1408,6 +1431,7 @@ UNARY_VALUE_OPERATORS = frozenset(
         "duration",
         "timeSince",
         "upperAscii",
+        "lowerAscii",
     }
 )
 

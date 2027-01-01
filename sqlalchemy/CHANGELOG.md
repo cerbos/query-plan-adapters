@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- `isSubset` over a `Relation`, its `map()` projection and a collection declared in `collection_columns`, so `hasOnly`, `hasExactly` and a list literal's `hasAll` against a stored collection translate where they raised `UnsupportedPlanError`. `relation_overrides()` gains an `isSubset` entry.
+- The deprecated `has_intersection` spelling translates as `hasIntersection`.
+- `lowerAscii()`, translated as `upperAscii()` is.
+- `double()` of an attribute mapped to a numeric column is the column.
+- `int()` of an attribute mapped to an `Integer` or `Float` column, compared with a whole literal, and `timestamp(x).getFullYear()` compared with a year, translate to a range of the bare column, which keeps its index.
+- `%` with an attribute operand is UNKNOWN, which denies the row under either polarity as CEL's no-such-overload error does, where it raised `UnsupportedPlanError`.
+
 ## v0.9.0
 
 ### Fixed

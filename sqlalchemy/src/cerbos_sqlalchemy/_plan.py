@@ -90,7 +90,7 @@ def parse_operand(node: object) -> Operand:
         ):
             return _rewrite_set_function(
                 Expr(
-                    node["operator"],
+                    _DEPRECATED_SPELLINGS.get(node["operator"], node["operator"]),
                     tuple(parse_operand(child) for child in node["operands"]),
                 )
             )
@@ -312,7 +312,10 @@ def assert_no_same_collection_correlation(
         assert_no_same_collection_correlation(child, enclosing)
 
 
-_SET_FUNCTIONS = frozenset({"hasAll", "hasAny", "hasOnly", "hasExactly"})
+#: An operator the planner passes through under the name Cerbos deprecated.
+_DEPRECATED_SPELLINGS = {"has_intersection": "hasIntersection"}
+
+_SET_FUNCTIONS = frozenset({"hasAll", "hasAny", "hasOnly", "hasExactly", "isSubset"})
 
 
 def _is_literal_list(operand: Operand) -> bool:
@@ -330,10 +333,11 @@ def _rewrite_set_function(node: Expr) -> Operand:
     collection, literal = (second, first) if first_literal else (first, second)
     assert isinstance(literal, Value)
     operator = node.operator
-    if first_literal and operator == "hasAll":
+    if operator == "isSubset":
         operator = "hasOnly"
-    elif first_literal and operator == "hasOnly":
-        operator = "hasAll"
+    if first_literal:
+        # `literal.hasAll(c)` asks of `c` what `c.hasOnly(literal)` does, and the reverse.
+        operator = {"hasAll": "hasOnly", "hasOnly": "hasAll"}.get(operator, operator)
 
     def contains_all() -> Operand:
         if not literal.value:

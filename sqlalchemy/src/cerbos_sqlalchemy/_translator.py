@@ -13,6 +13,7 @@ from typing import Any, NoReturn
 from sqlalchemy import (
     Date,
     DateTime,
+    Float,
     Integer,
     Numeric,
     String,
@@ -73,7 +74,7 @@ from cerbos_sqlalchemy.collection_storage import (
 from cerbos_sqlalchemy.errors import UnsupportedPlanError
 
 _BOOLEAN_OPERATORS = frozenset({"and", "or", "not"})
-_MEMBERSHIP_OPERATORS = frozenset({"in", "hasIntersection"})
+_MEMBERSHIP_OPERATORS = frozenset({"in", "hasIntersection", "isSubset"})
 _LAMBDA_MACROS = frozenset({"exists", "all", "exists_one", "filter", "map"})
 
 # Operators whose CEL value is never null: an error, which SQL holds as NULL, must not reach an
@@ -107,7 +108,9 @@ _NULL_FREE_OPERATORS = frozenset(
         "exists_one",
         "all",
         "hasIntersection",
+        "isSubset",
         "upperAscii",
+        "lowerAscii",
         "timestamp",
         "duration",
         "timeSince",
@@ -702,7 +705,7 @@ class Translator:
         return None
 
     def _declared_membership(self, operator: str, operands: tuple[Operand, ...]) -> Any:
-        """Translate ``in``/``hasIntersection`` over a declared collection, else None.
+        """Translate ``in``/``hasIntersection``/``isSubset`` over a declared collection, else None.
 
         Only scalar literals are accepted. A column needle cannot be typed against a
         JSON element, so it is refused.
@@ -722,11 +725,14 @@ class Translator:
         # hasIntersection keeps source order, so the collection may be either side.
         position = 0 if declared[0] is not None else 1
         values = operands[1 - position]
+        within = operator == "isSubset"
+        if within and position:
+            raise UnsupportedPlanError(MEMBERSHIP_REFUSAL)
         if not isinstance(values, Value) or not isinstance(values.value, list):
             raise UnsupportedPlanError(MEMBERSHIP_REFUSAL)
         if any(isinstance(value, (list, dict)) for value in values.value):
             raise UnsupportedPlanError(MEMBERSHIP_REFUSAL)
-        return collection_membership(declared[position], values.value)
+        return collection_membership(declared[position], values.value, within=within)
 
     @staticmethod
     def _refuse_undeclared_index(collection: Operand | None) -> NoReturn:
@@ -769,11 +775,30 @@ class Translator:
             return ConditionalValue(condition, then_value, else_value)
         return case((condition, then_value), (not_(condition), else_value))
 
+    def _attribute_number(self, operands: tuple[Operand, ...]) -> Any:
+        """The column of a lone attribute operand mapped to a number, else None.
+
+        Every attribute number is a double in CEL, whatever the column's SQL type.
+        """
+        if len(operands) != 1 or not isinstance(operands[0], Variable):
+            return None
+        column = self._resolve_variable(operands[0].name)
+        if _is_plain_column(column) and scalar_kind(column) == "number":
+            return column
+        return None
+
     def _binary_value(self, operator: str, operands: tuple[Operand, ...]) -> Any:
         """Apply a binary value operator to operands in source order."""
         _require_int_arithmetic_lowerable(operator, operands)
         left = self._resolve(operands[0])
         right = self._resolve(operands[1])
+        if (
+            operator == "mod"
+            and "mod" not in self._overrides
+            and any(isinstance(o, Variable) for o in operands)
+        ):
+            # An attribute is never a CEL int, and `%` has no other overload: an error.
+            return null()
         if not (
             isinstance(left, SYMBOLIC_NUMBERS) or isinstance(right, SYMBOLIC_NUMBERS)
         ):
@@ -863,6 +888,11 @@ class Translator:
             delimiter = self._resolve(operands[1]) if len(operands) == 2 else None
             return self._apply(operator, target, delimiter)
 
+        if operator == "double" and "double" not in self._overrides:
+            number = self._attribute_number(operands)
+            if number is not None:
+                return number
+
         self._require_known(operator)
         if operator in UNARY_VALUE_OPERATORS:
             return self._apply(operator, self._resolve(operands[0]), None)
@@ -929,6 +959,9 @@ class Translator:
 
         _require_exact_int_literals(operator, operands)
         if operator in ("eq", "ne", "lt", "le", "gt", "ge"):
+            ranged = self._range_comparison(operator, operands)
+            if ranged is not None:
+                return self.predicate(ranged)
             lookup = self._map_literal_lookup(operator, operands)
             if lookup is not None:
                 return lookup
@@ -991,6 +1024,80 @@ class Translator:
         if isinstance(left_operand, Value):
             return self._value_first(operator, left_operand, right_operand)
         return self._column_first(operator, left_operand, right_operand)
+
+    # -- whole-number steps of a column --------------------------------------------------
+
+    def _range_comparison(
+        self, operator: str, operands: tuple[Operand, ...]
+    ) -> Operand | None:
+        """``int(x)`` or ``getFullYear(timestamp(x))`` against a whole literal, as the range
+        of ``x`` that gives it, else None.
+
+        Both step through the whole numbers as ``x`` grows, so each comparison is a
+        bound on ``x`` itself: the column stays bare, and an index on it still serves.
+        """
+        if len(operands) != 2:
+            return None
+        stepped, bound = operands
+        if isinstance(stepped, Value):
+            stepped, bound = bound, stepped
+            operator = MIRRORED_OPERATORS.get(operator, operator)
+        if (
+            not isinstance(stepped, Expr)
+            or len(stepped.operands) != 1
+            or stepped.operator in self._overrides
+            or not _small_whole(bound)
+        ):
+            return None
+        whole = int(bound.value)
+        if stepped.operator == "int":
+            steps = self._int_steps(stepped.operands[0])
+        elif stepped.operator == "getFullYear" and 1 < whole < 9998:
+            steps = _year_steps(stepped.operands[0])
+        else:
+            return None
+        if steps is None:
+            return None
+        at_least, at_most = steps
+        if operator == "eq":
+            return Expr("and", (at_least(whole), at_most(whole)))
+        if operator == "ne":
+            return Expr("or", (at_most(whole - 1), at_least(whole + 1)))
+        if operator in ("ge", "gt"):
+            return at_least(whole + (operator == "gt"))
+        return at_most(whole - (operator == "lt"))
+
+    def _int_steps(self, subject: Operand) -> Any:
+        """Bounds on a number attribute for ``int()`` of it, which truncates toward zero
+        and is an error outside int64."""
+        if not isinstance(subject, Variable):
+            return None
+        type_ = getattr(self._attr_map.get(subject.name), "type", None)
+        if isinstance(type_, Integer):
+            # The integers whose double, which is what CEL reads, lies inside int64.
+            limit: float = 2**63 - 512
+        elif isinstance(type_, Float):
+            limit = float(2**63)
+        else:
+            return None
+
+        def at_least(whole: int) -> Expr:
+            floor = (
+                Expr("ge", (subject, Value(whole)))
+                if whole > 0
+                else Expr("gt", (subject, Value(whole - 1)))
+            )
+            return Expr("and", (floor, Expr("lt", (subject, Value(limit)))))
+
+        def at_most(whole: int) -> Expr:
+            ceiling = (
+                Expr("le", (subject, Value(whole)))
+                if whole < 0
+                else Expr("lt", (subject, Value(whole + 1)))
+            )
+            return Expr("and", (ceiling, Expr("gt", (subject, Value(-limit)))))
+
+        return at_least, at_most
 
     def _presence(self, operands: tuple[Operand, ...]) -> Any:
         """``has(x)``, the presence test the planner emits from Cerbos 0.57.0.
@@ -1151,6 +1258,20 @@ def _small_whole(operand: Operand) -> bool:
         and not isinstance(value, bool)
         and float(value).is_integer()
         and abs(value) < _EXACT_INT_BOUND
+    )
+
+
+def _year_steps(subject: Operand) -> Any:
+    """Bounds on a timestamp for its UTC year."""
+    if not isinstance(subject, Expr) or subject.operator != "timestamp":
+        return None
+
+    def new_year(year: int) -> Expr:
+        return Expr("timestamp", (Value(f"{year:04d}-01-01T00:00:00Z"),))
+
+    return (
+        lambda year: Expr("ge", (subject, new_year(year))),
+        lambda year: Expr("lt", (subject, new_year(year + 1))),
     )
 
 

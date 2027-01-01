@@ -274,6 +274,30 @@ def _has_intersection_fn(left: Any, right: Any) -> Any:
     )
 
 
+def _is_subset_fn(collection: Any, values: Any) -> Any:
+    """``collection.isSubset([...])``: no element lies outside the literal list.
+
+    A relation's NULL member is a null element, which only a null literal holds. A
+    ``map()`` projection that is NULL is an error, which denies the whole list.
+    """
+    if not isinstance(values, list):
+        raise UnsupportedPlanError("isSubset is translated only against a literal list")
+    if isinstance(collection, Relation):
+        relation, element = collection, _members(collection, "isSubset")
+    elif isinstance(collection, _Deferred) and collection.kind == "map":
+        relation, element = collection.relation, collection.body
+    else:
+        raise UnsupportedPlanError(
+            "isSubset is translated only over a Relation or its map() projection"
+        )
+    inside = OPERATOR_FNS["in"](element, values)
+    outside = not_(inside) if None in values else or_(is_null(element), not_(inside))
+    subset = not_(relation._exists(outside))
+    if relation is not collection:
+        subset = case((relation._errors(element), null()), else_=subset)
+    return relation._guarded(subset)
+
+
 def _relation_membership(relation: Relation, value: Any) -> Any:
     if isinstance(value, (list, dict)):
         raise UnsupportedPlanError(
@@ -323,7 +347,7 @@ def relation_overrides() -> dict[str, Callable[[Any, Any], Any]]:
     """The ``operator_override_fns`` that translate macros over a ``Relation``.
 
     ``exists``, ``all``, ``exists_one``, ``size``, ``in``, ``hasIntersection``,
-    ``size(filter(...))``, ``x in filter(...)``, ``x in map(...)`` and
+    ``isSubset``, ``size(filter(...))``, ``x in filter(...)``, ``x in map(...)`` and
     ``hasIntersection(map(...), [...])`` are three-valued: a body that is SQL NULL
     is a CEL error, which ``exists`` absorbs only beside a true element and ``all``
     only beside a false one. Every answer goes through ``require_hops``. ``in``,
@@ -342,5 +366,6 @@ def relation_overrides() -> dict[str, Callable[[Any, Any], Any]]:
         "map": _map_fn,
         "size": _size_fn,
         "hasIntersection": _has_intersection_fn,
+        "isSubset": _is_subset_fn,
         "in": _in_fn,
     }
