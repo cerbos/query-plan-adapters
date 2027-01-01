@@ -341,7 +341,7 @@ const fuzzResults: FuzzVerdict[] = [];
  */
 async function fuzzReplay(golden: Golden): Promise<FuzzVerdict> {
   try {
-    queryPlanToConvex({ queryPlan: await planOf(golden), mapper: MAPPER, allowPostFilter: true });
+    translatePlan(await planOf(golden));
 
     return fuzzVerdict(golden, golden.allowed, (await selectAllowed(golden)).ids);
   } catch (error) {
