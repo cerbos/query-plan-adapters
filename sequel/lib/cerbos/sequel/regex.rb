@@ -289,34 +289,35 @@ module Cerbos
               break
             end
             first = false
-            if character == "[" && peek(1) == ":"
-              match = /\A\[:([a-z]+):\]/.match(rest)
-              posix = match && POSIX_CLASSES[match[1]]
-              raise Regex.unsupported(@pattern, "only ASCII POSIX classes are read") if posix.nil?
-
-              members.concat(posix)
-              @position += match[0].length
-              next
-            end
-            start = class_character
-            if start.is_a?(Array)
-              members.concat(start)
-              next
-            end
-            if peek == "-" && peek(1) != "]" && !peek(1).nil?
-              @position += 1
-              finish = class_character
-              raise InvalidPattern if finish.is_a?(Array) || finish.ord < start.ord
-
-              span = Regex.range(start, finish)
-              raise Regex.unsupported(@pattern, "a class range is too wide to enumerate") if span.length > MAX_SET_SIZE * 4
-
-              members.concat(span)
-            else
-              members << start
-            end
+            members.concat((character == "[" && peek(1) == ":") ? posix_class : class_span)
           end
           class_members(members)
+        end
+
+        # `[:name:]` inside a class.
+        def posix_class
+          match = /\A\[:([a-z]+):\]/.match(rest)
+          posix = match && POSIX_CLASSES[match[1]]
+          raise Regex.unsupported(@pattern, "only ASCII POSIX classes are read") if posix.nil?
+
+          @position += match[0].length
+          posix
+        end
+
+        # One member of a class, a Perl class, or an `a-z` range: the characters it adds.
+        def class_span
+          start = class_character
+          return start if start.is_a?(Array)
+          return [start] unless peek == "-" && peek(1) != "]" && !peek(1).nil?
+
+          @position += 1
+          finish = class_character
+          raise InvalidPattern if finish.is_a?(Array) || finish.ord < start.ord
+
+          span = Regex.range(start, finish)
+          raise Regex.unsupported(@pattern, "a class range is too wide to enumerate") if span.length > MAX_SET_SIZE * 4
+
+          span
         end
 
         # Under (?i) RE2 folds every member of a class, a Perl class outside brackets included:
@@ -412,71 +413,73 @@ module Cerbos
       # copies — `a+b` somewhere is exactly `ab` somewhere — and `.*` there needs none.
       def plan_alternative(pattern, sequence)
         nodes = sequence.dup
-        anchored_start = false
-        anchored_end = false
-        while nodes.first.is_a?(Begin)
-          anchored_start = true
-          nodes.shift
-        end
-        while nodes.last.is_a?(End)
-          anchored_end = true
-          nodes.pop
-        end
+        anchored_start = strip_anchor(nodes, Begin, :shift, :first)
+        anchored_end = strip_anchor(nodes, End, :pop, :last)
         if nodes.any? { |node| node.is_a?(Begin) || node.is_a?(End) }
           raise unsupported(pattern, "an anchor inside the pattern is not read")
         end
 
-        at_least = ->(node) { node.is_a?(Repeat) ? Repeat.new(node.node, node.min, node.min) : node }
-        unless anchored_start
-          nodes.shift while nodes.first.is_a?(Repeat) && nodes.first.min.zero?
-          nodes[0] = at_least.call(nodes[0]) unless nodes.empty?
-        end
-        unless anchored_end
-          nodes.pop while nodes.last.is_a?(Repeat) && nodes.last.min.zero?
-          nodes[-1] = at_least.call(nodes[-1]) unless nodes.empty?
-        end
+        relax_free_end(nodes, :shift, :first, 0) unless anchored_start
+        relax_free_end(nodes, :pop, :last, -1) unless anchored_end
 
         literals = finite_sequence(nodes)
-        unless literals.nil?
+        if literals
           return :never if literals.empty?
 
-          kind =
-            if anchored_start
-              anchored_end ? :equals : :starts_with
-            else
-              anchored_end ? :ends_with : :contains
-            end
-          return Literals.new(kind, literals)
+          return Literals.new(LITERAL_KINDS.fetch([anchored_start, anchored_end]), literals)
         end
 
-        if anchored_start && anchored_end
-          # `^X*$`, `^X+$`, `^X{n,}$` over a set or `.`.
-          only = nodes.first
-          if nodes.length == 1 && only.is_a?(Repeat) && only.max.nil?
-            return NoNewline.new(only.min) if only.node.is_a?(Dot)
-            if only.node.is_a?(CharSet) && only.node.characters.length <= MAX_SET_SIZE
-              return AllCharactersIn.new(only.node.characters, only.min)
-            end
-          end
-          # `^P.*S$`: finite prefix and suffix around one unbounded run of `.`.
-          runs = nodes.each_index.select { |index|
-            node = nodes[index]
-            node.is_a?(Repeat) && node.node.is_a?(Dot) && node.max.nil?
-          }
-          if runs.length == 1
-            run = runs.first
-            prefixes = finite_sequence(nodes[0...run])
-            suffixes = finite_sequence(nodes[(run + 1)..])
-            if prefixes && suffixes
-              return :never if prefixes.empty? || suffixes.empty?
-              if prefixes.length * suffixes.length <= MAX_LITERALS &&
-                  (prefixes + suffixes).none? { |literal| literal.include?("\n") }
-                return PrefixSuffix.new(prefixes.product(suffixes), nodes[run].min)
-              end
-            end
-          end
-        end
-        raise unsupported(pattern, "what it matches is not a finite set of literals")
+        plan = (anchored_start && anchored_end) ? anchored_repeat(nodes) || prefix_suffix(nodes) : nil
+        plan || raise(unsupported(pattern, "what it matches is not a finite set of literals"))
+      end
+
+      LITERAL_KINDS = {
+        [true, true] => :equals, [true, false] => :starts_with,
+        [false, true] => :ends_with, [false, false] => :contains
+      }.freeze
+
+      # Removes the anchors at one end of +nodes+. True when there was one.
+      def strip_anchor(nodes, anchor, remove, edge)
+        anchored = nodes.public_send(edge).is_a?(anchor)
+        nodes.public_send(remove) while nodes.public_send(edge).is_a?(anchor)
+        anchored
+      end
+
+      # An end with no anchor: an optional repetition there goes, and the repetition left at
+      # the end keeps only its minimum number of copies.
+      def relax_free_end(nodes, remove, edge, index)
+        nodes.public_send(remove) while nodes.public_send(edge).is_a?(Repeat) && nodes.public_send(edge).min.zero?
+        node = nodes[index]
+        nodes[index] = Repeat.new(node.node, node.min, node.min) if node.is_a?(Repeat)
+      end
+
+      # `^X*$`, `^X+$`, `^X{n,}$` over a set or `.`.
+      def anchored_repeat(nodes)
+        only = nodes.first
+        return unless nodes.length == 1 && only.is_a?(Repeat) && only.max.nil?
+        return NoNewline.new(only.min) if only.node.is_a?(Dot)
+        return unless only.node.is_a?(CharSet) && only.node.characters.length <= MAX_SET_SIZE
+
+        AllCharactersIn.new(only.node.characters, only.min)
+      end
+
+      # `^P.*S$`: finite prefix and suffix around one unbounded run of `.`.
+      def prefix_suffix(nodes)
+        runs = nodes.each_index.select { |index|
+          node = nodes[index]
+          node.is_a?(Repeat) && node.node.is_a?(Dot) && node.max.nil?
+        }
+        return unless runs.length == 1
+
+        run = runs.first
+        prefixes = finite_sequence(nodes[0...run])
+        suffixes = finite_sequence(nodes[(run + 1)..])
+        return unless prefixes && suffixes
+        return :never if prefixes.empty? || suffixes.empty?
+        return unless prefixes.length * suffixes.length <= MAX_LITERALS &&
+          (prefixes + suffixes).none? { |literal| literal.include?("\n") }
+
+        PrefixSuffix.new(prefixes.product(suffixes), nodes[run].min)
       end
     end
   end
