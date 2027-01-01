@@ -321,23 +321,8 @@ final class PlanWalker {
                     + ": Elasticsearch does not index an empty array, so a present empty list "
                     + "and a missing field are the same document");
         }
-        if (scope instanceof Scope.Root && !polarity.holds() && selectsBelowAnAttribute(variable)) {
-            throw unsupported("!has(" + variable + ") below another attribute: a missing parent is "
-                    + "an error CEL denies, and the DSL cannot require an object whose fields are "
-                    + "all null to be present");
-        }
         if (scope instanceof Scope.Root) {
-            for (String mapped : options.fieldMap().values()) {
-                if (mapped.startsWith(field + ".")) {
-                    throw unsupported("has(" + variable + ") tests the object " + field
-                            + ": an object whose fields are all null is not found by exists");
-                }
-                if (!polarity.holds() && field.startsWith(mapped + ".")) {
-                    throw unsupported("!has(" + variable + ") below the object " + mapped
-                            + ": a missing parent is an error CEL denies, and the DSL cannot "
-                            + "require an object whose fields are all null to be present");
-                }
-            }
+            rejectObjectPresence(variable, field, polarity);
         }
         // `_ignored` lists a field whose value is in _source but unindexed (ignore_above, ignore_malformed).
         // It is a root field, which a nested query cannot read.
@@ -348,6 +333,26 @@ final class PlanWalker {
             return Map.of("bool", Map.of("must_not", present));
         }
         return present.size() == 1 ? present.get(0) : Queries.boolShould(present);
+    }
+
+    /** Refuses {@code has()} where the answer turns on an object exists cannot find. */
+    private void rejectObjectPresence(String variable, String field, Polarity polarity) {
+        if (!polarity.holds() && selectsBelowAnAttribute(variable)) {
+            throw unsupported("!has(" + variable + ") below another attribute: a missing parent is "
+                    + "an error CEL denies, and the DSL cannot require an object whose fields are "
+                    + "all null to be present");
+        }
+        for (String mapped : options.fieldMap().values()) {
+            if (mapped.startsWith(field + ".")) {
+                throw unsupported("has(" + variable + ") tests the object " + field
+                        + ": an object whose fields are all null is not found by exists");
+            }
+            if (!polarity.holds() && field.startsWith(mapped + ".")) {
+                throw unsupported("!has(" + variable + ") below the object " + mapped
+                        + ": a missing parent is an error CEL denies, and the DSL cannot "
+                        + "require an object whose fields are all null to be present");
+            }
+        }
     }
 
     static boolean selectsBelowAnAttribute(String variable) {

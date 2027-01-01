@@ -101,11 +101,7 @@ final class LeafTranslator {
         boolean whenTrue = polarity.holds();
         Comparison comparison = resolveComparison(operands.get(0), operands.get(1));
         boolean variableFirst = comparison.variableFirst();
-        if (nullable && (!(scope instanceof Scope.Root) || PlanWalker.selectsBelowAnAttribute(comparison.variable())
-                || ("in".equals(operator) && !variableFirst)
-                || EQUALITY_FAMILY.stream().anyMatch(options.operatorOverrides()::containsKey))) {
-            // Below another attribute a missing parent is an error, not a null; an override's
-            // clause is the caller's, and may or may not match a document without the field.
+        if (nullable && !readsNullAsValue(operator, comparison, scope)) {
             throw unsafeExplicitNullComparison();
         }
         String field = scope.field(comparison.variable());
@@ -116,75 +112,42 @@ final class LeafTranslator {
             return literalHaystack(operator, comparison.variable(), field, haystack, scope, polarity);
         }
         String normalizedOperator = normalizeLeafOperator(operator, variableFirst);
-        if ("in".equals(normalizedOperator) && !variableFirst && isObjectPath(field)) {
-            // CEL's `in` over a map tests its keys. An object field's key set is not indexed:
-            // Elasticsearch indexes no JSON null, so a key held with a null value is
-            // indistinguishable from an absent key, and no query answers the membership.
-            throw unsupported("in over the object field '" + field + "' tests its keys, as CEL"
-                    + " does over a map, and Elasticsearch indexes no key whose value is null,"
-                    + " so a query cannot tell a key held with a null from an absent one");
-        }
-        boolean notAMember = !whenTrue && "in".equals(normalizedOperator) && !variableFirst;
-        if (notAMember && (!options.presentCollections().contains(field)
-                || options.operatorOverrides().containsKey("in"))) {
-            throw unsupported(
-                    "Negated membership in a document collection cannot distinguish a missing "
-                            + "collection from an empty collection in Elasticsearch");
+        if ("in".equals(normalizedOperator) && !variableFirst) {
+            return elementOfField(field, value, operands, whenTrue);
         }
         rejectNonScalarOperand(normalizedOperator, value, variableFirst);
-        if (variableFirst && comparison.variable().startsWith("request.") && (SCALAR_OPERAND_OPERATORS.contains(normalizedOperator) || "in".equals(normalizedOperator))
-                && (options.collectionFields().contains(field) || options.nestedPaths().contains(field))) {
-            throw unsupported(normalizedOperator + " reads the collection '" + field + "' as a scalar: a "
-                    + "term or range query matches any element, where CEL compares the whole list");
+        if (variableFirst && comparison.variable().startsWith("request.")) {
+            rejectCollectionReadAsScalar(normalizedOperator, field);
         }
         // Where the comparison is false for every value the field can hold: a null attribute
         // is a value too, and compares false with it.
         Map<String, Object> wherePresent = nullable ? Queries.matchAll() : Queries.exists(field);
         if (value == null) {
-            return nullLeafQuery(normalizedOperator, field, variableFirst, whenTrue, nullable);
+            return nullLeafQuery(normalizedOperator, field, whenTrue, nullable);
         }
         Map<String, Object> typeMismatch =
                 typeMismatchQuery(normalizedOperator, field, value, operands, whenTrue, wherePresent);
         if (typeMismatch != null) {
             return typeMismatch;
         }
-        if ("in".equals(normalizedOperator) && variableFirst && value instanceof List<?> values) {
+        if ("in".equals(normalizedOperator) && value instanceof List<?> values) {
             List<?> members = typedMembers(field, values, operands);
             if (members.isEmpty()) {
                 // No element has the field's type, so CEL's `in` is false wherever the field is
                 // present.
                 return whenTrue ? Queries.matchNone() : wherePresent;
             }
+            if (members.stream().anyMatch(Objects::isNull)) {
+                return nullAwareMembershipQuery(field, members, whenTrue, nullable);
+            }
             value = members;
         }
-        if (!variableFirst && "in".equals(normalizedOperator)
-                && !options.operatorOverrides().containsKey("in")
-                && !inhabits(declaredElementType(field, "in", operands), value)) {
-            // A value of the wrong type is never an element.
-            return notAMember ? Queries.matchAll() : Queries.matchNone();
-        }
-        if (notAMember) {
-            // The collection is present, so a document holding no such element is one CEL allows.
-            return Queries.notQuery(positiveQuery("in", field, value));
-        }
         if ("hasIntersection".equals(normalizedOperator) && value instanceof List<?> values) {
-            rejectNullIntersection(values);
-            if (!options.operatorOverrides().containsKey("hasIntersection")) {
-                if (values.isEmpty()) {
-                    return Queries.matchNone();
-                }
-                List<?> members = typedIntersection(field, values, operands);
-                if (members.isEmpty()) {
-                    return Queries.matchNone();
-                }
-                value = members;
+            value = intersectionMembers(field, values, operands);
+            if (value == null) {
+                return Queries.matchNone();
             }
         }
-        if ("in".equals(normalizedOperator) && value instanceof List<?> values
-                && values.stream().anyMatch(Objects::isNull)) {
-            return nullAwareMembershipQuery(field, values, whenTrue, nullable);
-        }
-
         if (nullable && "ne".equals(normalizedOperator) == whenTrue) {
             // `!=`, or a negated `==` or `in`: the null attribute satisfies it as any other value does.
             String positiveOperator = "ne".equals(normalizedOperator) ? "eq" : normalizedOperator;
@@ -192,6 +155,73 @@ final class LeafTranslator {
         }
         Map<String, Object> positive = positiveQuery(normalizedOperator, field, value);
         return whenTrue ? positive : negatedQuery(normalizedOperator, field, value, positive);
+    }
+
+    /**
+     * Whether a document without the field can be read as the attribute's null. Below another
+     * attribute a missing parent is an error, not a null; a nested query reads no request
+     * attribute; an override's clause is the caller's, and may or may not match such a document.
+     */
+    private boolean readsNullAsValue(String operator, Comparison comparison, Scope scope) {
+        return scope instanceof Scope.Root
+                && !PlanWalker.selectsBelowAnAttribute(comparison.variable())
+                && (comparison.variableFirst() || !"in".equals(operator))
+                && EQUALITY_FAMILY.stream().noneMatch(options.operatorOverrides()::containsKey);
+    }
+
+    private void rejectCollectionReadAsScalar(String operator, String field) {
+        boolean readsScalar = SCALAR_OPERAND_OPERATORS.contains(operator) || "in".equals(operator);
+        if (readsScalar && (options.collectionFields().contains(field) || options.nestedPaths().contains(field))) {
+            throw unsupported(operator + " reads the collection '" + field + "' as a scalar: a "
+                    + "term or range query matches any element, where CEL compares the whole list");
+        }
+    }
+
+    /**
+     * {@code v in f}, a literal tested against a document collection. The negation holds for an
+     * empty collection and errors on a missing one, so it is a query only over a collection
+     * declared present.
+     */
+    private Map<String, Object> elementOfField(
+            String field, Object value, List<Operand> operands, boolean whenTrue) {
+        if (isObjectPath(field)) {
+            // CEL's `in` over a map tests its keys. An object field's key set is not indexed:
+            // Elasticsearch indexes no JSON null, so a key held with a null value is
+            // indistinguishable from an absent key, and no query answers the membership.
+            throw unsupported("in over the object field '" + field + "' tests its keys, as CEL"
+                    + " does over a map, and Elasticsearch indexes no key whose value is null,"
+                    + " so a query cannot tell a key held with a null from an absent one");
+        }
+        boolean overridden = options.operatorOverrides().containsKey("in");
+        if (!whenTrue && (overridden || !options.presentCollections().contains(field))) {
+            throw unsupported(
+                    "Negated membership in a document collection cannot distinguish a missing "
+                            + "collection from an empty collection in Elasticsearch");
+        }
+        rejectNonScalarOperand("in", value, false);
+        if (value == null) {
+            throw unsupported(
+                    "null membership in a document array requires an explicit null-value mapping");
+        }
+        if (!overridden && !inhabits(declaredElementType(field, "in", operands), value)) {
+            // A value of the wrong type is never an element.
+            return whenTrue ? Queries.matchNone() : Queries.matchAll();
+        }
+        Map<String, Object> member = positiveQuery("in", field, value);
+        return whenTrue ? member : Queries.notQuery(member);
+    }
+
+    /**
+     * The {@code hasIntersection} literals a {@code terms} query may carry, or {@code null} when
+     * none can intersect. An override receives the list as written.
+     */
+    private List<?> intersectionMembers(String field, List<?> values, List<Operand> operands) {
+        rejectNullIntersection(values);
+        if (options.operatorOverrides().containsKey("hasIntersection")) {
+            return values;
+        }
+        List<?> members = values.isEmpty() ? values : typedIntersection(field, values, operands);
+        return members.isEmpty() ? null : members;
     }
 
     /**
@@ -695,38 +725,43 @@ final class LeafTranslator {
                 || !SCALAR_OPERAND_OPERATORS.contains(operator)) {
             return null;
         }
+        boolean equality = "eq".equals(operator) || "ne".equals(operator);
+        // The literal equals no value the field holds: `!=` holds wherever a value is, and
+        // anything else is false or an error.
+        Map<String, Object> neverEqual =
+                equality && "ne".equals(operator) == whenTrue ? wherePresent : Queries.matchNone();
         if (bareFieldAgainstTimestamp(operands)) {
             // A document field reaches the PDP as a string, number or boolean, never a timestamp.
-            if ("eq".equals(operator) || "ne".equals(operator)) {
-                return "ne".equals(operator) == whenTrue ? wherePresent : Queries.matchNone();
-            }
-            return Queries.matchNone();
+            return neverEqual;
         }
-        ScalarType type = declaredType(field, operator);
-        if (type == ScalarType.TIMESTAMP && !hasTimestampWrapper(operands)) {
-            throw bareTemporalComparison();
+        ScalarType type = declaredElementType(field, operator, operands);
+        if (inhabits(type, value) && holdsNumber(type, value, operator, field, equality)
+                && !(STRING_OPERATORS.contains(operator) && type != ScalarType.STRING)) {
+            return null;
         }
-        requireTimestampField(field, type, operands);
-        boolean compatible = inhabits(type, value);
-        if (compatible && type == ScalarType.INTEGER && !fitsInteger(value)) {
+        return neverEqual;
+    }
+
+    /**
+     * Whether a field of the numeric {@code type} can hold {@code value}. An integer field
+     * rejects a query past its range, and a float field rounds the term to the nearest float, so
+     * an ordering against either is refused.
+     */
+    private static boolean holdsNumber(ScalarType type, Object value, String operator, String field,
+                                       boolean equality) {
+        if (type == ScalarType.INTEGER && !fitsInteger(value)) {
             throw unsupported(operator + " against " + value + " on '" + field + "', outside the "
                     + "range of an Elasticsearch integer field: the query is rejected");
         }
-        if (compatible && type == ScalarType.FLOAT && !readByFloat(value)) {
-            if (!"eq".equals(operator) && !"ne".equals(operator)) {
-                throw unsupported(operator + " against " + value + " on '" + field + "', a float "
-                        + "field: no float reads as that number, and Elasticsearch rounds it to "
-                        + "the nearest float, where CEL compares it unrounded");
-            }
-            compatible = false;
+        if (type != ScalarType.FLOAT || readByFloat(value)) {
+            return true;
         }
-        if (compatible && !(STRING_OPERATORS.contains(operator) && type != ScalarType.STRING)) {
-            return null;
+        if (!equality) {
+            throw unsupported(operator + " against " + value + " on '" + field + "', a float "
+                    + "field: no float reads as that number, and Elasticsearch rounds it to "
+                    + "the nearest float, where CEL compares it unrounded");
         }
-        if ("eq".equals(operator) || "ne".equals(operator)) {
-            return "ne".equals(operator) == whenTrue ? wherePresent : Queries.matchNone();
-        }
-        return Queries.matchNone();
+        return false;
     }
 
     /**
@@ -738,11 +773,7 @@ final class LeafTranslator {
         if (options.operatorOverrides().containsKey("in")) {
             return values;
         }
-        ScalarType type = declaredType(field, "in");
-        if (type == ScalarType.TIMESTAMP && !hasTimestampWrapper(operands)) {
-            throw bareTemporalComparison();
-        }
-        requireTimestampField(field, type, operands);
+        ScalarType type = declaredElementType(field, "in", operands);
         return values.stream()
                 .filter(element -> element == null || inhabits(type, element))
                 .filter(element -> type != ScalarType.INTEGER || element == null || fitsInteger(element))
@@ -988,7 +1019,7 @@ final class LeafTranslator {
      * field that is not one is an error, which denies.
      */
     private static Map<String, Object> nullLeafQuery(
-            String operator, String field, boolean variableFirst, boolean whenTrue, boolean nullable) {
+            String operator, String field, boolean whenTrue, boolean nullable) {
         return switch (operator) {
             case "eq", "ne" -> {
                 if ("ne".equals(operator) == whenTrue) {
@@ -996,13 +1027,7 @@ final class LeafTranslator {
                 }
                 yield nullable ? Queries.isNull(field) : Queries.matchNone();
             }
-            case "in" -> {
-                if (!variableFirst) {
-                    throw unsupported(
-                            "null membership in a document array requires an explicit null-value mapping");
-                }
-                throw unsafeExplicitNullComparison();
-            }
+            case "in" -> throw unsafeExplicitNullComparison();
             default -> throw unsupported(
                     "Null values are only supported with eq, ne, and scalar in operators");
         };

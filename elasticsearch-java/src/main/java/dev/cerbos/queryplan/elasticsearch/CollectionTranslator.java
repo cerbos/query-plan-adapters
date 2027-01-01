@@ -101,26 +101,9 @@ final class CollectionTranslator {
             throw unsupported(operator + " over a computed collection cannot be lowered to a nested query");
         }
 
-        String cerbosAttr = listOperand.getVariable();
-        String esField = scope.field(cerbosAttr);
-
+        String esField = scope.field(listOperand.getVariable());
         if (!options.nestedPaths().contains(esField)) {
-            if (options.collectionFields().contains(esField)) {
-                Map<String, Object> predicate = flatScalarMacro(
-                        operator, lambdaOperand, esField, polarity);
-                if (predicate != null) return predicate;
-                throw unsupported("Collection macros over flat scalar arrays cannot preserve per-element predicates without a nested mapping");
-            }
-            if (isObjectPath(esField)) {
-                // CEL ranges a macro over a map's keys. The field is an object whose sub-fields
-                // the field map names, and a query matches values, never the key set of an
-                // object, so no query answers the macro.
-                throw unsupported(operator + " over the object field '" + esField
-                        + "' ranges over its keys, as CEL iterates a map, and a Query DSL query"
-                        + " cannot enumerate the keys an object holds");
-            }
-            throw unmapped("Field '" + esField + "' is not declared in nestedPaths. "
-                    + "Collection operators require nested mappings.");
+            return unnestedMacro(operator, lambdaOperand, esField, polarity);
         }
 
         if (lambdaOperand.getNodeCase() != Operand.NodeCase.EXPRESSION) {
@@ -149,6 +132,26 @@ final class CollectionTranslator {
                 esField, Queries.notQuery(walker.operand(lambda.body(), element, polarity))));
     }
 
+    /** A macro over a field that is not a nested path: a flat array translates, in a few forms. */
+    private Map<String, Object> unnestedMacro(
+            String operator, Operand lambdaOperand, String esField, Polarity polarity) {
+        if (options.collectionFields().contains(esField)) {
+            Map<String, Object> predicate = flatScalarMacro(operator, lambdaOperand, esField, polarity);
+            if (predicate != null) return predicate;
+            throw unsupported("Collection macros over flat scalar arrays cannot preserve per-element predicates without a nested mapping");
+        }
+        if (isObjectPath(esField)) {
+            // CEL ranges a macro over a map's keys. The field is an object whose sub-fields
+            // the field map names, and a query matches values, never the key set of an
+            // object, so no query answers the macro.
+            throw unsupported(operator + " over the object field '" + esField
+                    + "' ranges over its keys, as CEL iterates a map, and a Query DSL query"
+                    + " cannot enumerate the keys an object holds");
+        }
+        throw unmapped("Field '" + esField + "' is not declared in nestedPaths. "
+                + "Collection operators require nested mappings.");
+    }
+
     /** Predicates of one element against a literal that a flat array answers as a whole. */
     private static final Set<String> FLAT_ELEMENT_OPERATORS = Set.of(
             "eq", "in", "lt", "le", "gt", "ge", "contains", "startsWith", "endsWith", "matches");
@@ -166,35 +169,11 @@ final class CollectionTranslator {
      */
     private Map<String, Object> flatScalarMacro(
             String operator, Operand lambdaOperand, String field, Polarity polarity) {
-        if (!isLambda(lambdaOperand) || lambdaOperand.getExpression().getOperandsCount() != 2
-                || lambdaOperand.getExpression().getOperands(1).getNodeCase() != Operand.NodeCase.VARIABLE) {
+        ElementPredicate predicate = ElementPredicate.of(lambdaOperand);
+        if (predicate == null || predicate.negated() != "all".equals(operator)) {
             return null;
         }
-        String variable = lambdaOperand.getExpression().getOperands(1).getVariable();
-        Operand predicate = lambdaOperand.getExpression().getOperands(0);
-        boolean negated = false;
-        if (isExpression(predicate, "not") && predicate.getExpression().getOperandsCount() == 1) {
-            negated = true;
-            predicate = predicate.getExpression().getOperands(0);
-        }
-        if (predicate.getNodeCase() != Operand.NodeCase.EXPRESSION
-                || predicate.getExpression().getOperandsCount() != 2) {
-            return null;
-        }
-        String comparison = predicate.getExpression().getOperator();
-        if ("ne".equals(comparison)) {
-            negated = !negated;
-            comparison = "eq";
-        }
-        List<Operand> operands = predicate.getExpression().getOperandsList();
-        int element = isVariable(operands.get(0), variable) ? 0 : 1;
-        Operand literal = operands.get(1 - element);
-        if (!FLAT_ELEMENT_OPERATORS.contains(comparison) || negated != "all".equals(operator)
-                || !isVariable(operands.get(element), variable)
-                || literal.getNodeCase() != Operand.NodeCase.VALUE || carriesNull(literal.getValue())
-                || (element == 1 && "in".equals(comparison))) {
-            return null;
-        }
+        String comparison = predicate.comparison();
         boolean oneElementDecides = "exists".equals(operator) == polarity.holds();
         boolean equality = "eq".equals(comparison) || "in".equals(comparison);
         if (!oneElementDecides && !(equality && options.presentCollections().contains(field)
@@ -202,8 +181,46 @@ final class CollectionTranslator {
             return null;
         }
         Map<String, Object> someElement = leaf.applyResolvedLeaf(
-                comparison, operands, new Scope.Root(Map.of(variable, field)), Polarity.TRUE);
+                comparison, predicate.operands(), new Scope.Root(Map.of(predicate.variable(), field)), Polarity.TRUE);
         return oneElementDecides ? someElement : Queries.notQuery(someElement);
+    }
+
+    /**
+     * A lambda body comparing the element with a non-null literal, as the comparison and whether
+     * the body negates it: {@code x != v} is a negated {@code eq}.
+     */
+    private record ElementPredicate(String variable, String comparison, boolean negated, List<Operand> operands) {
+
+        /** The predicate a single-variable lambda holds, or {@code null} for any other body. */
+        static ElementPredicate of(Operand lambda) {
+            if (!isLambda(lambda) || lambda.getExpression().getOperandsCount() != 2
+                    || lambda.getExpression().getOperands(1).getNodeCase() != Operand.NodeCase.VARIABLE) {
+                return null;
+            }
+            String variable = lambda.getExpression().getOperands(1).getVariable();
+            Operand body = lambda.getExpression().getOperands(0);
+            boolean negated = isExpression(body, "not") && body.getExpression().getOperandsCount() == 1;
+            if (negated) {
+                body = body.getExpression().getOperands(0);
+            }
+            if (body.getNodeCase() != Operand.NodeCase.EXPRESSION || body.getExpression().getOperandsCount() != 2) {
+                return null;
+            }
+            String operator = body.getExpression().getOperator();
+            boolean unequal = "ne".equals(operator);
+            ElementPredicate predicate = new ElementPredicate(
+                    variable, unequal ? "eq" : operator, negated != unequal, body.getExpression().getOperandsList());
+            return predicate.comparesElementWithLiteral() ? predicate : null;
+        }
+
+        private boolean comparesElementWithLiteral() {
+            int element = isVariable(operands.get(0), variable) ? 0 : 1;
+            Operand literal = operands.get(1 - element);
+            return FLAT_ELEMENT_OPERATORS.contains(comparison)
+                    && isVariable(operands.get(element), variable)
+                    && literal.getNodeCase() == Operand.NodeCase.VALUE && !carriesNull(literal.getValue())
+                    && !(element == 1 && "in".equals(comparison));
+        }
     }
 
     private static boolean isLambda(Operand operand) {
