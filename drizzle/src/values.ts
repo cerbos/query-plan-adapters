@@ -1009,33 +1009,101 @@ const buildAsciiFold = (
   return folded;
 };
 
+/**
+ * Relations already established by an enclosing lambda subquery (skipRelations) leave the element
+ * column directly addressable; anything else cannot be a scalar.
+ */
+const buildNameValue = (name: string, mapper: ResolvedMapper, options: BuildFilterOptions): SQL => {
+  const resolved = resolveFieldReference(name, mapper);
+
+  if (resolved.relations.some((relation) => !options.skipRelations?.has(relation))) {
+    throw new UnsupportedQueryPlanError(
+      `Cannot use relation '${name}' as a scalar value expression`,
+    );
+  }
+
+  return buildColumnExpression(resolved.mapping, name);
+};
+
+const buildStringConversion = (
+  operands: PlanExpressionOperand[],
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+): SQL | undefined => {
+  const column = booleanStringColumn(operands, mapper);
+
+  if (column !== undefined) {
+    return buildBooleanString(column, buildValueExpression(operands[0]!, mapper, options));
+  }
+
+  // `string()` of a string is the string itself: no cast, so no cast target to disagree on. A
+  // NULL column stays NULL, leaving the comparison UNKNOWN under both polarities, as CEL's
+  // error over a missing attribute or a null value denies it.
+  const [inner] = operands;
+
+  return operands.length === 1 && inner !== undefined &&
+      dataTypeOf(columnForOperand(inner, mapper)) === "string"
+    ? buildValueExpression(inner, mapper, options)
+    : undefined;
+};
+
+type ValueBuilder = (
+  operands: PlanExpressionOperand[],
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+) => SQL;
+
+const VALUE_BUILDERS = {
+  if: (operands, mapper, options) => {
+    if (operands.length !== 3) {
+      throw new UnsupportedQueryPlanError("'if' operator requires exactly three operands");
+    }
+
+    const cond = buildFilterFromExpression(operands[0]!, mapper, options);
+    const thenExpr = buildValueExpression(operands[1]!, mapper, options);
+    const elseExpr = buildValueExpression(operands[2]!, mapper, options);
+
+    // Two guarded WHEN arms (no bare ELSE): an UNKNOWN condition matches neither arm and
+    // the CASE yields NULL, so the enclosing comparison stays UNKNOWN — excluded under
+    // both polarities, mirroring the CEL missing-attribute error (deny). A bare ELSE
+    // would silently route UNKNOWN rows into the else branch.
+    return sql`(case when ${cond} then ${thenExpr} when not (${cond}) then ${elseExpr} end)`;
+  },
+  size: (operands, mapper, options) => {
+    if (operands.length !== 1) {
+      throw new UnsupportedQueryPlanError("'size' operator requires exactly one operand");
+    }
+
+    if (isOperatorCall(operands[0]!, "intersect")) {
+      throw new UnsupportedQueryPlanError(
+        "Cannot translate size(intersect(...)): Cerbos's intersect() keeps the duplicates of " +
+          "whichever list is shorter, so its size depends on comparing the two lists' lengths " +
+          "row by row, which the adapter has no SQL form for",
+      );
+    }
+
+    return buildSizeExpression(operands[0]!, mapper, options);
+  },
+  timestamp: (operands, mapper, options) => buildTimestampExpression(operands, mapper, options),
+  lowerAscii: (operands, mapper, options) => buildAsciiFold("lowerAscii", operands, mapper, options),
+  upperAscii: (operands, mapper, options) => buildAsciiFold("upperAscii", operands, mapper, options),
+  index: (operands, mapper, options) => {
+    resolveIndexedColumn(operands, mapper, options);
+    throw new UnsupportedQueryPlanError(
+      "Indexed values support only direct eq/ne comparisons with scalar literals; nested value expressions cannot preserve element types and index errors",
+    );
+  },
+} satisfies Record<string, ValueBuilder>;
+
 /** An operand in value position, rendered as a SQL scalar expression. */
 export const buildValueExpression = (
   operand: PlanExpressionOperand,
   mapper: ResolvedMapper,
   options: BuildFilterOptions,
 ): SQL => {
-  if (isValueOperand(operand)) {
-    return bindConstant(operand.value);
-  }
+  if (isValueOperand(operand)) return bindConstant(operand.value);
 
-  if (isNameOperand(operand)) {
-    const resolved = resolveFieldReference(operand.name, mapper);
-
-    // Relations already established by an enclosing lambda subquery (skipRelations) leave
-    // the element column directly addressable; anything else cannot be a scalar.
-    const unskipped = resolved.relations.filter(
-      (relation) => !options.skipRelations?.has(relation),
-    );
-
-    if (unskipped.length > 0) {
-      throw new UnsupportedQueryPlanError(
-        `Cannot use relation '${operand.name}' as a scalar value expression`,
-      );
-    }
-
-    return buildColumnExpression(resolved.mapping, operand.name);
-  }
+  if (isNameOperand(operand)) return buildNameValue(operand.name, mapper, options);
 
   if (!isExpressionOperand(operand)) {
     throw new UnsupportedQueryPlanError("Invalid value-expression operand");
@@ -1047,29 +1115,9 @@ export const buildValueExpression = (
     return buildArithmeticExpression(operator, operands, mapper, options);
   }
 
-  if (operator === "string") {
-    const column = booleanStringColumn(operands, mapper);
+  const converted = operator === "string" ? buildStringConversion(operands, mapper, options) : undefined;
 
-    if (column !== undefined) {
-      return buildBooleanString(
-        column,
-        buildValueExpression(operands[0]!, mapper, options),
-      );
-    }
-
-    // `string()` of a string is the string itself: no cast, so no cast target to disagree on. A
-    // NULL column stays NULL, leaving the comparison UNKNOWN under both polarities, as CEL's
-    // error over a missing attribute or a null value denies it.
-    const [inner] = operands;
-
-    if (
-      operands.length === 1 &&
-      inner !== undefined &&
-      dataTypeOf(columnForOperand(inner, mapper)) === "string"
-    ) {
-      return buildValueExpression(inner, mapper, options);
-    }
-  }
+  if (converted !== undefined) return converted;
 
   const integerColumn = integerConversionColumn(operand, mapper);
 
@@ -1086,51 +1134,13 @@ export const buildValueExpression = (
     throw new UnsupportedQueryPlanError(`Cannot translate ${operator}(): ${unsupportedConversion}`);
   }
 
-  switch (operator) {
-    case "if": {
-      if (operands.length !== 3) {
-        throw new UnsupportedQueryPlanError("'if' operator requires exactly three operands");
-      }
+  const build = lookup(VALUE_BUILDERS, operator);
 
-      const cond = buildFilterFromExpression(operands[0]!, mapper, options);
-      const thenExpr = buildValueExpression(operands[1]!, mapper, options);
-      const elseExpr = buildValueExpression(operands[2]!, mapper, options);
-
-      // Two guarded WHEN arms (no bare ELSE): an UNKNOWN condition matches neither arm and
-      // the CASE yields NULL, so the enclosing comparison stays UNKNOWN — excluded under
-      // both polarities, mirroring the CEL missing-attribute error (deny). A bare ELSE
-      // would silently route UNKNOWN rows into the else branch.
-      return sql`(case when ${cond} then ${thenExpr} when not (${cond}) then ${elseExpr} end)`;
-    }
-
-    case "size":
-      if (operands.length !== 1) {
-        throw new UnsupportedQueryPlanError("'size' operator requires exactly one operand");
-      }
-
-      if (isOperatorCall(operands[0]!, "intersect")) {
-        throw new UnsupportedQueryPlanError(
-          "Cannot translate size(intersect(...)): Cerbos's intersect() keeps the duplicates of " +
-            "whichever list is shorter, so its size depends on comparing the two lists' lengths " +
-            "row by row, which the adapter has no SQL form for",
-        );
-      }
-
-      return buildSizeExpression(operands[0]!, mapper, options);
-    case "timestamp":
-      return buildTimestampExpression(operands, mapper, options);
-    case "lowerAscii":
-    case "upperAscii":
-      return buildAsciiFold(operator, operands, mapper, options);
-
-    case "index":
-      resolveIndexedColumn(operands, mapper, options);
-      throw new UnsupportedQueryPlanError(
-        "Indexed values support only direct eq/ne comparisons with scalar literals; nested value expressions cannot preserve element types and index errors",
-      );
-    default:
-      throw new UnsupportedQueryPlanError(`Unsupported value-expression operator: ${operator}`);
+  if (build === undefined) {
+    throw new UnsupportedQueryPlanError(`Unsupported value-expression operator: ${operator}`);
   }
+
+  return build(operands, mapper, options);
 };
 
 /** A scalar SQL expression plus the relation chain its column lives behind (empty if none). */

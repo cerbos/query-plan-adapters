@@ -66,6 +66,33 @@ import { isBoolean, isFunction, isNumber, isString, lookup, pair, typeofValue } 
  */
 
 /**
+ * Column receiver with a constant needle: transform/function mappings own their own match
+ * semantics, so keep routing those through applyComparison.
+ */
+const customMappingMatch = (
+  operator: StringMatchOperator,
+  name: string,
+  needle: Value,
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+): SQL | undefined => {
+  const resolved = resolveFieldReference(name, mapper);
+  assertNotPastToMany(resolved, name, options.skipRelations);
+  const mapping = resolved.mapping;
+
+  return isFunction(mapping) ||
+      isRelationValue(mapping) ||
+      (isMappingConfig(mapping) && mapping.transform !== undefined)
+    ? wrapRelationChain(
+      resolved.relations,
+      applyComparison(mapping, operator, needle, options),
+      name,
+      options,
+    )
+    : undefined;
+};
+
+/**
  * Field-or-constant string matching (contains/startsWith/endsWith) with the receiver as
  * the haystack and the needle as the pattern, in wire order — the planner preserves
  * source order, so `"const".contains(R.attr.col)` arrives as contains(value, variable)
@@ -95,26 +122,11 @@ const buildStringMatchFilter = (
     );
   }
 
-  // Column receiver with a constant needle: transform/function mappings own their own
-  // match semantics, so keep routing those through applyComparison.
-  if (isNameOperand(receiverOperand) && isValueOperand(needleOperand)) {
-    const resolved = resolveFieldReference(receiverOperand.name, mapper);
-    assertNotPastToMany(resolved, receiverOperand.name, options.skipRelations);
-    const mapping = resolved.mapping;
+  const custom = isNameOperand(receiverOperand) && isValueOperand(needleOperand)
+    ? customMappingMatch(operator, receiverOperand.name, needleOperand.value, mapper, options)
+    : undefined;
 
-    if (
-      isFunction(mapping) ||
-      isRelationValue(mapping) ||
-      (isMappingConfig(mapping) && mapping.transform !== undefined)
-    ) {
-      return wrapRelationChain(
-        resolved.relations,
-        applyComparison(mapping, operator, needleOperand.value, options),
-        receiverOperand.name,
-        options,
-      );
-    }
-  }
+  if (custom !== undefined) return custom;
 
   if (
     isValueOperand(needleOperand) &&
