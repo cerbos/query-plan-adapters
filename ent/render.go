@@ -122,15 +122,7 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		return nil
 
 	case queryplan.Lit:
-		if t.V == nil {
-			b.WriteString("NULL")
-			return nil
-		}
-		if s, ok := t.V.(string); ok && strings.ContainsRune(s, 0) {
-			return errPostgresNUL
-		}
-		bindValue(b, t.V)
-		return nil
+		return writeLit(b, t)
 
 	case queryplan.BoolConst:
 		// Spelled as a tautology rather than the TRUE/FALSE keywords: MySQL accepts both, but a
@@ -143,40 +135,7 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		return nil
 
 	case queryplan.Cmp:
-		if t.Untyped && collated(b.Dialect(), t.Op) {
-			return errUntypedComparison
-		}
-		if b.Dialect() != dialect.SQLite {
-			t = queryplan.OnMicrosecondGrid(t)
-		}
-		op, err := symbol(cmpSymbols, "comparison", t.Op)
-		if err != nil {
-			return err
-		}
-		if b.Dialect() == dialect.Postgres && (t.Op == queryplan.OpEq || t.Op == queryplan.OpNe) {
-			if col, constants, typ, ok := queryplan.PostgresNativeEquality(t.L, t.R); ok {
-				writeNative(b, col, op, constants, typ)
-				return nil
-			}
-		}
-		if b.Dialect() == dialect.Postgres && t.Op == queryplan.OpEq {
-			if col, constants, ok := queryplan.PostgresCharPrefilterEquality(t.L, t.R); ok {
-				return writePrefiltered(b, col, constants, func(b *sql.Builder) error {
-					return writeBinary(b, op, t.L, t.R)
-				})
-			}
-		}
-		if b.Dialect() == dialect.Postgres && t.Op != queryplan.OpEq && t.Op != queryplan.OpNe &&
-			(isText(t.L) || isText(t.R)) {
-			return wrap(b, func(b *sql.Builder) error {
-				if err := writeCollated(b, t.L, `"C"`); err != nil {
-					return err
-				}
-				b.WriteString(" ").WriteString(op).WriteString(" ")
-				return writeCollated(b, t.R, `"C"`)
-			})
-		}
-		return writeBinary(b, op, t.L, t.R)
+		return writeCmp(b, t)
 
 	case queryplan.Arith:
 		op, err := symbol(arithSymbols, "arithmetic", t.Op)
@@ -229,36 +188,10 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		return writeTruthTest(b, t)
 
 	case queryplan.Like:
-		if b.Dialect() == dialect.SQLite {
-			return writeSQLiteLike(b, t)
-		}
-		return wrap(b, func(b *sql.Builder) error {
-			if err := write(b, t.Receiver); err != nil {
-				return err
-			}
-			b.WriteString(" LIKE ")
-			if err := write(b, t.Pattern); err != nil {
-				return err
-			}
-			// The escape character is bound rather than inlined so no dialect's string-literal
-			// backslash handling can change its meaning.
-			b.WriteString(" ESCAPE ")
-			b.Arg(`\`)
-			return nil
-		})
+		return writeLike(b, t)
 
 	case queryplan.InList:
-		if col, constants, typ, ok := queryplan.PostgresNative(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
-			writeNative(b, col, "IN", constants, typ)
-			return nil
-		}
-		if b.Dialect() == dialect.MySQL {
-			return writeMySQLInList(b, t)
-		}
-		if col, constants, ok := queryplan.PostgresCharPrefilter(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
-			return writePrefiltered(b, col, constants, func(b *sql.Builder) error { return writeInList(b, t) })
-		}
-		return writeInList(b, t)
+		return writeIn(b, t)
 
 	case queryplan.Case:
 		return writeCase(b, t)
@@ -275,6 +208,89 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 	default:
 		return fmt.Errorf("cannot render expression of type %T", e)
 	}
+}
+
+func writeLit(b *sql.Builder, t queryplan.Lit) error {
+	if t.V == nil {
+		b.WriteString("NULL")
+		return nil
+	}
+	if s, ok := t.V.(string); ok && strings.ContainsRune(s, 0) {
+		return errPostgresNUL
+	}
+	bindValue(b, t.V)
+	return nil
+}
+
+func writeCmp(b *sql.Builder, t queryplan.Cmp) error {
+	if t.Untyped && collated(b.Dialect(), t.Op) {
+		return errUntypedComparison
+	}
+	if b.Dialect() != dialect.SQLite {
+		t = queryplan.OnMicrosecondGrid(t)
+	}
+	op, err := symbol(cmpSymbols, "comparison", t.Op)
+	if err != nil {
+		return err
+	}
+	if b.Dialect() == dialect.Postgres && (t.Op == queryplan.OpEq || t.Op == queryplan.OpNe) {
+		if col, constants, typ, ok := queryplan.PostgresNativeEquality(t.L, t.R); ok {
+			writeNative(b, col, op, constants, typ)
+			return nil
+		}
+	}
+	if b.Dialect() == dialect.Postgres && t.Op == queryplan.OpEq {
+		if col, constants, ok := queryplan.PostgresCharPrefilterEquality(t.L, t.R); ok {
+			return writePrefiltered(b, col, constants, func(b *sql.Builder) error {
+				return writeBinary(b, op, t.L, t.R)
+			})
+		}
+	}
+	if b.Dialect() == dialect.Postgres && t.Op != queryplan.OpEq && t.Op != queryplan.OpNe &&
+		(isText(t.L) || isText(t.R)) {
+		return wrap(b, func(b *sql.Builder) error {
+			if err := writeCollated(b, t.L, `"C"`); err != nil {
+				return err
+			}
+			b.WriteString(" ").WriteString(op).WriteString(" ")
+			return writeCollated(b, t.R, `"C"`)
+		})
+	}
+	return writeBinary(b, op, t.L, t.R)
+}
+
+func writeLike(b *sql.Builder, t queryplan.Like) error {
+	if b.Dialect() == dialect.SQLite {
+		return writeSQLiteLike(b, t)
+	}
+	return wrap(b, func(b *sql.Builder) error {
+		if err := write(b, t.Receiver); err != nil {
+			return err
+		}
+		b.WriteString(" LIKE ")
+		if err := write(b, t.Pattern); err != nil {
+			return err
+		}
+		// The escape character is bound rather than inlined so no dialect's string-literal
+		// backslash handling can change its meaning.
+		b.WriteString(" ESCAPE ")
+		b.Arg(`\`)
+		return nil
+	})
+}
+
+func writeIn(b *sql.Builder, t queryplan.InList) error {
+	if col, constants, typ, ok := queryplan.PostgresNative(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
+		writeNative(b, col, "IN", constants, typ)
+		return nil
+	}
+	if b.Dialect() == dialect.MySQL {
+		return writeMySQLInList(b, t)
+	}
+	if col, constants, ok := queryplan.PostgresCharPrefilter(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
+		return writePrefiltered(b, col, constants, func(b *sql.Builder) error { return writeInList(b, t) })
+	}
+	return writeInList(b, t)
 }
 
 // wrap emits a parenthesised group, propagating an error out of the closure.

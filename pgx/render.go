@@ -207,15 +207,7 @@ func (r *renderer) write(e queryplan.Expr) error {
 		return nil
 
 	case queryplan.Lit:
-		if t.V == nil {
-			r.str("NULL")
-			return nil
-		}
-		if s, ok := t.V.(string); ok && strings.ContainsRune(s, 0) {
-			return errNULLiteral
-		}
-		r.bind(t.V)
-		return nil
+		return r.writeLit(t)
 
 	case queryplan.BoolConst:
 		if t.V {
@@ -226,34 +218,7 @@ func (r *renderer) write(e queryplan.Expr) error {
 		return nil
 
 	case queryplan.Cmp:
-		if t.Untyped && t.Op != queryplan.OpEq && t.Op != queryplan.OpNe {
-			return errUntypedOrdering
-		}
-		t = queryplan.OnMicrosecondGrid(t)
-		op, err := symbol(cmpSymbols, "comparison", t.Op)
-		if err != nil {
-			return err
-		}
-		if t.Op == queryplan.OpEq || t.Op == queryplan.OpNe {
-			if col, constants, typ, ok := queryplan.PostgresNativeEquality(t.L, t.R); ok {
-				return r.writeNative(col, op, constants, typ)
-			}
-		}
-		if t.Op == queryplan.OpEq {
-			if col, constants, ok := queryplan.PostgresCharPrefilterEquality(t.L, t.R); ok {
-				return r.writePrefiltered(col, constants, func() error { return r.writeBinary(op, t.L, t.R) })
-			}
-		}
-		if t.Op != queryplan.OpEq && t.Op != queryplan.OpNe && (isText(t.L) || isText(t.R)) {
-			return r.paren(func() error {
-				if err := r.writeCollated(t.L); err != nil {
-					return err
-				}
-				r.str(" ", op, " ")
-				return r.writeCollated(t.R)
-			})
-		}
-		return r.writeBinary(op, t.L, t.R)
+		return r.writeCmp(t)
 
 	case queryplan.Arith:
 		op, err := symbol(arithSymbols, "arithmetic", t.Op)
@@ -297,41 +262,13 @@ func (r *renderer) write(e queryplan.Expr) error {
 		return r.writePostfix(t.X, test)
 
 	case queryplan.Like:
-		return r.paren(func() error {
-			if err := r.write(t.Receiver); err != nil {
-				return err
-			}
-			r.str(" LIKE ")
-			if err := r.write(t.Pattern); err != nil {
-				return err
-			}
-			// The escape character is bound rather than inlined so that neither
-			// standard_conforming_strings nor backslash_quote can change its meaning.
-			r.str(" ESCAPE ")
-			r.bind(`\`)
-			return nil
-		})
+		return r.writeLike(t)
 
 	case queryplan.NotDistinct:
 		return r.writeBinary("IS NOT DISTINCT FROM", t.L, t.R)
 
 	case queryplan.InList:
-		if col, constants, typ, ok := queryplan.PostgresNative(t.X, t.Vs); ok {
-			return r.writeNative(col, "IN", constants, typ)
-		}
-		in := func() error {
-			return r.paren(func() error {
-				if err := r.write(t.X); err != nil {
-					return err
-				}
-				r.str(" IN ")
-				return r.paren(func() error { return r.list(t.Vs, ", ") })
-			})
-		}
-		if col, constants, ok := queryplan.PostgresCharPrefilter(t.X, t.Vs); ok {
-			return r.writePrefiltered(col, constants, in)
-		}
-		return in()
+		return r.writeIn(t)
 
 	case queryplan.Case:
 		return r.writeCase(t)
@@ -348,6 +285,85 @@ func (r *renderer) write(e queryplan.Expr) error {
 	default:
 		return fmt.Errorf("cannot render expression of type %T", e)
 	}
+}
+
+func (r *renderer) writeLit(t queryplan.Lit) error {
+	if t.V == nil {
+		r.str("NULL")
+		return nil
+	}
+	if s, ok := t.V.(string); ok && strings.ContainsRune(s, 0) {
+		return errNULLiteral
+	}
+	r.bind(t.V)
+	return nil
+}
+
+func (r *renderer) writeCmp(t queryplan.Cmp) error {
+	if t.Untyped && t.Op != queryplan.OpEq && t.Op != queryplan.OpNe {
+		return errUntypedOrdering
+	}
+	t = queryplan.OnMicrosecondGrid(t)
+	op, err := symbol(cmpSymbols, "comparison", t.Op)
+	if err != nil {
+		return err
+	}
+	if t.Op == queryplan.OpEq || t.Op == queryplan.OpNe {
+		if col, constants, typ, ok := queryplan.PostgresNativeEquality(t.L, t.R); ok {
+			return r.writeNative(col, op, constants, typ)
+		}
+	}
+	if t.Op == queryplan.OpEq {
+		if col, constants, ok := queryplan.PostgresCharPrefilterEquality(t.L, t.R); ok {
+			return r.writePrefiltered(col, constants, func() error { return r.writeBinary(op, t.L, t.R) })
+		}
+	}
+	if t.Op != queryplan.OpEq && t.Op != queryplan.OpNe && (isText(t.L) || isText(t.R)) {
+		return r.paren(func() error {
+			if err := r.writeCollated(t.L); err != nil {
+				return err
+			}
+			r.str(" ", op, " ")
+			return r.writeCollated(t.R)
+		})
+	}
+	return r.writeBinary(op, t.L, t.R)
+}
+
+func (r *renderer) writeLike(t queryplan.Like) error {
+	return r.paren(func() error {
+		if err := r.write(t.Receiver); err != nil {
+			return err
+		}
+		r.str(" LIKE ")
+		if err := r.write(t.Pattern); err != nil {
+			return err
+		}
+		// The escape character is bound rather than inlined so that neither
+		// standard_conforming_strings nor backslash_quote can change its meaning.
+		r.str(" ESCAPE ")
+		r.bind(`\`)
+		return nil
+	})
+}
+
+func (r *renderer) writeIn(t queryplan.InList) error {
+	if col, constants, typ, ok := queryplan.PostgresNative(t.X, t.Vs); ok {
+		return r.writeNative(col, "IN", constants, typ)
+	}
+	in := func() error {
+		return r.paren(func() error {
+			if err := r.write(t.X); err != nil {
+				return err
+			}
+			r.str(" IN ")
+			return r.paren(func() error { return r.list(t.Vs, ", ") })
+		})
+	}
+	if col, constants, ok := queryplan.PostgresCharPrefilter(t.X, t.Vs); ok {
+		return r.writePrefiltered(col, constants, in)
+	}
+	return in()
 }
 
 // truthTests spells each TruthTest state. PostgreSQL has the three-valued tests natively.
