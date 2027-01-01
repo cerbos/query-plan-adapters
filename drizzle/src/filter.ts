@@ -480,6 +480,52 @@ const buildConstantMapIndexComparison = (
   return withPolarity(sql`(case when ${inKeys} then ${inMatching} end)`, negated);
 };
 
+/**
+ * CEL reads a to-one relation as a map, and `in` over a map tests its KEYS: the attribute names
+ * present on the related row, which a comparison against its columns cannot test.
+ */
+const assertNotMapOfRelation = (
+  collection: PlanExpressionOperand | undefined,
+  mapper: ResolvedMapper,
+): void => {
+  if (collection === undefined || !isNameOperand(collection)) return;
+
+  const haystack = getMappingEntry(collection.name, mapper);
+
+  if (haystack !== undefined && isMappingConfig(haystack) && haystack.relation?.type === "one") {
+    throw new UnsupportedQueryPlanError(
+      `Cannot translate 'in' over '${collection.name}': it is a to-one relation, which ` +
+        "CEL reads as a map whose keys (the attribute names present on the related row) 'in' " +
+        "tests, and SQL has no row of attribute names to search",
+    );
+  }
+};
+
+/**
+ * A list or map element equals no string, number or boolean, so over a collection of those it is
+ * never a member. Anything else — a JSON column that may hold lists — has no such answer.
+ */
+const compositeElementMembership = (name: string, mapper: ResolvedMapper): SQL => {
+  const unresolved = resolveFieldReference(name, mapper);
+
+  const elementColumn = isScalarCollection(getMappingEntry(name, mapper))
+    ? columnOfMapping(resolveRelationDefaultField(unresolved, name).mapping)
+    : undefined;
+
+  if (
+    elementColumn === undefined ||
+    !SCALAR_ELEMENT_TYPES.has(dataTypeOf(elementColumn)) ||
+    unresolved.relations.length > 1
+  ) {
+    throw new UnsupportedQueryPlanError(
+      "List-element membership is supported only over a collection of strings, numbers or " +
+        "booleans, which a list or map element can never equal",
+    );
+  }
+
+  return FALSE_CONDITION;
+};
+
 const buildMembershipFilter = (
   operands: PlanExpressionOperand[],
   mapper: ResolvedMapper,
@@ -499,22 +545,7 @@ const buildMembershipFilter = (
     );
   }
 
-  if (collectionOperand !== undefined && isNameOperand(collectionOperand)) {
-    const haystack = getMappingEntry(collectionOperand.name, mapper);
-
-    if (
-      haystack !== undefined && isMappingConfig(haystack) &&
-      haystack.relation?.type === "one"
-    ) {
-      // CEL reads a to-one relation as a map, and `in` over a map tests its KEYS: the attribute
-      // names present on the related row, which a comparison against its columns cannot test.
-      throw new UnsupportedQueryPlanError(
-        `Cannot translate 'in' over '${collectionOperand.name}': it is a to-one relation, which ` +
-          "CEL reads as a map whose keys (the attribute names present on the related row) 'in' " +
-          "tests, and SQL has no row of attribute names to search",
-      );
-    }
-  }
+  assertNotMapOfRelation(collectionOperand, mapper);
 
   if (operands.every(isNameOperand)) {
     return buildVariableMembershipFilter(operands, mapper, options);
@@ -532,29 +563,8 @@ const buildMembershipFilter = (
     throw new UnsupportedQueryPlanError("Comparison operator missing value operand");
   }
 
-  const [element] = operands;
-
-  if (isValueOperand(element!) && isCompositeValue(element.value)) {
-    // A list or map element equals no string, number or boolean, so over a collection of those it
-    // is never a member. Anything else — a JSON column that may hold lists — has no such answer.
-    const unresolved = resolveFieldReference(fieldOperand.name, mapper);
-
-    const elementColumn = isScalarCollection(getMappingEntry(fieldOperand.name, mapper))
-      ? columnOfMapping(resolveRelationDefaultField(unresolved, fieldOperand.name).mapping)
-      : undefined;
-
-    if (
-      elementColumn === undefined ||
-      !SCALAR_ELEMENT_TYPES.has(dataTypeOf(elementColumn)) ||
-      unresolved.relations.length > 1
-    ) {
-      throw new UnsupportedQueryPlanError(
-        "List-element membership is supported only over a collection of strings, numbers or " +
-          "booleans, which a list or map element can never equal",
-      );
-    }
-
-    return FALSE_CONDITION;
+  if (isValueOperand(elementOperand!) && isCompositeValue(elementOperand.value)) {
+    return compositeElementMembership(fieldOperand.name, mapper);
   }
 
   // `x in {"a": 1}` tests the map's KEYS, as CEL's `in` over a map does.

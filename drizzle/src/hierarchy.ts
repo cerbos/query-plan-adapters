@@ -388,6 +388,42 @@ const buildCharacterHierarchyFilter = (
   return wrapRelationChain(field.resolved.relations, filter, field.reference, options);
 };
 
+const buildMixedSegmentedFilter = (
+  operator: HierarchyOperator,
+  left: ResolvedHierarchy,
+  right: ResolvedHierarchy,
+): SQL => {
+  if (left.kind === "field" || right.kind === "field") {
+    throw new UnsupportedQueryPlanError(
+      `'${operator}' between a list()-built hierarchy and a field-backed one is not supported`,
+    );
+  }
+
+  return buildSegmentedHierarchyFilter(
+    operator,
+    left.kind === "segmented" ? left.segments : constantSegments(left),
+    right.kind === "segmented" ? right.segments : constantSegments(right),
+  );
+};
+
+const perCharacterPair = (
+  field: FieldHierarchy | undefined,
+  constant: ConstantHierarchy | undefined,
+): [FieldHierarchy, ConstantHierarchy] => {
+  if (
+    field === undefined || constant === undefined ||
+    field.delimiter !== "" ||
+    constant.segments.some((segment) => [...segment].length !== 1)
+  ) {
+    throw new UnsupportedQueryPlanError(
+      "An empty hierarchy delimiter splits a path per character; it is supported only for a " +
+        "column path split that way against a constant whose segments are single characters",
+    );
+  }
+
+  return [field, constant];
+};
+
 export const buildHierarchyFilter = (
   operator: HierarchyOperator,
   operands: PlanExpressionOperand[],
@@ -411,43 +447,20 @@ export const buildHierarchyFilter = (
   if (left === "error" || right === "error") return sql`null`;
 
   if (left.kind === "segmented" || right.kind === "segmented") {
-    if (left.kind === "field" || right.kind === "field") {
-      throw new UnsupportedQueryPlanError(
-        `'${operator}' between a list()-built hierarchy and a field-backed one is not supported`,
-      );
-    }
-
-    return buildSegmentedHierarchyFilter(
-      operator,
-      left.kind === "segmented" ? left.segments : constantSegments(left),
-      right.kind === "segmented" ? right.segments : constantSegments(right),
-    );
+    return buildMixedSegmentedFilter(operator, left, right);
   }
 
   const field = left.kind === "field" ? left : right.kind === "field" ? right : undefined;
   const constant = left.kind === "constant" ? left : right.kind === "constant" ? right : undefined;
 
   if (field?.delimiter === "" || constant?.delimiter === "") {
-    if (
-      field === undefined || constant === undefined ||
-      field.delimiter !== "" ||
-      constant.segments.some((segment) => [...segment].length !== 1)
-    ) {
-      throw new UnsupportedQueryPlanError(
-        "An empty hierarchy delimiter splits a path per character; it is supported only for a " +
-          "column path split that way against a constant whose segments are single characters",
-      );
-    }
+    const pair = perCharacterPair(field, constant);
 
-    return buildCharacterHierarchyFilter(operator, field, constant, field === left, options);
+    return buildCharacterHierarchyFilter(operator, ...pair, field === left, options);
   }
 
-  if (left.kind === "field" && right.kind === "constant") {
-    return buildFieldHierarchyFilter(operator, left, right, true, options);
-  }
-
-  if (left.kind === "constant" && right.kind === "field") {
-    return buildFieldHierarchyFilter(operator, right, left, false, options);
+  if (field !== undefined && constant !== undefined) {
+    return buildFieldHierarchyFilter(operator, field, constant, field === left, options);
   }
 
   if (left.kind === "field") {

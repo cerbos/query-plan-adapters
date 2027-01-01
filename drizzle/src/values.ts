@@ -726,6 +726,43 @@ const int64Checked = (
     : sql`(case when ${sql.join(checks, sql` and `)} then ${result} end)`;
 };
 
+const assertArithmeticOverload = (
+  operator: string,
+  operands: PlanExpressionOperand[],
+  concatenates: boolean,
+  mapper: ResolvedMapper,
+): void => {
+  const kinds = operands.map((operand) => operandKind(operand, mapper));
+
+  if (
+    kinds.includes("boolean") ||
+    kinds.includes("date") ||
+    (kinds.includes("string") && (!concatenates || kinds.includes("number")))
+  ) {
+    throw new UnsupportedQueryPlanError(
+      `Cannot translate '${operator}': CEL has no overload for a string, boolean or bare timestamp operand, which SQL would coerce`,
+    );
+  }
+};
+
+/**
+ * CEL ints are 64-bit; PostgreSQL computes in the column's own type, so a 32-bit integer column
+ * overflows at its bounds and fails the whole query.
+ */
+const buildIntArithmetic = (
+  operator: string,
+  symbol: SQL,
+  operands: [PlanExpressionOperand, PlanExpressionOperand],
+  [left, right]: [SQL, SQL],
+  mapper: ResolvedMapper,
+): SQL => {
+  const result = operands.some((operand) => readsPostgresColumn(operand, mapper))
+    ? sql`(cast(${left} as bigint) ${symbol} ${right})`
+    : sql`(${left} ${symbol} ${right})`;
+
+  return int64Checked(operator, ...operands, left, right, result);
+};
+
 const buildArithmeticExpression = (
   operator: string,
   operands: PlanExpressionOperand[],
@@ -756,18 +793,8 @@ const buildArithmeticExpression = (
     return sql`${leftOperand.value / rightOperand.value}`;
   }
 
-  const kinds = [operandKind(leftOperand, mapper), operandKind(rightOperand, mapper)];
   const concatenates = operator === "add" && isStringConcatenation(operands, mapper);
-
-  if (
-    kinds.includes("boolean") ||
-    kinds.includes("date") ||
-    (kinds.includes("string") && (!concatenates || kinds.includes("number")))
-  ) {
-    throw new UnsupportedQueryPlanError(
-      `Cannot translate '${operator}': CEL has no overload for a string, boolean or bare timestamp operand, which SQL would coerce`,
-    );
-  }
+  assertArithmeticOverload(operator, operands, concatenates, mapper);
 
   if (concatenates) {
     return buildConcatenation(leftOperand, rightOperand, mapper, options);
@@ -806,13 +833,7 @@ const buildArithmeticExpression = (
   const symbol = sql.raw(lookup(ARITHMETIC_OPERATORS, operator)!);
 
   if (isCelIntExpression(leftOperand) || isCelIntExpression(rightOperand)) {
-    // CEL ints are 64-bit; PostgreSQL computes in the column's own type, so a 32-bit integer
-    // column overflows at its bounds and fails the whole query.
-    const result = operands.some((operand) => readsPostgresColumn(operand, mapper))
-      ? sql`(cast(${left} as bigint) ${symbol} ${right})`
-      : sql`(${left} ${symbol} ${right})`;
-
-    return int64Checked(operator, leftOperand, rightOperand, left, right, result);
+    return buildIntArithmetic(operator, symbol, [leftOperand, rightOperand], [left, right], mapper);
   }
 
   // Double arithmetic over an integer column must not overflow the column's integer type.
