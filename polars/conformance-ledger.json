@@ -245,25 +245,9 @@
       "status": "unsupported",
       "reason": "hierarchy() with a delimiter that is not a literal string is not translated."
     },
-    "hierarchy/ancestor-of/mismatched-delimiters-negated": {
-      "status": "unsupported",
-      "reason": "Hierarchies with different delimiters are not compared."
-    },
     "hierarchy/overlaps/computed-path": {
       "status": "unsupported",
       "reason": "string() of a double is not translated: CEL formats it as Go does, which Polars' cast to string does not reproduce."
-    },
-    "hierarchy/overlaps/field-to-field": {
-      "status": "unsupported",
-      "reason": "Hierarchies with different delimiters are not compared."
-    },
-    "hierarchy/overlaps/path-built-from-identifier": {
-      "status": "unsupported",
-      "reason": "hierarchy() of a list is not translated."
-    },
-    "hierarchy/overlaps/path-built-from-list-value-first": {
-      "status": "unsupported",
-      "reason": "hierarchy() of a list is not translated."
     },
     "membership/in/missing-needle-in-ternary-empty-arm": {
       "status": "unsupported",

@@ -65,7 +65,6 @@ class Op:
     items: tuple[Op, ...] | None = None
     fields: dict[str, Op] | None = None
     depth: int = 0
-    delimiter: str | None = None
     unit: str | None = None
     intlike: bool = False
     nanos: pl.Expr | None = None
@@ -258,6 +257,34 @@ def _exact_int(op: Op) -> None:
             f"An int beside the constant {op.const}: the plan carries numbers as doubles, "
             "which cannot hold the int literal the policy wrote from 2^53"
         )
+
+
+_SEGMENT_END = "\x1f"
+_SEGMENT_ESCAPE = "\x1e"
+
+
+def _segments(text: pl.Expr, delimiter: str | None) -> pl.Expr:
+    """A path as text one hierarchy is a prefix of exactly when it is an ancestor or equal.
+
+    Each segment is followed by ``_SEGMENT_END``, which no segment holds once escaped. An empty
+    delimiter makes every character a segment, as Go's ``strings.Split`` does, and no
+    delimiter makes the whole text one.
+    """
+    table = {
+        _SEGMENT_ESCAPE: _SEGMENT_ESCAPE + "0",
+        _SEGMENT_END: _SEGMENT_ESCAPE + "1",
+    }
+    if delimiter:
+        table[delimiter] = _SEGMENT_END
+    escaped = text.str.replace_many(list(table), list(table.values()))
+    if delimiter == "":
+        character = f"(?s)([^{_SEGMENT_ESCAPE}]|{_SEGMENT_ESCAPE}.)"
+        return escaped.str.replace_all(character, "${1}" + _SEGMENT_END)
+    return escaped + pl.lit(_SEGMENT_END)
+
+
+def _ancestor(a: pl.Expr, b: pl.Expr) -> pl.Expr:
+    return b.str.starts_with(a) & (a != b)
 
 
 _RFC3339 = (
@@ -604,7 +631,6 @@ class Translator:
             err=err,
             elem=then.elem or other.elem,
             depth=_depth(cond, then, other),
-            delimiter=then.delimiter,
             unit=then.unit or other.unit,
             intlike=then.intlike and other.intlike,
             nanos=nanos,
@@ -658,8 +684,6 @@ class Translator:
             return self._list_equals(a, b)
         if a.kind == "map":
             raise _refuse("Equality between two maps is not translated")
-        if a.kind == "hierarchy" and a.delimiter != b.delimiter:
-            raise _refuse("Hierarchies with different delimiters are not compared")
         if a.kind == "unknown":
             raise _refuse("Cannot compare a value of an unsupported column type")
         nan = None
@@ -1282,60 +1306,40 @@ class Translator:
             raise _refuse(
                 "A datetime column cannot be read as the RFC 3339 string CEL sees"
             )
-        if source.kind != "string":
-            if source.kind in ("list",):
-                raise _refuse("hierarchy() of a list is not translated")
-            return Op(
-                pl.lit(None, dtype=pl.String),
-                "hierarchy",
-                pl.String,
-                depth=source.depth,
-                delimiter=delimiter,
+        if source.items is not None:
+            if any(i.kind != "string" or _value_nullable(i) for i in source.items):
+                raise _refuse(
+                    "hierarchy() of a list holding anything but strings is not translated"
+                )
+            path = pl.concat_str(
+                [pl.lit("")]
+                + [_segments(i.expr, None) for i in source.items if i.expr is not None]
             )
-        return replace(source, kind="hierarchy", delimiter=delimiter, const=_NO)
+        elif source.kind == "list":
+            raise _refuse("hierarchy() of a list column is not translated")
+        elif source.kind != "string":
+            path = pl.lit(None, dtype=pl.String)
+        else:
+            assert source.expr is not None
+            path = _segments(source.expr, delimiter)
+        return Op(path, "hierarchy", pl.String, depth=source.depth)
 
-    def _hier_pair(self, node: Expr, env, depth) -> tuple[Op, Op] | None:
+    def _hierarchies(self, node: Expr, env, depth, test) -> Op:
         a, b = self.args(node, env, depth, 2)
         if a.kind != "hierarchy" or b.kind != "hierarchy":
-            return None
-        if a.delimiter != b.delimiter:
-            raise _refuse("Hierarchies with different delimiters are not compared")
-        return a, b
-
-    def _ancestor(self, a: Op, b: Op) -> pl.Expr:
-        assert a.expr is not None and b.expr is not None and a.delimiter is not None
-        if a.delimiter == "":
-            return b.expr.str.starts_with(a.expr) & (
-                b.expr.str.len_chars() > a.expr.str.len_chars()
-            )
-        return b.expr.str.starts_with(a.expr + pl.lit(a.delimiter))
+            return _const_null_bool()
+        assert a.expr is not None and b.expr is not None
+        return _bool(test(a.expr, b.expr), a, b)
 
     def _op_ancestorOf(self, node: Expr, env, depth) -> Op:
-        pair = self._hier_pair(node, env, depth)
-        if pair is None:
-            return _const_null_bool()
-        a, b = pair
-        return _bool(self._ancestor(a, b), a, b)
+        return self._hierarchies(node, env, depth, _ancestor)
 
     def _op_descendentOf(self, node: Expr, env, depth) -> Op:
-        pair = self._hier_pair(node, env, depth)
-        if pair is None:
-            return _const_null_bool()
-        a, b = pair
-        return _bool(self._ancestor(b, a), a, b)
+        return self._hierarchies(node, env, depth, lambda a, b: _ancestor(b, a))
 
     def _op_overlaps(self, node: Expr, env, depth) -> Op:
-        pair = self._hier_pair(node, env, depth)
-        if pair is None:
-            return _const_null_bool()
-        a, b = pair
-        assert a.expr is not None and b.expr is not None
-        if a.delimiter == "":
-            return _bool(
-                a.expr.str.starts_with(b.expr) | b.expr.str.starts_with(a.expr), a, b
-            )
-        return _bool(
-            (a.expr == b.expr) | self._ancestor(a, b) | self._ancestor(b, a), a, b
+        return self._hierarchies(
+            node, env, depth, lambda a, b: a.str.starts_with(b) | b.str.starts_with(a)
         )
 
     def _op_struct(self, node: Expr, env, depth) -> Op:
@@ -1711,7 +1715,6 @@ class Translator:
                 err=pl.lit(False),
                 depth=depth + 1,
                 unit=body.unit,
-                delimiter=body.delimiter,
             )
             return Op(
                 pl.when(failed).then(None).otherwise(values),

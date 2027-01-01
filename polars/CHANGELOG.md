@@ -19,6 +19,9 @@
   1677 to 2262, translate exactly instead of raising `UnsupportedPlanError`.
 - `timestamp()` over a string column translates instead of raising `UnsupportedPlanError`: the
   string is read as Go's `time.Parse(time.RFC3339, s)` reads it, and one it rejects is an error.
+- Hierarchies split on different delimiters are compared, and `hierarchy()` of a list literal of
+  strings, such as `hierarchy(["projects", R.id])`, translates, instead of raising
+  `UnsupportedPlanError`.
 
 ### Fixed
 

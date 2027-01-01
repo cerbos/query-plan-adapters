@@ -183,7 +183,7 @@ its own Unicode tables. A pattern that is not a literal is refused.
 | `x[i]`, `m["key"]`, `{"k": v}[x]`, `has(x.f)` | `list.get`, `struct.field`, a `when` chain, `is_not_null` |
 | `"key" in m` over a struct column | `has(m.key)`: the field is non-null |
 | `timestamp()`, `duration()`, `timeSince()`, `± duration` | nanosecond `Datetime` and `Duration`; a string column is parsed as Go parses RFC 3339 |
-| `hierarchy()`: `ancestorOf`, `descendentOf`, `overlaps` | prefix tests on the delimited string |
+| `hierarchy()` of a string or a list of strings: `ancestorOf`, `descendentOf`, `overlaps`, `==` | prefix tests on the path with every segment escaped and terminated, whatever delimiter each side was split on |
 | A lambda body reading the element of an enclosing lambda | refused: an inner `list.eval` cannot reach an outer element |
 | `string()` of a double, `double()` of a string | refused: Go's formatting and parsing differ from Polars' casts |
 | Division by a literal zero | refused: the HTTP SDK reads `-0.0` as the integer `0`, losing the infinity's sign |
@@ -201,8 +201,8 @@ recorded in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 45 / 45 |
-| extended | 113 / 124 |
-| adversarial | 670 / 755 |
+| extended | 114 / 124 |
+| adversarial | 673 / 755 |
 
 Every case that does not pass is either refused with `UnsupportedPlanError` or skipped because its
 golden file records a planner divergence, which no adapter can pass.
