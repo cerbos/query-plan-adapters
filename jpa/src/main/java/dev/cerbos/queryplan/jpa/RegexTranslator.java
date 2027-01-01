@@ -111,13 +111,7 @@ final class RegexTranslator {
         // ^[set]*$ and ^[set]+$: every character is a member.
         if (start && end && parts.size() == 1 && parts.get(0) instanceof Node.Rep rep
                 && rep.max() < 0 && rep.node() instanceof Node.Cls cls && rep.min() <= 1) {
-            Expression<String> rest = column;
-            for (int member : cls.members()) {
-                rest = cb.function("replace", String.class, rest,
-                        cb.literal(Character.toString(member)), cb.literal(""));
-            }
-            Predicate onlyMembers = cb.equal(rest, "");
-            return rep.min() == 0 ? onlyMembers : cb.and(onlyMembers, cb.notEqual(column, ""));
+            return onlyMembers(column, cls, rep.min() == 0);
         }
 
         // Finite segments separated by .* / .+ wildcards.
@@ -145,6 +139,16 @@ final class RegexTranslator {
         // RE2's . excludes a newline, and no finite part holds one.
         return cb.and(anyLike(column, wildcardPatterns(segments, wildcards, pattern)),
                 tri.not(cb.like(column, "%\n%")));
+    }
+
+    private Predicate onlyMembers(Expression<String> column, Node.Cls cls, boolean orEmpty) {
+        Expression<String> rest = column;
+        for (int member : cls.members()) {
+            rest = cb.function("replace", String.class, rest,
+                    cb.literal(Character.toString(member)), cb.literal(""));
+        }
+        Predicate onlyMembers = cb.equal(rest, "");
+        return orEmpty ? onlyMembers : cb.and(onlyMembers, cb.notEqual(column, ""));
     }
 
     /** Removes the run of anchors at one end of {@code parts}, and says whether there was one. */

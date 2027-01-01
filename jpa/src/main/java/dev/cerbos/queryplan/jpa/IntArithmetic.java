@@ -99,23 +99,15 @@ final class IntArithmetic {
                 return switch (e.getOperator()) {
                     case "int", "size" -> CelType.INT;
                     case "double" -> CelType.DOUBLE;
-                    case "mod" -> {
-                        if (e.getOperandsCount() != 2) {
-                            yield null;
-                        }
-                        CelType l = typeOf(e.getOperands(0), scope);
-                        CelType r = typeOf(e.getOperands(1), scope);
-                        if (l == null || r == null) {
-                            yield null;
-                        }
-                        yield l == CelType.DOUBLE || r == CelType.DOUBLE
-                                || l == CelType.ERROR || r == CelType.ERROR
-                                ? CelType.ERROR : CelType.INT;
+                    case "add", "sub", "mult", "div", "mod" -> {
+                        CelType type = e.getOperandsCount() == 2
+                                ? combine(typeOf(e.getOperands(0), scope),
+                                        typeOf(e.getOperands(1), scope))
+                                : null;
+                        // % has no double overload, and types its literals as ints.
+                        yield type == null || !"mod".equals(e.getOperator()) ? type
+                                : type == CelType.INT || type == CelType.LITERAL ? CelType.INT : CelType.ERROR;
                     }
-                    case "add", "sub", "mult", "div" -> e.getOperandsCount() == 2
-                            ? combine(typeOf(e.getOperands(0), scope),
-                                    typeOf(e.getOperands(1), scope))
-                            : null;
                     default -> null;
                 };
             }
