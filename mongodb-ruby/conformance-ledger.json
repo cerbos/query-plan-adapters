@@ -37,14 +37,6 @@
       "status": "unsupported",
       "reason": "Same untyped integral constant under string() as `cast/string/from-integral-ternary`, under negation"
     },
-    "collection/except/as-lambda-body": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "collection/except/negated-as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
     "collection/exists/body-reads-to-one-map-key": {
       "status": "unsupported",
       "reason": "`in` over a to-one relation tests the related object's keys in CEL, which are the fields its subdocument carries, and the adapter has no filter for a subdocument's field names"
@@ -60,10 +52,6 @@
     "collection/exists/two-variable-map-key-and-value": {
       "status": "unsupported",
       "reason": "A two-variable exists() over `obj`, a map: CEL binds each KEY and its value, and the keys are the attribute names the application sends, which no stored document carries (the mapping places `obj.inner` on the aString field, and a mapper entry may rename any key). A two-variable macro is iterated, by position, only over a reference the mapper declares a list or relation."
-    },
-    "collection/has-intersection/deprecated-snake-case": {
-      "status": "unsupported",
-      "reason": "The planner passes the deprecated has_intersection spelling through unchanged, and the adapter translates only hasIntersection."
     },
     "conditional/ternary/nested-over-parent-fields": {
       "status": "unsupported",
@@ -104,14 +92,6 @@
     "principal/equals/left-unresolved-beside-field-in-ternary-branch": {
       "status": "unsupported",
       "reason": "The planner leaves P.attr.context unresolved in this ternary branch, so the plan compares owner with the variable request.principal.attr.context, which no store holds. The adapter refuses it."
-    },
-    "principal/filter/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped filter() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "principal/map/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped map() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
     "regex/matches/case-insensitive-non-ascii": {
       "status": "unsupported",
@@ -172,14 +152,6 @@
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
       "reason": "Bare temporal field comparison cannot preserve CEL string comparison: stored Dates discard the original lexical spelling; compare timestamp(...) values instead"
-    },
-    "type-mismatch/has-intersection/negated-against-map-value": {
-      "status": "unsupported",
-      "reason": "hasIntersection against a map is a CEL no-overload error, and the adapter has no translation for a hasIntersection operand that is not a list."
-    },
-    "type-mismatch/has-intersection/negated-resource-list-against-map": {
-      "status": "unsupported",
-      "reason": "hasIntersection requires an array value."
     },
     "type-mismatch/matches/list-literal-pattern": {
       "status": "unsupported",

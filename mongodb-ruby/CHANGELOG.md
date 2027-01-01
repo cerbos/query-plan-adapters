@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Translates `hasAll`, `hasAny`, `hasOnly` and `hasExactly` between two lists neither of which is
+  a literal (`R.attr.tags.hasAll(R.attr.required)`, `[R.attr.owner, "x"].hasOnly(R.attr.names)`),
+  which were refused.
+- Translates `lowerAscii()` as `$toLower` on a string, and `getFullYear()` of a timestamp as
+  `$year` in UTC; both were refused.
+- Translates the deprecated `has_intersection` spelling as `hasIntersection`, and `dyn()` around a
+  list as the list. A list where CEL needs a boolean (`dyn(R.attr.tags.filter(...)) || ...`) and
+  `hasIntersection` against a map are CEL errors: they now match no document under either
+  polarity instead of being refused.
 - Added `value_type: :object_id` for a `BSON::ObjectId` field or an array of them. A constant that
   is an ObjectId's lower-case hex is sent as a `BSON::ObjectId`, any other constant equals no stored
   id, and an expression reads the field as its hex string. The README quick start now declares it:

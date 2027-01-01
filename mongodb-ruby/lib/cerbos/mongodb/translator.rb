@@ -31,6 +31,9 @@ module Cerbos
       # Operators whose second operand is a lambda that binds an iteration variable.
       LAMBDA_BINDING = Guards::LAMBDA_BINDING
 
+      # The macros that answer a boolean.
+      QUANTIFIERS = %w[exists all exists_one].freeze
+
       # `value OP field` is `field MIRROR(OP) value`.
       MIRRORED = {"eq" => "eq", "ne" => "ne", "lt" => "gt", "le" => "ge", "gt" => "lt", "ge" => "le"}.freeze
 
@@ -108,6 +111,11 @@ module Cerbos
         when "index"
           member = map_member(*operands)
           return member if member
+        when "dyn"
+          # dyn() only loosens CEL's type check, and a list reads the same with or without it.
+          # Around a number it stays refused: the check it loosens is what types a literal
+          # beside an int, which the plan does not carry.
+          return operands[0] if operands.length == 1 && Aggregation.list_typed?(operands[0])
         when *Aggregation::COMPARISONS.keys
           truncated = sub_millisecond_comparison(operand.operator, operands)
           return truncated if truncated
@@ -189,7 +197,7 @@ module Cerbos
         # A literal value list arrives as a macro's collection operand when the planner could not
         # unroll it over a known collection (more than 10 elements). None of the relation
         # requirements below can be satisfied by a literal, so it is folded first.
-        if LAMBDA_BINDING.include?(operator) && operands.length == 2 && value?(operands[0])
+        if QUANTIFIERS.include?(operator) && operands.length == 2 && value?(operands[0])
           return fold_literal_collection(operator, operands[0], operands[1]) { |body| build(body, mapper, scope) }
         end
 
@@ -303,7 +311,8 @@ module Cerbos
           return translate_exists_one(operand.operands, mapper, scope, negated: true)
         end
 
-        if (expression?(operand) && %w[exists exists_one all].include?(operand.operator)) ||
+        # A list has no negation: `!` over one raises, as a list in boolean position does.
+        if (expression?(operand) && QUANTIFIERS.include?(operand.operator)) || Aggregation.list_typed?(operand) ||
             !nullable_guard_exact?(operand, mapper, scope)
           return with_logic_fallback(operand, mapper, scope, false) {
             raise UnsupportedError, "not over nullable fields or collection macros cannot preserve Cerbos error semantics"
@@ -968,12 +977,6 @@ module Cerbos
       # exists/all into an or/and chain itself. Apply the same fold here, so the filter does not
       # depend on which side of that threshold the collection lands.
       def fold_literal_collection(operator, collection, lambda)
-        unless %w[exists all exists_one].include?(operator)
-          raise UnsupportedError,
-            "#{operator} over a literal collection value is not supported. " \
-            "Only exists(), all() and exists_one() can be folded into a flat filter."
-        end
-
         elements = collection.value
         raise UnsupportedError, "#{operator} over a literal collection requires a list value" unless elements.is_a?(Array)
         raise UnsupportedError, "Second operand of #{operator} must be a lambda expression" unless expression_with?(lambda, "lambda")

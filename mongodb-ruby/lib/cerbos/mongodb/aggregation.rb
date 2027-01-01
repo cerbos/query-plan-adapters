@@ -36,7 +36,7 @@ module Cerbos
       NOT_NULL_GUARDED = %w[
         string double int size contains startsWith endsWith add sub mult div mod in except
         hierarchy ancestorOf descendentOf overlaps hasIntersection map intersect isSubset
-        upperAscii timeSince
+        upperAscii lowerAscii timeSince getFullYear
       ].freeze
 
       # The comparisons that are orderings: an ordering between two types is an error to CEL,
@@ -172,7 +172,8 @@ module Cerbos
         when "intersect" then build_intersect(operands, mapper)
         when "isSubset" then build_is_subset(operands, mapper)
         when "hasIntersection" then build_has_intersection(operands, mapper)
-        when "upperAscii" then build_upper_ascii(operands, mapper)
+        when "upperAscii", "lowerAscii" then build_ascii_case(operator, operands, mapper)
+        when "getFullYear" then build_full_year(operands, mapper)
         when "duration" then build_duration(operands)
         when "timeSince" then build_time_since(operands, mapper)
         when "map" then Logic.map_value(expression, mapper)
@@ -483,8 +484,10 @@ module Cerbos
       # expression where both are lists of scalars; null (a CEL error) where either is not a list.
       # A list or map element makes the whole value null too, since MongoDB compares embedded
       # documents in stored field order where CEL's maps ignore it (which denies where CEL might
-      # allow).
+      # allow). A map constant is never a list, so the value is null on every document.
       def scalar_lists(left, right, mapper)
+        return nil if [left, right].any? { |operand| value?(operand) && operand.value.is_a?(Hash) }
+
         scalars = ->(list) { {"$allElementsTrue" => [{"$map" => {"input" => list, "in" => {"$not" => [{"$in" => [{"$type" => "$$this"}, %w[object array]]}]}}}]} }
         {"$let" => {
           "vars" => {"cerbos_left" => build(left, mapper), "cerbos_right" => build(right, mapper)},
@@ -496,14 +499,32 @@ module Cerbos
         }}
       end
 
-      # CEL's upperAscii() folds a-z only and leaves every other character as it is, which is what
-      # $toUpper does to a string. $toUpper also turns a null into "" and a number into its
-      # digits, where CEL has no overload: anything but a string is null here.
-      def build_upper_ascii(operands, mapper)
-        input = build(operand_at(operands, 0, "upperAscii requires an operand"), mapper)
+      # CEL's upperAscii() folds a-z only, and lowerAscii() A-Z only, leaving every other
+      # character as it is, which is what $toUpper and $toLower do to a string. They also turn a
+      # null into "" and a number into its digits, where CEL has no overload: anything but a
+      # string is null here.
+      def build_ascii_case(operator, operands, mapper)
+        input = build(operand_at(operands, 0, "#{operator} requires an operand"), mapper)
         {"$let" => {
           "vars" => {"cerbos_input" => input},
-          "in" => {"$cond" => [{"$eq" => [{"$type" => "$$cerbos_input"}, "string"]}, {"$toUpper" => "$$cerbos_input"}, nil]}
+          "in" => {"$cond" => [
+            {"$eq" => [{"$type" => "$$cerbos_input"}, "string"]},
+            {((operator == "upperAscii") ? "$toUpper" : "$toLower") => "$$cerbos_input"},
+            nil
+          ]}
+        }}
+      end
+
+      # getFullYear() of a timestamp, in UTC as CEL reads it without a time zone argument, which
+      # is $year's default; null where the timestamp is.
+      def build_full_year(operands, mapper)
+        unless operands.length == 1 && cel_kind(operands[0], mapper) == :timestamp
+          raise UnsupportedError, "getFullYear() is translated only over a timestamp, in UTC"
+        end
+
+        {"$let" => {
+          "vars" => {"cerbos_instant" => build(operands[0], mapper)},
+          "in" => {"$cond" => [{"$eq" => [{"$type" => "$$cerbos_instant"}, "date"]}, {"$year" => "$$cerbos_instant"}, nil]}
         }}
       end
 
@@ -597,8 +618,8 @@ module Cerbos
         when "timestamp" then :timestamp
         when "duration", "timeSince" then :duration
         when "add", "sub" then temporal_result(operand.operator, operand.operands.map { |op| cel_kind(op, mapper) })
-        when "upperAscii", "string" then :string
-        when "int", "double", "size" then :number
+        when "upperAscii", "lowerAscii", "string" then :string
+        when "int", "double", "size", "getFullYear" then :number
         end
       end
 
@@ -1004,14 +1025,18 @@ module Cerbos
       def two_to_the_63 = {"$toDouble" => "9223372036854775808"}
       INT64_MIN = -9_223_372_036_854_775_808
 
-      # Whether CEL types +operand+ int: int(), size(), `%`, and arithmetic or a ternary over one.
+      # The operators whose value is a CEL int.
+      INT_VALUED = %w[int size mod getFullYear].freeze
+
+      # Whether CEL types +operand+ int: int(), size(), `%`, getFullYear(), and arithmetic or a
+      # ternary over one.
       # CEL's checker then types every literal beside it int too, since int never meets double
       # in a well-typed expression.
       def int_typed?(operand)
         return false unless expression?(operand)
 
         case operand.operator
-        when "int", "size", "mod" then true
+        when *INT_VALUED then true
         when *ARITHMETIC.keys then operand.operands.any? { |child| int_typed?(child) }
         when "if" then operand.operands.drop(1).any? { |child| int_typed?(child) }
         else false
@@ -1095,7 +1120,7 @@ module Cerbos
         return false unless expression?(operand)
 
         case operand.operator
-        when "int", "size", "mod" then true
+        when *INT_VALUED then true
         when *ARITHMETIC.keys
           parts = operand.operands.map { |op| int_selected(op, mapper) }
           return false if parts.include?(false)

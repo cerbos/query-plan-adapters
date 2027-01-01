@@ -27,6 +27,9 @@ module Cerbos
 
       Normalised = Struct.new(:kind, :condition)
 
+      # Operators the adapter translates that no golden holds yet, so the generated set lacks them.
+      TRANSLATED_OPERATORS = (PLANNER_OPERATORS | %w[getFullYear lowerAscii]).freeze
+
       module_function
 
       # @return [Normalised]
@@ -44,7 +47,7 @@ module Cerbos
       # @api private
       def assert_planner_operators(operand)
         return operand unless operand.is_a?(Expression)
-        raise UnsupportedError, "Unsupported operator: #{operand.operator}" unless PLANNER_OPERATORS.include?(operand.operator)
+        raise UnsupportedError, "Unsupported operator: #{operand.operator}" unless TRANSLATED_OPERATORS.include?(operand.operator)
 
         operand.operands.each { |child| assert_planner_operators(child) }
         operand
@@ -121,14 +124,16 @@ module Cerbos
       SET_FUNCTIONS = %w[hasAll hasAny hasOnly hasExactly].freeze
 
       # Rewrites hasAll, hasAny, hasOnly and hasExactly (CEL list extensions, Cerbos 0.58) into
-      # hasIntersection and isSubset, bottom-up. Each rewrite is exact in CEL, errors included; a
-      # call without exactly one literal list operand is left for the translator to refuse.
+      # hasIntersection and isSubset, bottom-up, and has_intersection, the deprecated spelling
+      # the planner passes through, into hasIntersection. Each rewrite is exact in CEL, errors
+      # included.
       #
       # @api private
       def rewrite_set_functions(operand)
         return operand unless operand.is_a?(Expression)
 
-        rewritten = Expression.new(operand.operator, operand.operands.map { |child| rewrite_set_functions(child) })
+        operator = (operand.operator == "has_intersection") ? "hasIntersection" : operand.operator
+        rewritten = Expression.new(operator, operand.operands.map { |child| rewrite_set_functions(child) })
         set_function(rewritten) || rewritten
       end
 
@@ -136,26 +141,34 @@ module Cerbos
       def set_function(expr)
         return nil unless SET_FUNCTIONS.include?(expr.operator) && expr.operands.length == 2
 
-        literal_list = ->(o) { o.is_a?(Value) && o.value.is_a?(Array) }
-        first, second = expr.operands
-        first_literal = literal_list.call(first)
-        return nil if first_literal == literal_list.call(second)
-
-        list, literal = first_literal ? [second, first] : [first, second]
+        literal = ->(operand) { operand.is_a?(Value) && operand.value.is_a?(Array) }
         operator = expr.operator
-        operator = {"hasAll" => "hasOnly", "hasOnly" => "hasAll"}.fetch(operator, operator) if first_literal
-        contains_all = lambda do
-          next Expression.new("not", [Expression.new("hasIntersection", [list, Value.new([])])]) if literal.value.empty?
-
-          tests = literal.value.map { |v| Expression.new("hasIntersection", [list, Value.new([v])]) }
-          (tests.length == 1) ? tests.first : Expression.new("and", tests)
+        first, second = expr.operands
+        # A literal list goes second: `a.hasAll(b)` is `b.hasOnly(a)`, and the other two commute.
+        if literal.call(first) && !literal.call(second)
+          first, second = second, first
+          operator = {"hasAll" => "hasOnly", "hasOnly" => "hasAll"}.fetch(operator, operator)
+        end
+        subset = lambda do |inner, outer|
+          (literal.call(inner) && !literal.call(outer)) ? contains_all(outer, inner.value) : Expression.new("isSubset", [inner, outer])
         end
         case operator
-        when "hasAny" then Expression.new("hasIntersection", [list, literal])
-        when "hasAll" then contains_all.call
-        when "hasOnly" then Expression.new("isSubset", [list, literal])
-        else Expression.new("and", [contains_all.call, Expression.new("isSubset", [list, literal])])
+        when "hasAny" then Expression.new("hasIntersection", [first, second])
+        when "hasAll" then subset.call(second, first)
+        when "hasOnly" then subset.call(first, second)
+        else Expression.new("and", [subset.call(second, first), subset.call(first, second)])
         end
+      end
+
+      # "+list+ contains every one of +values+", one membership test per value, which has a
+      # filter form where isSubset needs $expr.
+      #
+      # @api private
+      def contains_all(list, values)
+        return Expression.new("not", [Expression.new("hasIntersection", [list, Value.new([])])]) if values.empty?
+
+        tests = values.map { |value| Expression.new("hasIntersection", [list, Value.new([value])]) }
+        (tests.length == 1) ? tests.first : Expression.new("and", tests)
       end
     end
   end
