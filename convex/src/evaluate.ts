@@ -43,7 +43,7 @@ import {
 } from "./operands";
 import { compileRe2 } from "./regex";
 import { isBigint, isNumber, isString, lookup, triple } from "./narrowing";
-import type { CelMap, CelValue } from "./cel";
+import type { CelMap, CelValue, EvaluationError } from "./cel";
 
 /**
  * The adapter's own CEL evaluator: the post-filter that answers, one document at a time, every
@@ -373,6 +373,29 @@ const quantifier = (call: Call): CelValue => {
   return true;
 };
 
+/**
+ * `filter` and `map`: the list of what `emit` gives for each item and its lambda result, in order.
+ * An error for any item is the macro's.
+ */
+const listMacro =
+  (emit: (item: CelValue, result: CelValue) => CelValue[] | EvaluationError) =>
+  (call: Call): CelValue => {
+    const collection = macroItems(arg(call, 0, "collection"));
+
+    if (collection === undefined) return EVALUATION_ERROR;
+    const { body } = lambdaOf(call);
+    const list: CelValue[] = [];
+
+    for (const item of collection) {
+      const emitted = emit(item, body(item));
+
+      if (isEvaluationError(emitted)) return EVALUATION_ERROR;
+      list.push(...emitted);
+    }
+
+    return list;
+  };
+
 // IEEE-754 keeps the sign of a zero, so `n / -0.0` is the OPPOSITE infinity from `n / 0.0`.
 // The planner does ship the sign — the wire operand for -0.0 is `-0` — but a plan reaching a
 // Convex function is JSON-encoded on the way in, and `JSON.stringify(-0)` is `"0"`, so the sign
@@ -415,29 +438,21 @@ const arithmetic = (call: Call): CelValue => {
     return EVALUATION_ERROR;
   }
 
-  // CEL overloads `+` on strings, and JavaScript's `+` concatenates identically. Only `add`
-  // has the overload — `sub`/`mult`/`div`/`mod` over strings stay a CEL error, which is what
-  // falling through to the numeric guard below already produces. Before this, a string `add`
-  // was an evaluation error too, so a concatenation the PDP allowed returned no rows at all
-  // (cerbos/query-plan-adapters#376).
-  if (
-    operator === "add" &&
-    isString(left) &&
-    isString(right)
-  ) {
-    return left + right;
-  }
+  if (isNumber(left) && isNumber(right)) return doubleArithmetic(call, left, right);
 
-  // `+` over two lists concatenates them, in order.
-  if (operator === "add" && Array.isArray(left) && Array.isArray(right)) {
-    return [...left, ...right];
-  }
+  // CEL overloads `+` on strings and on lists, and only `+`: `sub`/`mult`/`div`/`mod` over either
+  // stay a CEL error (cerbos/query-plan-adapters#376).
+  if (operator !== "add") return EVALUATION_ERROR;
 
-  if (!isNumber(left) || !isNumber(right)) {
-    return EVALUATION_ERROR;
-  }
+  if (isString(left) && isString(right)) return left + right;
 
-  switch (operator) {
+  return Array.isArray(left) && Array.isArray(right)
+    ? [...left, ...right]
+    : EVALUATION_ERROR;
+};
+
+const doubleArithmetic = (call: Call, left: number, right: number): CelValue => {
+  switch (call.operator) {
     case "add":
       return left + right;
     case "sub":
@@ -1089,42 +1104,15 @@ const OPERATORS = {
   exists_one: { evaluate: quantifier, validate: validateMacro(2) },
   all: { evaluate: quantifier, validate: validateMacro(2) },
   filter: {
-    evaluate: (call) => {
-      const collection = macroItems(arg(call, 0, "collection"));
+    evaluate: listMacro((item, result) => {
+      const keep = asBoolean(result);
 
-      if (collection === undefined) return EVALUATION_ERROR;
-      const { body } = lambdaOf(call);
-      const filtered: CelValue[] = [];
-
-      for (const item of collection) {
-        const value = asBoolean(body(item));
-
-        if (isEvaluationError(value)) return EVALUATION_ERROR;
-
-        if (value) filtered.push(item);
-      }
-
-      return filtered;
-    },
+      return isEvaluationError(keep) ? keep : keep ? [item] : [];
+    }),
     validate: validateMacro(1),
   },
   map: {
-    evaluate: (call) => {
-      const collection = macroItems(arg(call, 0, "collection"));
-
-      if (collection === undefined) return EVALUATION_ERROR;
-      const { body } = lambdaOf(call);
-      const mapped: CelValue[] = [];
-
-      for (const item of collection) {
-        const value = body(item);
-
-        if (isEvaluationError(value)) return EVALUATION_ERROR;
-        mapped.push(value);
-      }
-
-      return mapped;
-    },
+    evaluate: listMacro((_item, result) => (isEvaluationError(result) ? result : [result])),
     validate: validateMacro(1),
   },
   lambda: {
