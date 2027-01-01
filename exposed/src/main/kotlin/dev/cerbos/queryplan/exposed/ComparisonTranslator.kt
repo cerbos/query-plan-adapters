@@ -915,22 +915,9 @@ internal class ComparisonTranslator(private val translation: Translation) {
         }
         val target = scope.scalar(cast.variable)
         val kind = ScalarColumnTypes.kindOf(target.column)
-        if (kind != ScalarColumnKind.FLOATING && kind != ScalarColumnKind.BOOLEAN && kind != ScalarColumnKind.INTEGRAL) return null
+        if (kind !in SOLVED_CAST_KINDS) return null
         val text = constant.value() as? String ?: return null
-        val solved: Any? = if (kind == ScalarColumnKind.BOOLEAN) {
-            // CEL prints exactly "true" and "false". Solving rather than comparing the rendered
-            // word keeps the comparison out of the store's collation: under MySQL's client-side
-            // prepared statements a bound word lands in the connection's case-insensitive
-            // collation, and `'true' = 'True'` would hold.
-            when (text) {
-                "true" -> true
-                "false" -> false
-                else -> null
-            }
-        } else {
-            // An integer column never holds -0.0, which CEL alone prints as "-0".
-            CelDoubleText.parseCanonical(text)?.takeUnless { kind == ScalarColumnKind.INTEGRAL && 1.0 / it < 0.0 && it == 0.0 }
-        }
+        val solved = solveCastText(kind, text)
         if (solved == null) {
             // FALSE for a present value and UNKNOWN for a NULL one; `ne` is its negation.
             val never = TriLogic.and(IsNullOp(target.expression), TriLogic.unknown())
@@ -939,6 +926,23 @@ internal class ComparisonTranslator(private val translation: Translation) {
         // Smart-cast so the comparison is IEEE: a boxed -0.0 does not equal 0.0.
         if (kind == ScalarColumnKind.FLOATING && solved is Double && solved == 0.0) throw ScalarRefusals.textCastUnsupported(ScalarColumnTypes.describe(target.column))
         return compare(operator, target.expression, Params.of(solved))
+    }
+
+    /** The column value whose `string()` is [text], or `null` when no value of [kind] prints as it. */
+    private fun solveCastText(kind: ScalarColumnKind, text: String): Any? {
+        if (kind == ScalarColumnKind.BOOLEAN) {
+            // CEL prints exactly "true" and "false". Solving rather than comparing the rendered
+            // word keeps the comparison out of the store's collation: under MySQL's client-side
+            // prepared statements a bound word lands in the connection's case-insensitive
+            // collation, and `'true' = 'True'` would hold.
+            return when (text) {
+                "true" -> true
+                "false" -> false
+                else -> null
+            }
+        }
+        // An integer column never holds -0.0, which CEL alone prints as "-0".
+        return CelDoubleText.parseCanonical(text)?.takeUnless { kind == ScalarColumnKind.INTEGRAL && 1.0 / it < 0.0 && it == 0.0 }
     }
 
     private fun textCastOperand(resolved: Resolved, operand: Operand, scope: Scope): Expression<*> = when (resolved) {
@@ -1278,6 +1282,8 @@ internal class ComparisonTranslator(private val translation: Translation) {
     }
 
     companion object {
+        private val SOLVED_CAST_KINDS = setOf(ScalarColumnKind.FLOATING, ScalarColumnKind.BOOLEAN, ScalarColumnKind.INTEGRAL)
+
         /** 2^63: cel-go's `int()` refuses a double at or beyond it in either direction. */
         private const val INT64_BOUND: Double = 9.223372036854775808E18
 

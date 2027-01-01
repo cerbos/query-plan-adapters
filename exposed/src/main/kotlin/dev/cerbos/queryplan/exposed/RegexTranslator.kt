@@ -73,16 +73,8 @@ internal class RegexTranslator(private val translation: Translation) {
     /** One top-level alternative, or `null` when it matches every string. */
     private fun alternative(column: Expression<*>, alternative: Node, pattern: String): Op<Boolean>? {
         val parts = (if (alternative is Node.Cat) alternative.parts else listOf(alternative)).toMutableList()
-        var start = false
-        var end = false
-        while (parts.isNotEmpty() && parts.first() is Node.Begin) {
-            parts.removeAt(0)
-            start = true
-        }
-        while (parts.isNotEmpty() && parts.last() is Node.End) {
-            parts.removeAt(parts.size - 1)
-            end = true
-        }
+        val start = stripAnchors(parts, fromEnd = false)
+        val end = stripAnchors(parts, fromEnd = true)
         if (parts.any(::containsAnchor)) throw unsupported(pattern, "an anchor inside the pattern")
         trimUnanchoredEnds(parts, start, end)
 
@@ -92,7 +84,30 @@ internal class RegexTranslator(private val translation: Translation) {
             if (run.max < 0 && run.node is Node.Cls && run.min <= 1) return onlyMembers(column, run.node, run.min)
         }
 
-        // Finite segments separated by .* / .+ wildcards.
+        val (segments, wildcards) = splitAtWildcards(parts, pattern)
+
+        if (wildcards.isEmpty()) {
+            val strings = segments[0]
+            if ("" in strings && !(start && end)) return null
+            if (start && end) return TriLogic.or(strings.map { EqOp(column, ExactString.param(it)) })
+            return TriLogic.or(strings.map { literalLike(column, it, leadingWildcard = !start, trailingWildcard = !end) })
+        }
+        if (!start || !end) throw unsupported(pattern, "an unanchored .* or .+")
+        return wildcardMatch(column, segments, wildcards, pattern)
+    }
+
+    /** Drops the `^`s leading [parts], or the `$`s trailing it; whether there was one. */
+    private fun stripAnchors(parts: MutableList<Node>, fromEnd: Boolean): Boolean {
+        var anchored = false
+        while (parts.isNotEmpty() && (if (fromEnd) parts.last() is Node.End else parts.first() is Node.Begin)) {
+            parts.removeAt(if (fromEnd) parts.size - 1 else 0)
+            anchored = true
+        }
+        return anchored
+    }
+
+    /** Finite segments separated by `.*` / `.+` wildcards. */
+    private fun splitAtWildcards(parts: List<Node>, pattern: String): Pair<List<Set<String>>, List<String>> {
         val segments = mutableListOf<Set<String>>()
         val wildcards = mutableListOf<String>()
         var pending = mutableListOf<Node>()
@@ -106,15 +121,7 @@ internal class RegexTranslator(private val translation: Translation) {
             }
         }
         segments += expand(Node.Cat(pending), pattern)
-
-        if (wildcards.isEmpty()) {
-            val strings = segments[0]
-            if ("" in strings && !(start && end)) return null
-            if (start && end) return TriLogic.or(strings.map { EqOp(column, ExactString.param(it)) })
-            return TriLogic.or(strings.map { literalLike(column, it, leadingWildcard = !start, trailingWildcard = !end) })
-        }
-        if (!start || !end) throw unsupported(pattern, "an unanchored .* or .+")
-        return wildcardMatch(column, segments, wildcards, pattern)
+        return segments to wildcards
     }
 
     /** `^.{n,m}$` and `^.{n,}$`: a length in code points, on one line. */
