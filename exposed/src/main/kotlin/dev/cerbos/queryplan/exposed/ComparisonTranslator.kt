@@ -143,84 +143,60 @@ internal class ComparisonTranslator(private val translation: Translation) {
     private fun resolve(operand: Operand): Resolved = when (operand.nodeCase) {
         Operand.NodeCase.VALUE -> Resolved.Constant(operand)
         Operand.NodeCase.VARIABLE -> Resolved.Field(operand.variable)
-        Operand.NodeCase.EXPRESSION -> {
-            val expression = operand.expression
-            val inner = expression.operator
-            when {
-                // timestamp(variable) / timestamp(value) are the only shapes the planner emits for
-                // a temporal comparison. A nested expression inside timestamp() has no verified
-                // translation and stays Opaque.
-                inner == "timestamp" && expression.operandsCount == 1 -> {
-                    val argument = expression.getOperands(0)
-                    when (argument.nodeCase) {
-                        Operand.NodeCase.VARIABLE -> Resolved.TimestampField(argument.variable)
-                        Operand.NodeCase.VALUE -> Resolved.TimestampConstant(argument)
-                        else -> Resolved.Opaque
-                    }
-                }
-                inner == "duration" && expression.operandsCount == 1 &&
-                    expression.getOperands(0).nodeCase == Operand.NodeCase.VALUE ->
-                    Resolved.DurationConstant(expression.getOperands(0))
-                inner == "timeSince" && expression.operandsCount == 1 ->
-                    timestampOfVariable(expression.getOperands(0))?.let { Resolved.TimeSinceField(it) }
-                        ?: Resolved.Opaque
-                inner == "upperAscii" && expression.operandsCount == 1 &&
-                    expression.getOperands(0).nodeCase == Operand.NodeCase.VARIABLE ->
-                    Resolved.UpperAsciiField(expression.getOperands(0).variable)
-                (inner == "add" || inner == "sub") && expression.operandsCount == 2 &&
-                    shiftedTimestamp(inner, expression.getOperands(0), expression.getOperands(1)) != null ->
-                    shiftedTimestamp(inner, expression.getOperands(0), expression.getOperands(1))!!
-                inner == "int" && expression.operandsCount == 1 &&
-                    expression.getOperands(0).nodeCase == Operand.NodeCase.VARIABLE ->
-                    Resolved.IntCast(expression.getOperands(0).variable)
-                inner == "string" && expression.operandsCount == 1 &&
-                    expression.getOperands(0).nodeCase == Operand.NodeCase.VARIABLE ->
-                    Resolved.TextCast(expression.getOperands(0).variable)
-                (inner == "list" || inner == "struct") &&
-                    PlanValues.builtConstant(operand).let { it !== PlanValues.NotConstant && it != null } ->
-                    Resolved.BuiltConstant(PlanValues.builtConstant(operand)!!)
-                inner !in ArithmeticTranslator.ARITHMETIC_OPS -> Resolved.Opaque
-                inner == "add" && expression.operandsCount == 2 -> {
-                    val left = expression.getOperands(0)
-                    val right = expression.getOperands(1)
-                    val leftIsValue = left.nodeCase == Operand.NodeCase.VALUE
-                    val rightIsValue = right.nodeCase == Operand.NodeCase.VALUE
-                    when {
-                        leftIsValue && rightIsValue -> Resolved.ConstantAdd(left, right)
-                        left.nodeCase == Operand.NodeCase.VARIABLE && rightIsValue ->
-                            Resolved.FieldPlusConstant(left.variable, right, true)
-                        leftIsValue && right.nodeCase == Operand.NodeCase.VARIABLE ->
-                            Resolved.FieldPlusConstant(right.variable, left, false)
-                        else -> Resolved.Arithmetic(inner)
-                    }
-                }
-                else -> Resolved.Arithmetic(inner)
-            }
-        }
+        Operand.NodeCase.EXPRESSION -> resolveExpression(operand)
         else -> Resolved.Opaque
     }
 
-    /** The variable of `timestamp(variable)`, else `null`. */
-    private fun timestampOfVariable(operand: Operand): String? {
-        if (operand.nodeCase != Operand.NodeCase.EXPRESSION || operand.expression.operator != "timestamp" ||
-            operand.expression.operandsCount != 1 ||
-            operand.expression.getOperands(0).nodeCase != Operand.NodeCase.VARIABLE
-        ) {
-            return null
+    /** A call over one variable or one constant is a known shape; over anything nested it stays Opaque. */
+    private fun resolveExpression(operand: Operand): Resolved {
+        val expression = operand.expression
+        val inner = expression.operator
+        val sole = expression.operandsList.singleOrNull()
+        val variable = sole?.takeIf { it.nodeCase == Operand.NodeCase.VARIABLE }?.variable
+        val value = sole?.takeIf { it.nodeCase == Operand.NodeCase.VALUE }
+        val resolved = when (inner) {
+            "timestamp" -> variable?.let(Resolved::TimestampField) ?: value?.let(Resolved::TimestampConstant)
+            "duration" -> value?.let(Resolved::DurationConstant)
+            "timeSince" -> sole?.let(::timestampOfVariable)?.let(Resolved::TimeSinceField)
+            "upperAscii" -> variable?.let(Resolved::UpperAsciiField)
+            "int" -> variable?.let(Resolved::IntCast)
+            "string" -> variable?.let(Resolved::TextCast)
+            "list", "struct" ->
+                PlanValues.builtConstant(operand).takeIf { it !== PlanValues.NotConstant }?.let(Resolved::BuiltConstant)
+            in ArithmeticTranslator.ARITHMETIC_OPS -> resolveArithmetic(inner, expression.operandsList)
+            else -> null
         }
-        return operand.expression.getOperands(0).variable
+        return resolved ?: Resolved.Opaque
     }
 
-    /** The constant of `duration(value)`, else `null`. */
-    private fun durationOperand(operand: Operand): Operand? {
-        if (operand.nodeCase != Operand.NodeCase.EXPRESSION || operand.expression.operator != "duration" ||
-            operand.expression.operandsCount != 1 ||
-            operand.expression.getOperands(0).nodeCase != Operand.NodeCase.VALUE
-        ) {
-            return null
+    private fun resolveArithmetic(operator: String, operands: List<Operand>): Resolved {
+        if (operands.size != 2 || (operator != "add" && operator != "sub")) return Resolved.Arithmetic(operator)
+        val (left, right) = operands
+        shiftedTimestamp(operator, left, right)?.let { return it }
+        val leftIsValue = left.nodeCase == Operand.NodeCase.VALUE
+        val rightIsValue = right.nodeCase == Operand.NodeCase.VALUE
+        return when {
+            operator != "add" -> Resolved.Arithmetic(operator)
+            leftIsValue && rightIsValue -> Resolved.ConstantAdd(left, right)
+            left.nodeCase == Operand.NodeCase.VARIABLE && rightIsValue ->
+                Resolved.FieldPlusConstant(left.variable, right, true)
+            leftIsValue && right.nodeCase == Operand.NodeCase.VARIABLE ->
+                Resolved.FieldPlusConstant(right.variable, left, false)
+            else -> Resolved.Arithmetic(operator)
         }
-        return operand.expression.getOperands(0)
     }
+
+    /** The sole operand of `operator(x)` when it is a [kind] node, else `null`. */
+    private fun soleOperand(operand: Operand, operator: String, kind: Operand.NodeCase): Operand? =
+        operand.takeIf { it.nodeCase == Operand.NodeCase.EXPRESSION && it.expression.operator == operator }
+            ?.expression?.operandsList?.singleOrNull()?.takeIf { it.nodeCase == kind }
+
+    /** The variable of `timestamp(variable)`, else `null`. */
+    private fun timestampOfVariable(operand: Operand): String? =
+        soleOperand(operand, "timestamp", Operand.NodeCase.VARIABLE)?.variable
+
+    /** The constant of `duration(value)`, else `null`. */
+    private fun durationOperand(operand: Operand): Operand? = soleOperand(operand, "duration", Operand.NodeCase.VALUE)
 
     private fun shiftedTimestamp(operator: String, left: Operand, right: Operand): Resolved.ShiftedTimestampField? {
         val leftVariable = timestampOfVariable(left)
@@ -253,7 +229,18 @@ internal class ComparisonTranslator(private val translation: Translation) {
 
     // -- dispatch on the resolved pair --
 
-    @Suppress("ReturnCount")
+    /** [left] and [right] as an ([A], [B]) pair, the operator mirrored when they arrive [B]-first; else `null`. */
+    private inline fun <reified A : Resolved, reified B : Resolved> paired(
+        operator: String,
+        left: Resolved,
+        right: Resolved,
+        use: (String, A, B) -> Op<Boolean>,
+    ): Op<Boolean>? = when {
+        left is A && right is B -> use(operator, left, right)
+        left is B && right is A -> use(NormalizedBinary.mirror(operator), right, left)
+        else -> null
+    }
+
     private fun dispatch(
         operator: String,
         left: Resolved,
@@ -261,162 +248,16 @@ internal class ComparisonTranslator(private val translation: Translation) {
         operands: List<Operand>,
         scope: Scope,
     ): Op<Boolean> {
-        // Constant against constant is evaluated here. The planner never emits one directly, but
-        // ternary substitution produces them: the else branch of `(aBool ? aNumber : 0) > 0`
-        // becomes gt(value(0), value(0)).
-        if (operator in COMPARISON_OPERATORS && left is Resolved.Constant && right is Resolved.Constant) {
-            return constantComparison(operator, left.value(), right.value())
-        }
-        // An exists_one over a literal list substitutes each element, leaving two constants.
-        if (operator in STRING_MATCH_OPERATORS && left is Resolved.Constant && right is Resolved.Constant) {
-            val receiver = left.value() as? String ?: return TriLogic.unknown()
-            val needle = right.value() as? String ?: return TriLogic.unknown()
-            val holds = when (operator) {
-                "contains" -> receiver.contains(needle)
-                "startsWith" -> receiver.startsWith(needle)
-                else -> receiver.endsWith(needle)
-            }
-            return if (holds) Op.TRUE else Op.FALSE
-        }
+        if (left is Resolved.Constant && right is Resolved.Constant) return constantPair(operator, left, right)
         // `+` over a null or a string beside a number has no CEL overload: the comparison raises.
         if (listOf(left, right).any { it is Resolved.ConstantAdd && it.mixesScalarTypes() }) return TriLogic.unknown()
 
-        // Constant-receiver string matches: `"a,b".contains(R.attr.x)` arrives as
-        // contains(value, variable) — the CONSTANT is the haystack and the COLUMN the needle, and
-        // NormalizedBinary deliberately leaves these in source order. An unfolded concat receiver
-        // folds here too, NOT into the add-solve path, which would translate the INVERTED
-        // column-haystack LIKE.
-        if (operator in STRING_MATCH_OPERATORS && right is Resolved.Field) {
-            val receiver = when (left) {
-                is Resolved.Constant -> left.value()
-                is Resolved.ConstantAdd -> left.fold()
-                else -> null
-            }
-            if (receiver != null) {
-                if (receiver !is String) {
-                    // `5.contains(x)` has no overload in CEL; the planner never folds one.
-                    throw Refusals.malformed(
-                        "$operator requires a string receiver, got ${PlanValues.typeName(receiver)}",
-                    )
-                }
-                val target = scope.scalar(right.variable)
-                // The column is the NEEDLE here, and a needle is escaped and concatenated into a
-                // LIKE pattern, so it has to be text for exactly the reason a haystack does.
-                if (translation.leaf.lacksTextOverload(target)) return TriLogic.unknown()
-                translation.leaf.requireText(operator, target)
-                val needle = target.expression
-                return when (operator) {
-                    "contains" -> columnNeedleMatch(ExactString.param(receiver), needle, true, true)
-                    "startsWith" -> columnNeedleMatch(ExactString.param(receiver), needle, false, true)
-                    "endsWith" -> columnNeedleMatch(ExactString.param(receiver), needle, true, false)
-                    else -> throw Refusals.internal("Unsupported string-match operator: $operator")
-                }
-            }
-            // A NULL receiver constant is not a haystack; fall through so the null-constant leaf
-            // branch below owns the message.
-        }
-
         if (operator in COMPARISON_OPERATORS) {
-            // timestamp(field) against timestamp(constant) — the wire shape of every time-window
-            // policy. NormalizedBinary cannot reorder these (both operands are EXPRESSION nodes,
-            // equal rank), so the value-first form is MIRRORED here, never inverted.
-            if (left is Resolved.TimestampField && right is Resolved.TimestampConstant) {
-                return timestampLeaf(operator, left, right, scope)
-            }
-            if (left is Resolved.TimestampConstant && right is Resolved.TimestampField) {
-                return timestampLeaf(NormalizedBinary.mirror(operator), right, left, scope)
-            }
-            // Two constant instants — reachable through ternary substitution, like the numeric
-            // fold above. Instant comparison is total and exact.
-            if (left is Resolved.TimestampConstant && right is Resolved.TimestampConstant) {
-                return constantInstantComparison(operator, left.instant(), right.instant())
-            }
-            if (left is Resolved.TimestampField && right is Resolved.TimestampField) {
-                return timestampFieldPair(operator, left.variable, right.variable, scope)
-            }
-            if (left is Resolved.ShiftedTimestampField && right is Resolved.TimestampConstant) {
-                return shiftedTimestampLeaf(operator, left, right.instant(), scope)
-            }
-            if (left is Resolved.TimestampConstant && right is Resolved.ShiftedTimestampField) {
-                return shiftedTimestampLeaf(NormalizedBinary.mirror(operator), right, left.instant(), scope)
-            }
-            if (left is Resolved.TimeSinceField && right is Resolved.DurationConstant) {
-                return timeSinceLeaf(operator, left, right.duration(), scope)
-            }
-            if (left is Resolved.DurationConstant && right is Resolved.TimeSinceField) {
-                return timeSinceLeaf(NormalizedBinary.mirror(operator), right, left.duration(), scope)
-            }
-            // An attribute is never a CEL timestamp: check() receives JSON values, so a string,
-            // number, bool, list or map ordered against a timestamp has no overload and raises,
-            // whatever the mapped column's type. The comparison is UNKNOWN on every row.
-            val bareField = (left as? Resolved.Field) ?: (right as? Resolved.Field)
-            if (operator in ORDERING_OPERATORS && bareField != null &&
-                (left is Resolved.TimestampConstant || right is Resolved.TimestampConstant)
-            ) {
-                // Resolved for its refusal: an unmapped attribute is still the caller's to fix.
-                scope.resolve(bareField.variable)
-                return TriLogic.unknown()
-            }
-            if (left is Resolved.UpperAsciiField && right is Resolved.Constant) {
-                return upperAsciiComparison(operator, left, right.value(), scope)
-            }
-            if (left is Resolved.Constant && right is Resolved.UpperAsciiField) {
-                return upperAsciiComparison(NormalizedBinary.mirror(operator), right, left.value(), scope)
-            }
-            if (left is Resolved.TextCast || right is Resolved.TextCast) {
-                // string() has no overload for a list or a map: an error on every row.
-                val casts = listOf(left, right).filterIsInstance<Resolved.TextCast>()
-                if (casts.any { scope.resolve(it.variable) is Resolution.Collection }) return TriLogic.unknown()
-                return textCastComparison(operator, left, right, operands, scope)
-            }
-            // Fold: `field op add(value, value)`. The folded constant compares like any plan
-            // constant, and normalisation guarantees the field arrives first. Strings concatenate
-            // here, matching CEL: this shape never enters double space.
-            if (left is Resolved.Field && right is Resolved.ConstantAdd) {
-                return translation.leaf.applyLeaf(operator, scope.scalar(left.variable), right.fold())
-            }
-            // Solve: `add(field, const) eq/ne constant`, for the ALGEBRAICALLY EXACT shapes only.
-            // Fractional or oversized numeric pairs fall through to the SQL lowering, because IEEE
-            // subtraction does not invert IEEE addition and a solve here would return rows the
-            // PDP's check() denies.
-            if ((operator == "eq" || operator == "ne") &&
-                left is Resolved.FieldPlusConstant &&
-                right is Resolved.Constant &&
-                !PlanValues.requiresSqlLowering(right.value(), PlanValues.toKotlin(left.constant.value))
-            ) {
-                return solveAddComparison(operator, left, right, scope)
-            }
-            printedIntComparison(operator, operands, scope)?.let { return it }
-            intChainComparison(operator, operands, scope)?.let { return it }
-            remainderComparison(operator, operands, scope)?.let { return it }
-            if (isArithmeticRooted(left) || isArithmeticRooted(right)) {
-                // CEL overloads `+` on strings, so an add-rooted operand is only arithmetic once
-                // the mapped column types say it is not a concatenation.
-                if (ConcatTranslator.isConcatenation(operands[0], scope) ||
-                    ConcatTranslator.isConcatenation(operands[1], scope)
-                ) {
-                    if (operands.any { ConcatTranslator.mixesNonText(it, scope) }) return TriLogic.unknown()
-                    val texts = operands.map { ConcatTranslator.textExpression(it, scope) }
-                    val explicit = operands.map {
-                        it.nodeCase == Operand.NodeCase.VARIABLE && translation.leaf.isExplicitNull(scope.scalar(it.variable))
-                    }
-                    if ((operator == "eq" || operator == "ne") && explicit.any { it }) {
-                        // An explicit-null column is a null VALUE, which CEL compares unequal to
-                        // any string; a NULL concatenation is an error.
-                        return TriLogic.baseUnlessUnknown(
-                            translation.leaf.definiteEquality(operator, texts[0], texts[1], explicit[0], explicit[1]),
-                            IsNullOp(texts[if (explicit[0]) 1 else 0]),
-                        )
-                    }
-                    return compare(operator, texts[0], texts[1])
-                }
-                if (operands.any(::alwaysRaises)) return TriLogic.unknown()
-                if (orderedAgainstText(operator, left, right, operands, scope)) return TriLogic.unknown()
-                return arithmetic.numericComparison(operator, operands, scope)
-            }
-        } else if (isAddRooted(left) || isAddRooted(right)) {
+            computedComparison(operator, left, right, operands, scope)?.let { return it }
+        } else {
+            constantReceiverMatch(operator, left, right, scope)?.let { return it }
             // `add` under a string match: only the constant fold against a field translates.
-            return addFoldOrError(operator, operands, scope)
+            if (isAddRooted(left) || isAddRooted(right)) return addFoldOrError(operator, operands, scope)
         }
 
         if (left is Resolved.Field && right is Resolved.Field) {
@@ -432,12 +273,9 @@ internal class ComparisonTranslator(private val translation: Translation) {
             return leafFieldValue(operator, field, constant.value(), scope)
         }
         if (operator in COMPARISON_OPERATORS) {
-            if (left is Resolved.IntCast && right is Resolved.Constant) {
-                return intCastComparison(operator, left.variable, right.value(), scope)
-            }
-            if (left is Resolved.Constant && right is Resolved.IntCast) {
-                return intCastComparison(NormalizedBinary.mirror(operator), right.variable, left.value(), scope)
-            }
+            paired<Resolved.IntCast, Resolved.Constant>(operator, left, right) { fieldFirst, cast, bound ->
+                intCastComparison(fieldFirst, cast.variable, bound.value(), scope)
+            }?.let { return it }
         }
         val built = (left as? Resolved.BuiltConstant) ?: (right as? Resolved.BuiltConstant)
         if (field != null && built != null) {
@@ -445,6 +283,151 @@ internal class ComparisonTranslator(private val translation: Translation) {
         }
 
         throw leafOperandError(operator, operands)
+    }
+
+    /**
+     * Constant against constant, evaluated here. The planner never emits one directly, but ternary
+     * and macro substitution produce them: the else branch of `(aBool ? aNumber : 0) > 0` becomes
+     * gt(value(0), value(0)).
+     */
+    private fun constantPair(operator: String, left: Resolved.Constant, right: Resolved.Constant): Op<Boolean> {
+        if (operator in COMPARISON_OPERATORS) return constantComparison(operator, left.value(), right.value())
+        val receiver = left.value() as? String ?: return TriLogic.unknown()
+        val needle = right.value() as? String ?: return TriLogic.unknown()
+        val holds = when (operator) {
+            "contains" -> receiver.contains(needle)
+            "startsWith" -> receiver.startsWith(needle)
+            else -> receiver.endsWith(needle)
+        }
+        return if (holds) Op.TRUE else Op.FALSE
+    }
+
+    /**
+     * `"a,b".contains(R.attr.x)`: the CONSTANT is the haystack and the COLUMN the needle, and
+     * NormalizedBinary leaves these in source order. An unfolded concat receiver folds here too, NOT
+     * into the add-solve path, which would translate the INVERTED column-haystack LIKE. `null` for
+     * any other shape, a NULL receiver among them: the null-constant leaf owns that message.
+     */
+    private fun constantReceiverMatch(operator: String, left: Resolved, right: Resolved, scope: Scope): Op<Boolean>? {
+        if (right !is Resolved.Field) return null
+        val receiver = when (left) {
+            is Resolved.Constant -> left.value()
+            is Resolved.ConstantAdd -> left.fold()
+            else -> null
+        } ?: return null
+        if (receiver !is String) {
+            // `5.contains(x)` has no overload in CEL; the planner never folds one.
+            throw Refusals.malformed("$operator requires a string receiver, got ${PlanValues.typeName(receiver)}")
+        }
+        val target = scope.scalar(right.variable)
+        // The column is the NEEDLE here, and a needle is escaped and concatenated into a LIKE
+        // pattern, so it has to be text for exactly the reason a haystack does.
+        if (translation.leaf.lacksTextOverload(target)) return TriLogic.unknown()
+        translation.leaf.requireText(operator, target)
+        return columnNeedleMatch(operator, ExactString.param(receiver), target.expression)
+    }
+
+    /** A comparison with a cast, a timestamp or arithmetic on either side; `null` for two plain operands. */
+    private fun computedComparison(
+        operator: String,
+        left: Resolved,
+        right: Resolved,
+        operands: List<Operand>,
+        scope: Scope,
+    ): Op<Boolean>? {
+        temporalComparison(operator, left, right, scope)?.let { return it }
+        paired<Resolved.UpperAsciiField, Resolved.Constant>(operator, left, right) { fieldFirst, field, constant ->
+            upperAsciiComparison(fieldFirst, field, constant.value(), scope)
+        }?.let { return it }
+        if (left is Resolved.TextCast || right is Resolved.TextCast) {
+            // string() has no overload for a list or a map: an error on every row.
+            val casts = listOf(left, right).filterIsInstance<Resolved.TextCast>()
+            if (casts.any { scope.resolve(it.variable) is Resolution.Collection }) return TriLogic.unknown()
+            return textCastComparison(operator, left, right, operands, scope)
+        }
+        // Fold: `field op add(value, value)`. The folded constant compares like any plan
+        // constant, and normalisation guarantees the field arrives first. Strings concatenate
+        // here, matching CEL: this shape never enters double space.
+        if (left is Resolved.Field && right is Resolved.ConstantAdd) {
+            return translation.leaf.applyLeaf(operator, scope.scalar(left.variable), right.fold())
+        }
+        // Solve: `add(field, const) eq/ne constant`, for the ALGEBRAICALLY EXACT shapes only.
+        // Fractional or oversized numeric pairs fall through to the SQL lowering, because IEEE
+        // subtraction does not invert IEEE addition and a solve here would return rows the
+        // PDP's check() denies.
+        if ((operator == "eq" || operator == "ne") &&
+            left is Resolved.FieldPlusConstant &&
+            right is Resolved.Constant &&
+            !PlanValues.requiresSqlLowering(right.value(), PlanValues.toKotlin(left.constant.value))
+        ) {
+            return solveAddComparison(operator, left, right, scope)
+        }
+        printedIntComparison(operator, operands, scope)?.let { return it }
+        intChainComparison(operator, operands, scope)?.let { return it }
+        remainderComparison(operator, operands, scope)?.let { return it }
+        if (!isArithmeticRooted(left) && !isArithmeticRooted(right)) return null
+        // CEL overloads `+` on strings, so an add-rooted operand is only arithmetic once the
+        // mapped column types say it is not a concatenation.
+        if (operands.any { ConcatTranslator.isConcatenation(it, scope) }) {
+            return concatenationComparison(operator, operands, scope)
+        }
+        if (operands.any(::alwaysRaises)) return TriLogic.unknown()
+        if (orderedAgainstText(operator, left, right, operands, scope)) return TriLogic.unknown()
+        return arithmetic.numericComparison(operator, operands, scope)
+    }
+
+    /**
+     * Every comparison with `timestamp()`, `timeSince()` or `duration()` on both sides. NormalizedBinary
+     * cannot reorder these (both operands are EXPRESSION nodes), so a value-first form is mirrored here.
+     */
+    private fun temporalComparison(operator: String, left: Resolved, right: Resolved, scope: Scope): Op<Boolean>? {
+        paired<Resolved.TimestampField, Resolved.TimestampConstant>(operator, left, right) { fieldFirst, field, constant ->
+            timestampLeaf(fieldFirst, field, constant, scope)
+        }?.let { return it }
+        paired<Resolved.ShiftedTimestampField, Resolved.TimestampConstant>(operator, left, right) { fieldFirst, field, constant ->
+            shiftedTimestampLeaf(fieldFirst, field, constant.instant(), scope)
+        }?.let { return it }
+        paired<Resolved.TimeSinceField, Resolved.DurationConstant>(operator, left, right) { fieldFirst, field, constant ->
+            timeSinceLeaf(fieldFirst, field, constant.duration(), scope)
+        }?.let { return it }
+        // Two constant instants — reachable through ternary substitution. Instant comparison is
+        // total and exact.
+        if (left is Resolved.TimestampConstant && right is Resolved.TimestampConstant) {
+            return constantInstantComparison(operator, left.instant(), right.instant())
+        }
+        if (left is Resolved.TimestampField && right is Resolved.TimestampField) {
+            return timestampFieldPair(operator, left.variable, right.variable, scope)
+        }
+        // An attribute is never a CEL timestamp: check() receives JSON values, so a string,
+        // number, bool, list or map ordered against a timestamp has no overload and raises,
+        // whatever the mapped column's type. The comparison is UNKNOWN on every row.
+        val bareField = (left as? Resolved.Field) ?: (right as? Resolved.Field)
+        if (operator in ORDERING_OPERATORS && bareField != null &&
+            (left is Resolved.TimestampConstant || right is Resolved.TimestampConstant)
+        ) {
+            // Resolved for its refusal: an unmapped attribute is still the caller's to fix.
+            scope.resolve(bareField.variable)
+            return TriLogic.unknown()
+        }
+        return null
+    }
+
+    /** Two operands of which one concatenates strings, compared as text. */
+    private fun concatenationComparison(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean> {
+        if (operands.any { ConcatTranslator.mixesNonText(it, scope) }) return TriLogic.unknown()
+        val texts = operands.map { ConcatTranslator.textExpression(it, scope) }
+        val explicit = operands.map {
+            it.nodeCase == Operand.NodeCase.VARIABLE && translation.leaf.isExplicitNull(scope.scalar(it.variable))
+        }
+        if ((operator == "eq" || operator == "ne") && explicit.any { it }) {
+            // An explicit-null column is a null VALUE, which CEL compares unequal to any string; a
+            // NULL concatenation is an error.
+            return TriLogic.baseUnlessUnknown(
+                translation.leaf.definiteEquality(operator, texts[0], texts[1], explicit[0], explicit[1]),
+                IsNullOp(texts[if (explicit[0]) 1 else 0]),
+            )
+        }
+        return compare(operator, texts[0], texts[1])
     }
 
     /**
@@ -494,8 +477,7 @@ internal class ComparisonTranslator(private val translation: Translation) {
 
     /** The IEEE value of number constants under `+ - * /`, or `null` for anything else. */
     private fun constantDouble(operand: Operand): Double? = when (operand.nodeCase) {
-        Operand.NodeCase.VALUE ->
-            if (operand.value.kindCase == com.google.protobuf.Value.KindCase.NUMBER_VALUE) operand.value.numberValue else null
+        Operand.NodeCase.VALUE -> numberOf(operand)
         Operand.NodeCase.EXPRESSION -> {
             val expression = operand.expression
             val values = if (expression.operandsCount == 2) expression.operandsList.map(::constantDouble) else emptyList()
@@ -515,16 +497,18 @@ internal class ComparisonTranslator(private val translation: Translation) {
         else -> null
     }
 
+    /** The number a constant operand holds, else `null`. */
+    private fun numberOf(operand: Operand): Double? = operand.takeIf {
+        it.nodeCase == Operand.NodeCase.VALUE && it.value.kindCase == com.google.protobuf.Value.KindCase.NUMBER_VALUE
+    }?.value?.numberValue
+
     /** `add` or `sub` of exactly one variable and one finite number constant, in either order. */
     private fun isColumnShiftedByFiniteConstant(operand: Operand): Boolean {
         if (operand.nodeCase != Operand.NodeCase.EXPRESSION || operand.expression.operandsCount != 2) return false
         if (operand.expression.operator != "add" && operand.expression.operator != "sub") return false
         val kinds = operand.expression.operandsList
         val variables = kinds.count { it.nodeCase == Operand.NodeCase.VARIABLE }
-        val constants = kinds.count {
-            it.nodeCase == Operand.NodeCase.VALUE && it.value.kindCase == com.google.protobuf.Value.KindCase.NUMBER_VALUE &&
-                it.value.numberValue.isFinite()
-        }
+        val constants = kinds.count { numberOf(it)?.isFinite() == true }
         return variables == 1 && constants == 1
     }
 
@@ -675,78 +659,73 @@ internal class ComparisonTranslator(private val translation: Translation) {
     private fun remainderComparison(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean>? {
         for (side in 0..1) {
             val mod = operands[side]
-            val bound = operands[1 - side]
+            val k = numberOf(operands[1 - side])
             if (mod.nodeCase != Operand.NodeCase.EXPRESSION || mod.expression.operator != "mod" ||
-                mod.expression.operandsCount != 2 || bound.nodeCase != Operand.NodeCase.VALUE ||
-                bound.value.kindCase != com.google.protobuf.Value.KindCase.NUMBER_VALUE
+                mod.expression.operandsCount != 2 || k == null
             ) {
                 continue
             }
             val (dividend, divisorOperand) = mod.expression.operandsList
-            if (divisorOperand.nodeCase != Operand.NodeCase.VALUE ||
-                divisorOperand.value.kindCase != com.google.protobuf.Value.KindCase.NUMBER_VALUE
-            ) {
-                continue
-            }
-            val divisor = divisorOperand.value.numberValue
+            val divisor = numberOf(divisorOperand) ?: continue
             PlanValues.requireExactInt(divisor)
-            PlanValues.requireExactInt(bound.value.numberValue)
-            if (divisor != Math.rint(divisor) || divisor == 0.0 ||
-                divisor == -1.0 || dividend.nodeCase != Operand.NodeCase.EXPRESSION ||
-                dividend.expression.operandsCount != 1 ||
-                dividend.expression.getOperands(0).nodeCase != Operand.NodeCase.VARIABLE
+            PlanValues.requireExactInt(k)
+            if (divisor != Math.rint(divisor) || divisor == 0.0 || divisor == -1.0 ||
+                dividend.nodeCase != Operand.NodeCase.EXPRESSION
             ) {
                 continue
             }
-            val target = scope.scalar(dividend.expression.getOperands(0).variable)
-            val family = ScalarColumnTypes.familyOf(target.column)
-            val integer: org.jetbrains.exposed.v1.core.Expression<*> = when (dividend.expression.operator) {
-                "int" -> when {
-                    family == ScalarValueFamily.TEXT -> StringIntCast(target.expression)
-                    ScalarColumnTypes.kindOf(target.column) == ScalarColumnKind.INTEGRAL -> target.expression
-                    else -> continue
-                }
-                "size" -> {
-                    if (translation.leaf.lacksTextOverload(target)) return TriLogic.unknown()
-                    if (family != ScalarValueFamily.TEXT) continue
-                    CountChars(target.expression)
-                }
-                else -> continue
-            }
+            val variable = dividend.expression.operandsList.singleOrNull()
+                ?.takeIf { it.nodeCase == Operand.NodeCase.VARIABLE }?.variable ?: continue
+            val target = scope.scalar(variable)
+            val conversion = dividend.expression.operator
+            if (conversion == "size" && translation.leaf.lacksTextOverload(target)) return TriLogic.unknown()
+            val integer = integerReading(conversion, target)
+            if (integer == null || k.isNaN()) continue
             val r = IntRemainder(integer, divisor.toLong())
-            val k = bound.value.numberValue
             val fieldOperator = if (side == 0) operator else NormalizedBinary.mirror(operator)
-            if (k.isNaN()) continue
-            fun at(m: Double) = longParam(m.toLong())
-            val whole = k == Math.rint(k)
-            val base: Op<Boolean> = when (fieldOperator) {
-                "eq" -> if (whole) EqOp(r, at(k)) else Op.FALSE
-                "ne" -> if (whole) NeqOp(r, at(k)) else Op.TRUE
-                "gt" -> GreaterEqOp(r, at(Math.floor(k) + 1))
-                "ge" -> GreaterEqOp(r, at(Math.ceil(k)))
-                "lt" -> LessEqOp(r, at(Math.ceil(k) - 1))
-                "le" -> LessEqOp(r, at(Math.floor(k)))
-                else -> continue
-            }
-            return TriLogic.baseUnlessUnknown(base, IsNullOp(r))
+            return TriLogic.baseUnlessUnknown(integerComparison(fieldOperator, r, k), IsNullOp(r))
         }
         return null
+    }
+
+    /** `int(column)` or `size(column)` as an exact SQL integer, or `null` where the column's type gives none. */
+    private fun integerReading(conversion: String, target: Resolution.Scalar): Expression<*>? {
+        val text = ScalarColumnTypes.familyOf(target.column) == ScalarValueFamily.TEXT
+        return when {
+            conversion == "int" && text -> StringIntCast(target.expression)
+            conversion == "int" && ScalarColumnTypes.kindOf(target.column) == ScalarColumnKind.INTEGRAL -> target.expression
+            conversion == "size" && text -> CountChars(target.expression)
+            else -> null
+        }
+    }
+
+    /**
+     * An integer expression [x] against the number [k]. No integer equals a fractional [k], and an
+     * ordering against one is the same ordering against the integer beside it.
+     */
+    private fun integerComparison(operator: String, x: Expression<*>, k: Double): Op<Boolean> {
+        fun at(m: Double) = longParam(m.toLong())
+        val whole = k == Math.rint(k)
+        return when (operator) {
+            "eq" -> if (whole) EqOp(x, at(k)) else Op.FALSE
+            "ne" -> if (whole) NeqOp(x, at(k)) else Op.TRUE
+            "gt" -> GreaterEqOp(x, at(Math.floor(k) + 1))
+            "ge" -> GreaterEqOp(x, at(Math.ceil(k)))
+            "lt" -> LessEqOp(x, at(Math.ceil(k) - 1))
+            "le" -> LessEqOp(x, at(Math.floor(k)))
+            else -> throw Refusals.internal("Unsupported integer comparison operator: $operator")
+        }
     }
 
     /** An int chain (`int(x) / 2`, `int(x) * 2 + 1`) against a number. */
     private fun intChainComparison(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean>? {
         for (side in 0..1) {
-            val bound = operands[1 - side]
             val chain = IntChain.of(operands[side]) ?: continue
-            if (operands[side].expression.operator == "int" || bound.nodeCase != Operand.NodeCase.VALUE ||
-                bound.value.kindCase != com.google.protobuf.Value.KindCase.NUMBER_VALUE ||
-                !bound.value.numberValue.isFinite()
-            ) {
-                continue
-            }
-            PlanValues.requireExactInt(bound.value.numberValue)
+            val bound = numberOf(operands[1 - side])
+            if (operands[side].expression.operator == "int" || bound == null || !bound.isFinite()) continue
+            PlanValues.requireExactInt(bound)
             val fieldOperator = if (side == 0) operator else NormalizedBinary.mirror(operator)
-            return chain.compare(fieldOperator, java.math.BigDecimal(bound.value.numberValue), scope)
+            return chain.compare(fieldOperator, java.math.BigDecimal(bound), scope)
         }
         return null
     }
@@ -758,23 +737,15 @@ internal class ComparisonTranslator(private val translation: Translation) {
     private fun printedIntComparison(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean>? {
         if (operator != "eq" && operator != "ne") return null
         for (side in 0..1) {
-            val printed = operands[side]
             val bound = operands[1 - side]
             if (bound.nodeCase != Operand.NodeCase.VALUE ||
-                bound.value.kindCase != com.google.protobuf.Value.KindCase.STRING_VALUE ||
-                printed.nodeCase != Operand.NodeCase.EXPRESSION || printed.expression.operator != "string" ||
-                printed.expression.operandsCount != 1
+                bound.value.kindCase != com.google.protobuf.Value.KindCase.STRING_VALUE
             ) {
                 continue
             }
-            val cast = printed.expression.getOperands(0)
-            if (cast.nodeCase != Operand.NodeCase.EXPRESSION || cast.expression.operator != "int" ||
-                cast.expression.operandsCount != 1 ||
-                cast.expression.getOperands(0).nodeCase != Operand.NodeCase.VARIABLE
-            ) {
-                continue
-            }
-            val column = IntOfColumn(scope.scalar(cast.expression.getOperands(0).variable))
+            val cast = soleOperand(operands[side], "string", Operand.NodeCase.EXPRESSION) ?: continue
+            val variable = soleOperand(cast, "int", Operand.NodeCase.VARIABLE)?.variable ?: continue
+            val column = IntOfColumn(scope.scalar(variable))
             val text = bound.value.stringValue
             val n = if (CANONICAL_INT.matches(text)) text.toBigIntegerOrNull() else null
             val equal = if (n != null && n.bitLength() < 64) column.equalTo(n) else column.never()
@@ -788,23 +759,11 @@ internal class ComparisonTranslator(private val translation: Translation) {
         val constant = (value as? Number)?.toDouble() ?: throw ScalarRefusals.numericCastUnsupported("int")
         if (constant > -INT64_BOUND && constant < INT64_BOUND) PlanValues.requireExactInt(constant)
         val x = StringIntCast(target.expression)
-        fun bound(m: Double) = longParam(m.toLong())
         val base: Op<Boolean> = when {
             constant.isNaN() -> if (operator == "ne") Op.TRUE else Op.FALSE
             constant >= INT64_BOUND -> if (operator in setOf("ne", "lt", "le")) Op.TRUE else Op.FALSE
             constant < -INT64_BOUND -> if (operator in setOf("ne", "gt", "ge")) Op.TRUE else Op.FALSE
-            else -> {
-                val whole = constant == Math.rint(constant)
-                when (operator) {
-                    "eq" -> if (whole) EqOp(x, bound(constant)) else Op.FALSE
-                    "ne" -> if (whole) NeqOp(x, bound(constant)) else Op.TRUE
-                    "gt" -> GreaterEqOp(x, bound(Math.floor(constant) + 1))
-                    "ge" -> GreaterEqOp(x, bound(Math.ceil(constant)))
-                    "lt" -> LessEqOp(x, bound(Math.ceil(constant) - 1))
-                    "le" -> LessEqOp(x, bound(Math.floor(constant)))
-                    else -> throw Refusals.internal("Unsupported int() comparison operator: $operator")
-                }
-            }
+            else -> integerComparison(operator, x, constant)
         }
         return TriLogic.baseUnlessUnknown(base, IsNullOp(x))
     }
@@ -1253,37 +1212,19 @@ internal class ComparisonTranslator(private val translation: Translation) {
         }
         val leftExplicit = translation.leaf.isExplicitNull(left)
         val rightExplicit = translation.leaf.isExplicitNull(right)
-        if ((operator == "eq" || operator == "ne") && leftExplicit != rightExplicit) {
-            // One side holds a null VALUE (definite), the other a missing attribute (an error).
-            // The definite expansion over the declared side, made UNKNOWN when the undeclared side
-            // is NULL: CEL raises there before it compares anything.
-            val undeclared = if (leftExplicit) right else left
-            return TriLogic.baseUnlessUnknown(
-                translation.leaf.definiteEquality(
-                    operator,
-                    left.expression,
-                    right.expression,
-                    leftExplicit = leftExplicit,
-                    rightExplicit = rightExplicit,
-                ),
-                IsNullOp(undeclared.expression),
-            )
+        if ((operator == "eq" || operator == "ne") && (leftExplicit || rightExplicit)) {
+            val definite =
+                translation.leaf.definiteEquality(operator, left.expression, right.expression, leftExplicit, rightExplicit)
+            if (leftExplicit && rightExplicit) return definite
+            // One side holds a null VALUE (definite), the other a missing attribute (an error): the
+            // definite expansion, made UNKNOWN when the undeclared side is NULL, where CEL raises
+            // before it compares anything.
+            return TriLogic.baseUnlessUnknown(definite, IsNullOp((if (leftExplicit) right else left).expression))
         }
-        if ((operator == "eq" || operator == "ne") && leftExplicit && rightExplicit) {
-            return translation.leaf.definiteEquality(
-                operator,
-                left.expression,
-                right.expression,
-                leftExplicit = true,
-                rightExplicit = true,
-            )
-        }
-        return when (operator) {
-            "eq", "ne", "lt", "gt", "le", "ge" -> compare(operator, left.expression, right.expression)
-            "contains" -> columnNeedleMatch(left.expression, right.expression, true, true)
-            "startsWith" -> columnNeedleMatch(left.expression, right.expression, false, true)
-            "endsWith" -> columnNeedleMatch(left.expression, right.expression, true, false)
-            else -> throw ScalarRefusals.unsupportedOperator(operator)
+        return if (operator in STRING_MATCH_OPERATORS) {
+            columnNeedleMatch(operator, left.expression, right.expression)
+        } else {
+            compare(operator, left.expression, right.expression)
         }
     }
 
@@ -1292,23 +1233,22 @@ internal class ComparisonTranslator(private val translation: Translation) {
      * than a constant — a column on either side of the match, or a constant receiver whose needle
      * is the column. [LikeEscaping] owns the escaping and the NULL-yielding guard.
      */
-    private fun columnNeedleMatch(
-        haystack: Expression<*>,
-        needle: Expression<*>,
-        leadingWildcard: Boolean,
-        trailingWildcard: Boolean,
-    ): Op<Boolean> = NulSafeMatch(
-        LikeEscapeOp(
-            ExactString.of(haystack, "eq"),
-            LikeEscaping.columnPattern(needle, leadingWildcard, trailingWildcard),
-            true,
-            LikeEscaping.ESCAPE_CHAR,
-        ),
-        haystack,
-        needle,
-        leadingWildcard,
-        trailingWildcard,
-    )
+    private fun columnNeedleMatch(operator: String, haystack: Expression<*>, needle: Expression<*>): Op<Boolean> {
+        val leadingWildcard = operator != "startsWith"
+        val trailingWildcard = operator != "endsWith"
+        return NulSafeMatch(
+            LikeEscapeOp(
+                ExactString.of(haystack, "eq"),
+                LikeEscaping.columnPattern(needle, leadingWildcard, trailingWildcard),
+                true,
+                LikeEscaping.ESCAPE_CHAR,
+            ),
+            haystack,
+            needle,
+            leadingWildcard,
+            trailingWildcard,
+        )
+    }
 
     companion object {
         /** 2^63: cel-go's `int()` refuses a double at or beyond it in either direction. */
