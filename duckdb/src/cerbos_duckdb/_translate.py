@@ -571,8 +571,6 @@ class Builder:
             return self.membership_over_relation(right, coll, m, negated)
         if _is_scalar_column(m, right):
             return Lit(None)
-        if left.is_value and right.is_variable:
-            left, right = right, left
         if _never_null(left):
             right, emptied = _without_null_members(right)
             if emptied:
@@ -1603,12 +1601,7 @@ def _is_scalar_column(m: _Mapper, n: Node) -> bool:
     if not n.is_variable:
         return False
     entry = m.resolve(n.variable)
-    return (
-        entry is not None
-        and entry.list is None
-        and entry.join is None
-        and entry.column is not None
-    )
+    return entry is not None and entry.list is None and entry.column is not None
 
 
 def _element_matches(element: Col, needle: Any, null_safe: bool) -> Expr:

@@ -217,8 +217,20 @@ def _case_kind(v: Case) -> str:
 
 
 _CAST_KIND = {"DOUBLE": "number", "BIGINT": "number", "HUGEINT": "number"}
+_CALL_KIND = {
+    "len": "number",
+    "length": "number",
+    "trunc": "number",
+    "translate": "string",
+}
+_SUBQUERY_KIND: dict[SubqueryKind, Any] = {
+    SubqueryKind.SCALAR: lambda v: scalar_kind(v.select),
+    SubqueryKind.COUNT: lambda v: "number",
+    SubqueryKind.EXISTS: lambda v: "",
+}
 _EXPR_KIND: dict[type, Any] = {
-    Subquery: lambda v: scalar_kind(v.select) if v.kind == SubqueryKind.SCALAR else "",
+    Subquery: lambda v: _SUBQUERY_KIND[v.kind](v),
+    Call: lambda v: _CALL_KIND.get(v.name, ""),
     PositionalElement: lambda v: scalar_kind(v.element),
     Col: lambda v: _COLUMN_KIND.get(v.type, ""),
     Lit: lambda v: scalar_kind(v.v),

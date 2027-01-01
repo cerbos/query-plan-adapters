@@ -13,7 +13,10 @@
 - **Breaking:** fixed over-grants. A computed value (arithmetic, `size()`, `upperAscii()`, a
   ternary whose condition is UNKNOWN) compared with `null` matched the rows where CEL raises, and
   is now UNKNOWN there. `%` over a double expression such as `(x + 1.0) % 2` was computed where
-  CEL has no overload, and is now refused like `%` over an attribute.
+  CEL has no overload, and is now refused like `%` over an attribute. `x in` a scalar read
+  through a `Join` was translated as an equality where CEL has no overload, and is now UNKNOWN.
+  `size()` or `upperAscii()` compared with a constant of another type went through DuckDB's
+  implicit cast (`size(tags) == "2"` matched), and is now unequal as in CEL.
 - `ValueType.FLOAT` declares a single-precision column. It is compared only with constants a float
   holds exactly, and refused elsewhere: `NUMBER` on such a column over-grants `> 0.1` and `!= 0.1`
   for an application that sends the PDP the value it reads as text.
