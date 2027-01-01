@@ -82,6 +82,11 @@ _SINGLE_REFUSAL = (
     "A Float32 column reaches the PDP as the shortest decimal of its value or as the widened "
     "double, which differ, so it is compared only with constants a float holds exactly"
 )
+_OUTER_ELEMENT = (
+    "A lambda body reads the element of an enclosing lambda, and Polars' "
+    "list.eval cannot reach an outer element from an inner one"
+)
+_DATETIME_AS_STRING = "A datetime column cannot be read as the RFC 3339 string CEL sees"
 _ORDERED = frozenset({"eq", "ne", "lt", "le", "gt", "ge"})
 
 
@@ -105,22 +110,18 @@ def _float32_exact(value: Any) -> bool:
     return False
 
 
+def _constants(ops: tuple[Op, ...] | list[Op]) -> list[Any]:
+    return [op.const if op.is_const else math.nan for op in ops]
+
+
 def _admit_single(operator: str, ops: list[Op]) -> None:
+    values = [math.nan]
     if operator in _ORDERED:
-        others = [op for op in ops if not _single(op)]
-        if all(op.is_const and _float32_exact(op.const) for op in others):
-            return
-    elif operator == "in" and _single(ops[0]) and not _single(ops[1]):
-        haystack = ops[1]
-        if haystack.items is not None:
-            values = [i.const if i.is_const else math.nan for i in haystack.items]
-        elif haystack.is_const and isinstance(haystack.const, list):
-            values = haystack.const
-        else:
-            values = [math.nan]
-        if all(map(_float32_exact, values)):
-            return
-    raise _refuse(_SINGLE_REFUSAL)
+        values = _constants([op for op in ops if not _single(op)])
+    elif operator == "in" and _single(ops[0]) and ops[1].items is not None:
+        values = _constants(ops[1].items)
+    if not all(map(_float32_exact, values)):
+        raise _refuse(_SINGLE_REFUSAL)
 
 
 _BOOL_NULL = pl.lit(None, dtype=pl.Boolean)
@@ -208,6 +209,13 @@ def _held_timestamp(nanos: pl.Expr, depth: int) -> Op:
     )
 
 
+def _beside_datetime(a: Op, b: Op) -> Op | None:
+    """The operand a Datetime column is compared with, unless either side is a null."""
+    if "tsattr" not in (a.kind, b.kind) or "null" in (a.kind, b.kind):
+        return None
+    return b if a.kind == "tsattr" else a
+
+
 def _strict(op: Op) -> Op:
     """``op`` where a null value is an error: every function but equality rejects null."""
     if op.err is None or op.is_const or op.expr is None:
@@ -281,6 +289,19 @@ def _segments(text: pl.Expr, delimiter: str | None) -> pl.Expr:
         character = f"(?s)([^{_SEGMENT_ESCAPE}]|{_SEGMENT_ESCAPE}.)"
         return escaped.str.replace_all(character, "${1}" + _SEGMENT_END)
     return escaped + pl.lit(_SEGMENT_END)
+
+
+def _delimiter(op: Op) -> str:
+    if not (op.is_const and isinstance(op.const, str)):
+        raise _refuse(
+            "hierarchy() with a delimiter that is not a literal string is not translated"
+        )
+    if len(op.const) > 1:
+        raise _refuse(
+            "hierarchy() with a multi-character delimiter is not translated: Go splits it "
+            "left to right, which a prefix test cannot reproduce"
+        )
+    return op.const
 
 
 def _ancestor(a: pl.Expr, b: pl.Expr) -> pl.Expr:
@@ -477,20 +498,14 @@ class Translator:
         if isinstance(node, Variable):
             op = self.variable(node.name, env, depth)
             if 0 < op.depth < depth:
-                raise _refuse(
-                    "A lambda body reads the element of an enclosing lambda, and Polars' "
-                    "list.eval cannot reach an outer element from an inner one"
-                )
+                raise _refuse(_OUTER_ELEMENT)
             return op
         handler = getattr(self, "_op_" + node.operator.replace("-", "_"), None)
         if handler is None:
             raise _refuse(f"Unsupported operator: {node.operator}")
         result = handler(node, env, depth)
         if result.depth not in (0, depth) and result.depth < depth:
-            raise _refuse(
-                "A lambda body reads the element of an enclosing lambda, and Polars' "
-                "list.eval cannot reach an outer element from an inner one"
-            )
+            raise _refuse(_OUTER_ELEMENT)
         return result
 
     def args(self, node: Expr, env: dict[str, Op], depth: int, count: int) -> list[Op]:
@@ -503,10 +518,7 @@ class Translator:
             _admit_single(node.operator, ops)
         for op in ops:
             if 0 < op.depth < depth:
-                raise _refuse(
-                    "A lambda body reads the element of an enclosing lambda, and Polars' "
-                    "list.eval cannot reach an outer element from an inner one"
-                )
+                raise _refuse(_OUTER_ELEMENT)
         return ops
 
     def variable(self, name: str, env: dict[str, Op], depth: int) -> Op:
@@ -575,54 +587,27 @@ class Translator:
     def _op_if(self, node: Expr, env, depth) -> Op:
         cond, then, other = self.args(node, env, depth, 3)
         test = self.as_bool(cond)
-        if (
-            then.kind != other.kind
-            and "null" not in (then.kind, other.kind)
-            and not (
-                _is_numeric(then)
-                and _is_numeric(other)
-                and (then.intlike or other.intlike)
+
+        def pick(unknown: bool | None, chosen: pl.Expr, otherwise: pl.Expr) -> pl.Expr:
+            return (
+                pl.when(test.is_null())
+                .then(unknown)
+                .when(test)
+                .then(chosen)
+                .otherwise(otherwise)
             )
-        ):
-            raise _refuse(
-                f"A ternary whose branches are {then.kind} and {other.kind} has no single Polars type"
-            )
-        if then.expr is None or other.expr is None:
-            raise _refuse("A ternary over list or map literals is not translated")
+
+        then, other = self._branches(then, other)
         kind = then.kind if then.kind != "null" else other.kind
-        if _is_numeric(then) and _is_numeric(other) and then.kind != other.kind:
-            kind = then.kind if not then.intlike else other.kind
-            then, other = self._numeric(then, kind), self._numeric(other, kind)
-        if kind in ("list", "map", "hierarchy") and then.dtype != other.dtype:
-            raise _refuse(
-                "A ternary over two differently typed collections is not translated"
-            )
-        expr = (
-            pl.when(test.is_null())
-            .then(None)
-            .when(test)
-            .then(then.expr)
-            .otherwise(other.expr)
-        )
+        assert then.expr is not None and other.expr is not None
+        expr = pick(None, then.expr, other.expr)
         err = None
         if any(_value_nullable(op) or op.kind == "null" for op in (then, other)):
-            err = (
-                pl.when(test.is_null())
-                .then(True)
-                .when(test)
-                .then(_error(then))
-                .otherwise(_error(other))
-            )
+            err = pick(True, _error(then), _error(other))
         dtype = then.dtype if then.kind != "null" else other.dtype
         nanos = None
         if kind == "timestamp" and (then.nanos is not None or other.nanos is not None):
-            nanos = (
-                pl.when(test.is_null())
-                .then(None)
-                .when(test)
-                .then(_epoch_nanos(then))
-                .otherwise(_epoch_nanos(other))
-            )
+            nanos = pick(None, _epoch_nanos(then), _epoch_nanos(other))
             expr = _held_timestamp(nanos, 0).expr
         return Op(
             expr,
@@ -635,6 +620,29 @@ class Translator:
             intlike=then.intlike and other.intlike,
             nanos=nanos,
         )
+
+    def _branches(self, then: Op, other: Op) -> tuple[Op, Op]:
+        """A ternary's branches as one Polars type, or a refusal."""
+        numeric = _is_numeric(then) and _is_numeric(other)
+        if (
+            then.kind != other.kind
+            and "null" not in (then.kind, other.kind)
+            and not (numeric and (then.intlike or other.intlike))
+        ):
+            raise _refuse(
+                f"A ternary whose branches are {then.kind} and {other.kind} has no single Polars type"
+            )
+        if then.expr is None or other.expr is None:
+            raise _refuse("A ternary over list or map literals is not translated")
+        if numeric and then.kind != other.kind:
+            mixed = then.kind if not then.intlike else other.kind
+            return self._numeric(then, mixed), self._numeric(other, mixed)
+        kind = then.kind if then.kind != "null" else other.kind
+        if kind in ("list", "map", "hierarchy") and then.dtype != other.dtype:
+            raise _refuse(
+                "A ternary over two differently typed collections is not translated"
+            )
+        return then, other
 
     def _op_dyn(self, node: Expr, env, depth) -> Op:
         (op,) = self.args(node, env, depth, 1)
@@ -651,49 +659,27 @@ class Translator:
         return _bool(~eq.expr, eq)
 
     def equals(self, a: Op, b: Op) -> Op:
-        for op, other in ((a, b), (b, a)):
-            if op.kind == "tsattr" and other.kind == "null":
-                break
-            if op.kind == "tsattr" and other.kind not in (
-                "string",
-                "tsattr",
-                "null",
-                "unknown",
-            ):
-                return _bool(_guard(pl.lit(False), a, b), a, b)
-            if op.kind in ("tsattr",):
-                raise _refuse(
-                    "A datetime column stands for an RFC 3339 string attribute, and CEL "
-                    "compares that string as written; wrap it in timestamp() to compare instants"
-                )
+        beside = _beside_datetime(a, b)
+        if beside is not None and beside.kind in ("string", "tsattr"):
+            raise _refuse(
+                "A datetime column stands for an RFC 3339 string attribute, and CEL "
+                "compares that string as written; wrap it in timestamp() to compare instants"
+            )
+        if a.kind == "null" and b.kind == "null":
+            return _bool(_guard(pl.lit(True), a, b), a, b)
         if a.kind == "null" or b.kind == "null":
-            if a.kind == "null" and b.kind == "null":
-                return _bool(_guard(pl.lit(True), a, b), a, b)
-            other = b if a.kind == "null" else a
-            null = a if a.kind == "null" else b
-            if other.expr is None:
-                return _bool(_guard(pl.lit(False), other, null), a, b)
-            if _value_nullable(other):
-                return _bool(_guard(other.expr.is_null(), other, null), a, b)
-            return _bool(_guard(pl.lit(False), other, null), a, b)
+            null, other = (a, b) if a.kind == "null" else (b, a)
+            is_null = pl.lit(False)
+            if other.expr is not None and _value_nullable(other):
+                is_null = other.expr.is_null()
+            return _bool(_guard(is_null, other, null), a, b)
         if a.kind != b.kind and not (_is_numeric(a) and _is_numeric(b)):
-            if "unknown" in (a.kind, b.kind):
-                raise _refuse("Cannot compare a value of an unsupported column type")
             return _bool(_guard(pl.lit(False), a, b), a, b)
         if a.kind == "list":
             return self._list_equals(a, b)
         if a.kind == "map":
             raise _refuse("Equality between two maps is not translated")
-        if a.kind == "unknown":
-            raise _refuse("Cannot compare a value of an unsupported column type")
-        nan = None
-        if _is_numeric(a):
-            ae, be, nan = self._numeric_pair(a, b)
-        else:
-            ae, be = a.expr, b.expr
-            if a.kind == "timestamp":
-                ae, be = self._same_unit(a, b)
-        assert ae is not None and be is not None
+        ae, be, nan = self._comparable(a, b)
         if _value_nullable(a) or _value_nullable(b):
             result = ae.eq_missing(be)
         else:
@@ -701,6 +687,15 @@ class Translator:
         if nan is not None:
             result = pl.when(nan).then(False).otherwise(result)
         return _bool(_guard(result, a, b), a, b)
+
+    def _comparable(self, a: Op, b: Op) -> tuple[pl.Expr, pl.Expr, pl.Expr | None]:
+        """Two operands of one kind as expressions ``==`` and ``<`` read, and where a NaN is."""
+        if _is_numeric(a):
+            return self._numeric_pair(a, b)
+        if a.kind == "timestamp":
+            return (*self._same_unit(a, b), None)
+        assert a.expr is not None and b.expr is not None
+        return a.expr, b.expr, None
 
     def _list_equals(self, a: Op, b: Op) -> Op:
         """CEL list equality: the same length, and each position equal."""
@@ -812,35 +807,18 @@ class Translator:
 
     def _ordering(self, node: Expr, env, depth, compare) -> Op:
         a, b = self.args(node, env, depth, 2)
-        for op, other in ((a, b), (b, a)):
-            if op.kind == "tsattr" and other.kind == "null":
-                break
-            if op.kind == "tsattr" and other.kind not in (
-                "string",
-                "tsattr",
-                "unknown",
-            ):
-                return self._unordered(a, b)
-            if op.kind == "tsattr":
-                raise _refuse(
-                    "A datetime column stands for an RFC 3339 string attribute; wrap it in "
-                    "timestamp() to compare instants"
-                )
-            if op.kind == "unknown":
-                raise _refuse("Cannot order a value of an unsupported column type")
+        beside = _beside_datetime(a, b)
+        if beside is not None and beside.kind in ("string", "tsattr"):
+            raise _refuse(
+                "A datetime column stands for an RFC 3339 string attribute; wrap it in "
+                "timestamp() to compare instants"
+            )
         comparable = (_is_numeric(a) and _is_numeric(b)) or (
             a.kind == b.kind and a.kind in ("string", "bool", "timestamp", "duration")
         )
         if not comparable:
             return self._unordered(a, b)
-        nan = None
-        if _is_numeric(a):
-            ae, be, nan = self._numeric_pair(a, b)
-        elif a.kind == "timestamp":
-            ae, be = self._same_unit(a, b)
-        else:
-            ae, be = a.expr, b.expr
-        assert ae is not None and be is not None
+        ae, be, nan = self._comparable(a, b)
         result = compare(ae, be)
         if nan is not None:
             result = (
@@ -951,54 +929,35 @@ class Translator:
         return self._arith(a, b, "mod")
 
     def _arith(self, a: Op, b: Op, op: str) -> Op:
-        if (
-            "tsattr" in (a.kind, b.kind)
-            and "unknown" not in (a.kind, b.kind)
-            and (
-                a.kind not in ("tsattr", "string") or b.kind not in ("tsattr", "string")
-            )
-        ):
-            return Op(
-                pl.lit(None, dtype=pl.Float64),
-                "double",
-                pl.Float64,
-                depth=_depth(a, b),
-            )
-        for operand in (a, b):
-            if operand.kind in ("tsattr", "unknown"):
-                raise _refuse(f"Cannot do arithmetic on a {operand.kind} value")
-            if operand.expr is None:
-                raise _refuse("Arithmetic over a list or map literal is not translated")
+        error = Op(
+            pl.lit(None, dtype=pl.Float64), "double", pl.Float64, depth=_depth(a, b)
+        )
+        kinds = {a.kind, b.kind}
+        if "tsattr" in kinds and not kinds <= {"tsattr", "string"}:
+            return error
+        if "tsattr" in kinds:
+            raise _refuse("Cannot do arithmetic on a tsattr value")
+        if a.expr is None or b.expr is None:
+            raise _refuse("Arithmetic over a list or map literal is not translated")
         kind = self._arith_kind(a, b)
+        if kind is None and kinds <= {"double", "int", "null", "string", "bool"}:
+            return error
         if kind is None:
-            if (_is_numeric(a) or a.kind in ("null", "string", "bool")) and (
-                _is_numeric(b) or b.kind in ("null", "string", "bool")
-            ):
-                return Op(
-                    pl.lit(None, dtype=pl.Float64),
-                    "double",
-                    pl.Float64,
-                    depth=_depth(a, b),
-                )
             raise _refuse(f"Arithmetic between {a.kind} and {b.kind} is not translated")
+        if kind == "double" and op == "mod":
+            return error
         if kind == "double":
-            assert a.expr is not None and b.expr is not None
-            ae, be = a.expr.cast(pl.Float64), b.expr.cast(pl.Float64)
-            if op == "mod":
-                return Op(
-                    pl.lit(None, dtype=pl.Float64),
-                    "double",
-                    pl.Float64,
-                    depth=_depth(a, b),
-                )
             if op == "div" and b.is_const and b.const == 0:
                 raise _refuse(
                     "Division by a literal zero: the plan's JSON writes -0.0 as -0, which the "
                     "HTTP SDK reads as the integer 0, so the infinity's sign cannot be known"
                 )
+            ae, be = a.expr.cast(pl.Float64), b.expr.cast(pl.Float64)
             expr = {"add": ae + be, "sub": ae - be, "mult": ae * be, "div": ae / be}[op]
             return Op(expr, "double", pl.Float64, depth=_depth(a, b))
-        a, b = self._numeric(a, "int"), self._numeric(b, "int")
+        return self._int_arith(self._numeric(a, "int"), self._numeric(b, "int"), op)
+
+    def _int_arith(self, a: Op, b: Op, op: str) -> Op:
         assert a.expr is not None and b.expr is not None
         ae, be = a.expr.cast(pl.Int128), b.expr.cast(pl.Int128)
         if op in ("add", "sub", "mult"):
@@ -1047,15 +1006,8 @@ class Translator:
 
     def _strings(self, node: Expr, env, depth) -> tuple[Op, Op] | None:
         a, b = self.args(node, env, depth, 2)
-        for op in (a, b):
-            if op.kind == "tsattr":
-                raise _refuse(
-                    "A datetime column cannot be read as the RFC 3339 string CEL sees"
-                )
-            if op.kind == "unknown":
-                raise _refuse(
-                    "Cannot read a value of an unsupported column type as a string"
-                )
+        if "tsattr" in (a.kind, b.kind):
+            raise _refuse(_DATETIME_AS_STRING)
         if a.kind != "string" or b.kind != "string":
             return None
         return a, b
@@ -1109,9 +1061,7 @@ class Translator:
     def _case(self, node: Expr, env, depth, upper: bool) -> Op:
         (a,) = self.args(node, env, depth, 1)
         if a.kind == "tsattr":
-            raise _refuse(
-                "A datetime column cannot be read as the RFC 3339 string CEL sees"
-            )
+            raise _refuse(_DATETIME_AS_STRING)
         if a.kind != "string":
             return Op(pl.lit(None, dtype=pl.String), "string", pl.String, depth=a.depth)
         assert a.expr is not None
@@ -1301,22 +1251,9 @@ class Translator:
             raise _refuse("hierarchy() takes one or two operands")
         ops = [self.translate(child, env, depth) for child in node.operands]
         source = _strict(ops[0])
-        delimiter = "."
-        if len(ops) == 2:
-            if not (ops[1].is_const and isinstance(ops[1].const, str)):
-                raise _refuse(
-                    "hierarchy() with a delimiter that is not a literal string is not translated"
-                )
-            delimiter = ops[1].const
-        if len(delimiter) > 1:
-            raise _refuse(
-                "hierarchy() with a multi-character delimiter is not translated: Go splits it "
-                "left to right, which a prefix test cannot reproduce"
-            )
+        delimiter = _delimiter(ops[1]) if len(ops) == 2 else "."
         if source.kind == "tsattr":
-            raise _refuse(
-                "A datetime column cannot be read as the RFC 3339 string CEL sees"
-            )
+            raise _refuse(_DATETIME_AS_STRING)
         if source.items is not None:
             if any(i.kind != "string" or _value_nullable(i) for i in source.items):
                 raise _refuse(
@@ -1704,16 +1641,13 @@ class Translator:
         body_env = self._body_env(collection, variable, env, depth)
         body = self.translate(body_node, body_env, depth + 1)
         if 0 < body.depth <= depth:
-            raise _refuse(
-                "A lambda body reads the element of an enclosing lambda, and Polars' "
-                "list.eval cannot reach an outer element from an inner one"
-            )
+            raise _refuse(_OUTER_ELEMENT)
         if reduce == "map":
             if body.expr is None:
                 raise _refuse(
                     "A map() producing list or map literals is not translated"
                 )
-            if body.kind in ("list", "map", "tsattr", "unknown"):
+            if body.kind in ("list", "map", "tsattr"):
                 raise _refuse(f"A map() producing {body.kind} values is not translated")
             failed = collection.expr.list.eval(
                 _per_element(_error(body)).any()
@@ -1805,9 +1739,7 @@ class Translator:
             assert a.expr is not None
             return Op(a.expr.list.len().cast(pl.Int64), "int", pl.Int64, depth=a.depth)
         if a.kind == "tsattr":
-            raise _refuse(
-                "A datetime column cannot be read as the RFC 3339 string CEL sees"
-            )
+            raise _refuse(_DATETIME_AS_STRING)
         if a.kind == "map":
             raise _refuse(
                 "size() of a struct column is not translated: a struct holds every field on "
