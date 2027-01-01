@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed an over-grant: a negated `hasIntersection` between a stored list and a list that cannot be
+  read on some row (`!hasIntersection(R.attr.tagNames, R.attr.mainCategory.subNames)` with no
+  `mainCategory`, `!hasIntersection(R.attr.tagNames, [R.attr.aOptionalString])` with no
+  `aOptionalString`) matched that row. The call is CEL's missing-attribute error there, which now
+  stays denied under the negation.
+
 - **Breaking:** `hierarchy(string(R.attr.n))` over a numeric column now throws
   `QueryPlanRefusedException`. It was translated as a CEL error, so a condition holding it denied
   rows Cerbos allows.

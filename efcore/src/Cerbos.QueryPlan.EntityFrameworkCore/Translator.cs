@@ -1110,11 +1110,13 @@ internal sealed partial class Translator
         {
             case (ListTerm l, ListTerm or TermList or ConstTerm):
                 {
+                    // The other list is read on every row, matched or not: where it cannot be read
+                    // (an absent to-one hop, a missing element) the call is an error.
                     var e = Expression.Parameter(l.ElementType, "e");
-                    return Exists(l, e, In(l.Element(e), b), l.Defined);
+                    return Exists(l, e, In(l.Element(e), b), Ex.And(l.Defined, DefinedOf(b)));
                 }
             case (TermList list, TermList or ConstTerm):
-                return BoolTerm.AnyOf(list.Items.Select(i => In(i, b))).When(list.Defined);
+                return BoolTerm.AnyOf(list.Items.Select(i => In(i, b))).When(Ex.And(list.Defined, DefinedOf(b)));
             default:
                 return IsList(a) || IsList(b)
                     ? throw Refuse("hasIntersection() over a list built by except(), intersect(), filter() or + has no translation.")

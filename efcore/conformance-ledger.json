@@ -297,6 +297,10 @@
       "status": "unsupported",
       "reason": "matches() is lowered to a provider-neutral filter when the plan is translated, which needs a constant pattern; a pattern read from a row has no translation."
     },
+    "regex/matches/lazy-repetition": {
+      "status": "unsupported",
+      "reason": "A lazy repetition of a group matches an unbounded set of strings. The adapter lowers only patterns whose matches are a finite set of literals under anchors, every character from a small set, or a prefix and suffix around non-newline characters, because no provider's regex dialect is RE2."
+    },
     "regex/matches/negated-case-fold-perl-word-class": {
       "status": "unsupported",
       "reason": "Under (?i), \\w also matches U+017F and U+212A, so ^\\w+$ matches every string over 65 characters, more than the small character sets the lowering spells exactly."
@@ -348,6 +352,10 @@
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "A timestamp column reaches CEL as an RFC 3339 string whose exact spelling the store does not keep, so comparing it as a string has no translation. Wrap it in timestamp()."
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "timestamp() over a string column has no translation: a malformed string must stay a CEL error, which no provider's cast reproduces."
     },
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
