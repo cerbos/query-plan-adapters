@@ -172,7 +172,7 @@ final class CollectionTranslator {
         }
         List<Value> elements = collectionValue.getListValue().getValuesList();
         if (elements.isEmpty()) {
-            return "exists".equals(op) ? cb.disjunction() : cb.conjunction();
+            return tri.constant(!"exists".equals(op));
         }
 
         PlanResourcesFilter.Expression.Builder combined = PlanResourcesFilter.Expression

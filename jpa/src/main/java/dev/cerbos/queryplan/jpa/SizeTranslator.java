@@ -279,7 +279,7 @@ final class SizeTranslator {
                         "Unsupported size comparison operator: " + threshold.op());
             };
         }
-        return compareCount(length(path), threshold.op(), (int) threshold.value());
+        return LeafTranslator.compare(cb, threshold.op(), length(path), (int) threshold.value());
     }
 
     /**
@@ -288,7 +288,7 @@ final class SizeTranslator {
      * corpus's {@code size-huge-*-not} and {@code size-frac-*-not} actions pin both halves.
      */
     private Predicate presentStringFold(Path<?> path, boolean holds) {
-        return tri.baseUnlessUnknown(holds ? cb.conjunction() : cb.disjunction(),
+        return tri.baseUnlessUnknown(tri.constant(holds),
                 () -> cb.isNull(path));
     }
 
@@ -300,7 +300,7 @@ final class SizeTranslator {
             // Decided statically, but over a chain an absent to-one parent must stay UNKNOWN
             // under both polarities, so the answer is guarded by requireLeadingHops.
             if (!ref.isChained()) {
-                return threshold.decided() ? cb.conjunction() : cb.disjunction();
+                return tri.constant(threshold.decided());
             }
             return cb.equal(
                     subqueries.requireLeadingHops(scope, ref, cb.literal(1L), Long.class),
@@ -324,10 +324,10 @@ final class SizeTranslator {
         }
         // A correlated COUNT, joined through every hop, so it counts the flattened tail
         // elements.
-        return compareCount(
+        return LeafTranslator.compare(cb, op,
                 subqueries.requireLeadingHops(scope, ref,
                         subqueries.countSubquery(scope, ref).sub(), Long.class),
-                op, n);
+                n);
     }
 
     private Predicate anyElement(Scope scope, Scope.ResolvedRelation ref) {
@@ -353,8 +353,9 @@ final class SizeTranslator {
                         Long.class);
                 return threshold.decided() ? cb.equal(poison, 0L) : cb.notEqual(poison, 0L);
             }
-            return compareCount(subqueries.strictMatchCountSubquery(scope, ref, bodyBuilder),
-                    threshold.op(), threshold.value());
+            return LeafTranslator.compare(cb, threshold.op(),
+                    subqueries.strictMatchCountSubquery(scope, ref, bodyBuilder),
+                    threshold.value());
         });
     }
 
@@ -372,21 +373,7 @@ final class SizeTranslator {
                 Expression<Long> poison = cb.prod(count, 0L);
                 return threshold.decided() ? cb.equal(poison, 0L) : cb.notEqual(poison, 0L);
             }
-            return compareCount(count, threshold.op(), threshold.value());
+            return LeafTranslator.compare(cb, threshold.op(), count, threshold.value());
         });
-    }
-
-    private <N extends Number & Comparable<N>> Predicate compareCount(
-            Expression<N> count, String op, N n) {
-        return switch (op) {
-            case "eq" -> cb.equal(count, n);
-            case "ne" -> cb.notEqual(count, n);
-            case "lt" -> cb.lessThan(count, n);
-            case "gt" -> cb.greaterThan(count, n);
-            case "le" -> cb.lessThanOrEqualTo(count, n);
-            case "ge" -> cb.greaterThanOrEqualTo(count, n);
-            default -> throw Refusals.malformed(
-                    "Unsupported size comparison operator: " + op);
-        };
     }
 }

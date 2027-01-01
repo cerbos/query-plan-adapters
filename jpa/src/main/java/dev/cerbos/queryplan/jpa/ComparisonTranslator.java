@@ -158,11 +158,14 @@ final class ComparisonTranslator {
             }
         }
 
+        /** {@code string(...)} of a shape compared with a string constant under eq or ne. */
+        sealed interface StringOf extends Resolved {}
+
         /**
          * {@code string(variable)}. String, Boolean and numeric columns are translated
          * ({@link #stringOfFieldComparison}).
          */
-        record StringOfField(String variable) implements Resolved {}
+        record StringOfField(String variable) implements StringOf {}
 
         /**
          * {@code int(variable)}. Only a Double or Integer column compared with a number is
@@ -177,13 +180,13 @@ final class ComparisonTranslator {
         record DoubleOfField(String variable) implements Resolved {}
 
         /** {@code string(int(variable))} ({@link #stringOfIntOfFieldComparison}). */
-        record StringOfIntOfField(String variable) implements Resolved {}
+        record StringOfIntOfField(String variable) implements StringOf {}
 
         /**
          * {@code string(expression)} over a boolean-valued expression
          * ({@link #stringOfBooleanComparison}).
          */
-        record StringOfBoolean(Operand inner) implements Resolved {}
+        record StringOfBoolean(Operand inner) implements StringOf {}
 
         /** A constant CEL error, such as {@code int()} of a literal beyond int64. */
         record AlwaysError() implements Resolved {}
@@ -218,77 +221,70 @@ final class ComparisonTranslator {
             case EXPRESSION -> {
                 PlanResourcesFilter.Expression e = o.getExpression();
                 String exprOp = e.getOperator();
-                // The planner emits temporal comparisons as timestamp(variable) or
-                // timestamp(value). A nested expression has no translation.
-                if ("timestamp".equals(exprOp) && e.getOperandsCount() == 1) {
-                    Operand arg = e.getOperands(0);
-                    if (arg.getNodeCase() == Operand.NodeCase.VARIABLE) {
-                        yield new Resolved.TimestampField(arg.getVariable());
-                    }
-                    if (arg.getNodeCase() == Operand.NodeCase.VALUE) {
-                        yield new Resolved.TimestampConstant(arg);
-                    }
-                    yield new Resolved.Opaque();
+                if (!ArithmeticTranslator.ARITHMETIC_OPS.contains(exprOp)) {
+                    yield e.getOperandsCount() == 1
+                            ? resolveUnary(exprOp, e.getOperands(0)) : new Resolved.Opaque();
                 }
-                if ("string".equals(exprOp) && e.getOperandsCount() == 1) {
-                    yield resolveStringOf(e.getOperands(0));
-                }
-                if (("int".equals(exprOp) || "double".equals(exprOp)) && e.getOperandsCount() == 1
-                        && e.getOperands(0).getNodeCase() == Operand.NodeCase.VALUE) {
-                    // A literal a ternary's other branch typed (TernaryTranslator).
-                    yield convertedLiteral(exprOp, e.getOperands(0));
-                }
-                if ("duration".equals(exprOp) && e.getOperandsCount() == 1
-                        && e.getOperands(0).getNodeCase() == Operand.NodeCase.VALUE) {
-                    yield new Resolved.DurationConstant(
-                            CelDuration.parse(e.getOperands(0).getValue()));
-                }
-                if ("timeSince".equals(exprOp) && e.getOperandsCount() == 1) {
-                    String variable = timestampOfVariable(e.getOperands(0));
-                    yield variable != null
-                            ? new Resolved.TimeSinceField(variable) : new Resolved.Opaque();
-                }
-                if (("add".equals(exprOp) || "sub".equals(exprOp)) && e.getOperandsCount() == 2) {
+                if (e.getOperandsCount() == 2 && ("add".equals(exprOp) || "sub".equals(exprOp))) {
                     Resolved.ShiftedTimestampField shifted = shiftedTimestamp(exprOp,
                             e.getOperands(0), e.getOperands(1));
                     if (shifted != null) {
                         yield shifted;
                     }
                 }
-                if ("upperAscii".equals(exprOp) && e.getOperandsCount() == 1
-                        && e.getOperands(0).getNodeCase() == Operand.NodeCase.VARIABLE) {
-                    yield new Resolved.UpperAsciiField(e.getOperands(0).getVariable());
-                }
-                if ("int".equals(exprOp) && e.getOperandsCount() == 1
-                        && e.getOperands(0).getNodeCase() == Operand.NodeCase.VARIABLE) {
-                    yield new Resolved.IntOfField(e.getOperands(0).getVariable());
-                }
-                if ("double".equals(exprOp) && e.getOperandsCount() == 1
-                        && e.getOperands(0).getNodeCase() == Operand.NodeCase.VARIABLE) {
-                    yield new Resolved.DoubleOfField(e.getOperands(0).getVariable());
-                }
-                if (!ArithmeticTranslator.ARITHMETIC_OPS.contains(exprOp)) {
-                    yield new Resolved.Opaque();
-                }
-                if ("add".equals(exprOp) && e.getOperandsCount() == 2) {
-                    Operand l = e.getOperands(0);
-                    Operand r = e.getOperands(1);
-                    boolean lValue = l.getNodeCase() == Operand.NodeCase.VALUE;
-                    boolean rValue = r.getNodeCase() == Operand.NodeCase.VALUE;
-                    if (lValue && rValue) {
-                        yield new Resolved.ConstantAdd(l, r);
-                    }
-                    if (l.getNodeCase() == Operand.NodeCase.VARIABLE && rValue) {
-                        yield new Resolved.FieldPlusConstant(l.getVariable(), r, true);
-                    }
-                    if (lValue && r.getNodeCase() == Operand.NodeCase.VARIABLE) {
-                        yield new Resolved.FieldPlusConstant(r.getVariable(), l, false);
-                    }
-                }
-                yield new Resolved.Arithmetic(exprOp);
+                yield "add".equals(exprOp) && e.getOperandsCount() == 2
+                        ? resolveAdd(e.getOperands(0), e.getOperands(1))
+                        : new Resolved.Arithmetic(exprOp);
             }
             default -> new Resolved.Opaque();
         };
+    }
+
+    /**
+     * A conversion or function of one operand. The planner emits temporal comparisons as
+     * {@code timestamp(variable)} or {@code timestamp(value)}; a nested expression has no
+     * translation.
+     */
+    private Resolved resolveUnary(String exprOp, Operand arg) {
+        if ("string".equals(exprOp)) {
+            return resolveStringOf(arg);
+        }
+        if (arg.getNodeCase() == Operand.NodeCase.VARIABLE) {
+            String variable = arg.getVariable();
+            return switch (exprOp) {
+                case "timestamp" -> new Resolved.TimestampField(variable);
+                case "int" -> new Resolved.IntOfField(variable);
+                case "double" -> new Resolved.DoubleOfField(variable);
+                case "upperAscii" -> new Resolved.UpperAsciiField(variable);
+                default -> new Resolved.Opaque();
+            };
+        }
+        if (arg.getNodeCase() == Operand.NodeCase.VALUE) {
+            return switch (exprOp) {
+                case "timestamp" -> new Resolved.TimestampConstant(arg);
+                // A literal a ternary's other branch typed (TernaryTranslator).
+                case "int", "double" -> convertedLiteral(exprOp, arg);
+                case "duration" -> new Resolved.DurationConstant(CelDuration.parse(arg.getValue()));
+                default -> new Resolved.Opaque();
+            };
+        }
+        String since = "timeSince".equals(exprOp) ? timestampOfVariable(arg) : null;
+        return since != null ? new Resolved.TimeSinceField(since) : new Resolved.Opaque();
+    }
+
+    private static Resolved resolveAdd(Operand l, Operand r) {
+        boolean lValue = l.getNodeCase() == Operand.NodeCase.VALUE;
+        boolean rValue = r.getNodeCase() == Operand.NodeCase.VALUE;
+        if (lValue && rValue) {
+            return new Resolved.ConstantAdd(l, r);
+        }
+        if (l.getNodeCase() == Operand.NodeCase.VARIABLE && rValue) {
+            return new Resolved.FieldPlusConstant(l.getVariable(), r, true);
+        }
+        if (lValue && r.getNodeCase() == Operand.NodeCase.VARIABLE) {
+            return new Resolved.FieldPlusConstant(r.getVariable(), l, false);
+        }
+        return new Resolved.Arithmetic("add");
     }
 
     /** The operators whose expression is boolean-valued, so {@code string()} of it renders it. */
@@ -461,133 +457,13 @@ final class ComparisonTranslator {
             return constantComparison(op, lc.value(), rc.value());
         }
 
-        // `"a,b".contains(R.attr.x)`: the constant is the haystack and the column the needle.
-        // A concat receiver is folded here too; the add solve would swap haystack and needle.
-        StringMatch match = StringMatch.of(op);
-        if (match != null && right instanceof Resolved.Field needleField) {
-            Object receiver = left instanceof Resolved.Constant c ? c.value()
-                    : left instanceof Resolved.ConstantAdd ca ? ca.fold()
-                    : null;
-            if (receiver != null) {
-                if (!(receiver instanceof String haystack)) {
-                    // CEL has no contains() on a number, so the planner cannot emit this.
-                    throw Refusals.malformed(
-                            op + " requires a string receiver, got "
-                                    + PlanValues.typeName(receiver));
-                }
-                Path<?> needle = scope.path(needleField.variable());
-                return fieldToFieldLike(cb.literal(haystack), needle, match);
-            }
-            // A null receiver falls through to the null-value error below.
+        Predicate translated = COMPARISON_OPS.contains(op)
+                ? comparison(op, left, right, operands, scope)
+                : constantReceiverMatch(op, left, right, scope);
+        if (translated != null) {
+            return translated;
         }
-
-        if (COMPARISON_OPS.contains(op)) {
-            // Both operands are expressions, so NormalizedBinary cannot reorder them; the
-            // value-first form is mirrored here.
-            if (left instanceof Resolved.TimestampField tsField
-                    && right instanceof Resolved.TimestampConstant tsConst) {
-                return timestampLeaf(op, tsField, tsConst, scope);
-            }
-            if (left instanceof Resolved.TimestampConstant tsConst
-                    && right instanceof Resolved.TimestampField tsField) {
-                return timestampLeaf(NormalizedBinary.mirror(op), tsField, tsConst, scope);
-            }
-            if (left instanceof Resolved.ShiftedTimestampField shifted
-                    && right instanceof Resolved.TimestampConstant tsConst) {
-                return shiftedTimestampLeaf(op, shifted, tsConst.instant(), scope);
-            }
-            if (left instanceof Resolved.TimestampConstant tsConst
-                    && right instanceof Resolved.ShiftedTimestampField shifted) {
-                return shiftedTimestampLeaf(NormalizedBinary.mirror(op), shifted,
-                        tsConst.instant(), scope);
-            }
-            if (left instanceof Resolved.TimeSinceField since
-                    && right instanceof Resolved.DurationConstant d) {
-                return timeSinceLeaf(op, since, d.duration(), scope);
-            }
-            if (left instanceof Resolved.DurationConstant d
-                    && right instanceof Resolved.TimeSinceField since) {
-                return timeSinceLeaf(NormalizedBinary.mirror(op), since, d.duration(), scope);
-            }
-            // An attribute is never a CEL timestamp: check() receives JSON values, so a string,
-            // number, bool, list or map ordered against a timestamp has no overload and errors.
-            if (ORDERING_OPS.contains(op)
-                    && ((left instanceof Resolved.Field && right instanceof Resolved.TimestampConstant)
-                    || (left instanceof Resolved.TimestampConstant
-                            && right instanceof Resolved.Field))) {
-                return tri.unknown();
-            }
-            // Reachable through ternary substitution.
-            if (left instanceof Resolved.TimestampConstant lts
-                    && right instanceof Resolved.TimestampConstant rts) {
-                return timestampConstantComparison(op, lts.instant(), rts.instant());
-            }
-            // NormalizedBinary puts string() first, so both spellings arrive here. Other
-            // operators and constants reach leafOperandError.
-            if (("eq".equals(op) || "ne".equals(op))
-                    && left instanceof Resolved.StringOfField sf
-                    && right instanceof Resolved.Constant c
-                    && c.value() instanceof String text) {
-                return stringOfFieldComparison(op, sf, text, operands, scope);
-            }
-            if (("eq".equals(op) || "ne".equals(op))
-                    && left instanceof Resolved.StringOfIntOfField sif
-                    && right instanceof Resolved.Constant c
-                    && c.value() instanceof String text) {
-                return stringOfIntOfFieldComparison(op, sif, text, operands, scope);
-            }
-            if (("eq".equals(op) || "ne".equals(op))
-                    && left instanceof Resolved.StringOfBoolean sb
-                    && right instanceof Resolved.Constant c
-                    && c.value() instanceof String text) {
-                return stringOfBooleanComparison(op, sb, text, scope);
-            }
-            if (left instanceof Resolved.UpperAsciiField upper
-                    && right instanceof Resolved.Constant c) {
-                return upperAsciiComparison(op, upper, c.value(), scope);
-            }
-            if (left instanceof Resolved.Constant c
-                    && right instanceof Resolved.UpperAsciiField upper) {
-                return upperAsciiComparison(NormalizedBinary.mirror(op), upper, c.value(), scope);
-            }
-            if (left instanceof Resolved.IntOfField intField
-                    && right instanceof Resolved.Constant c
-                    && c.value() instanceof Number n) {
-                return intOfFieldComparison(op, intField, n.doubleValue(), operands, scope);
-            }
-            if (left instanceof Resolved.DoubleOfField doubleField
-                    && right instanceof Resolved.Constant c
-                    && c.value() instanceof Number n) {
-                return doubleOfFieldComparison(op, doubleField, n, operands, scope);
-            }
-            // `field op add(value, value)`: strings concatenate, as in CEL.
-            if (left instanceof Resolved.Field f && right instanceof Resolved.ConstantAdd ca) {
-                return leaf.applyLeaf(op, scope.path(f.variable()), ca.fold());
-            }
-            // `add(field, c) eq/ne value` is solved in Java only when the solve is exact
-            // (strings, in-range integers). Floating-point subtraction does not invert
-            // addition, so other numbers are compared in SQL.
-            if (("eq".equals(op) || "ne".equals(op))
-                    && left instanceof Resolved.FieldPlusConstant fpc
-                    && right instanceof Resolved.Constant other
-                    && !PlanValues.requiresSqlLowering(
-                            other.value(),
-                            PlanValues.protoValueToJava(fpc.constant().getValue()))) {
-                return solveAddComparison(op, fpc, other, scope);
-            }
-            if (isAddRooted(left) || isAddRooted(right)) {
-                if (ORDERING_OPS.contains(op) && ordersStringAgainstNumericAdd(operands, scope)) {
-                    return tri.unknown();
-                }
-                Predicate concat = tryConcatComparison(op, operands, scope);
-                if (concat != null) {
-                    return concat;
-                }
-            }
-            if (isArithmeticRooted(left) || isArithmeticRooted(right)) {
-                return arithmetic.numericComparison(op, operands, scope);
-            }
-        } else if (isAddRooted(left) || isAddRooted(right)) {
+        if (!COMPARISON_OPS.contains(op) && (isAddRooted(left) || isAddRooted(right))) {
             return addFoldOrError(op, operands, scope);
         }
 
@@ -606,6 +482,152 @@ final class ComparisonTranslator {
         }
 
         throw leafOperandError(op, operands);
+    }
+
+    /**
+     * {@code "a,b".contains(R.attr.x)}: the constant is the haystack and the column the needle.
+     * A concat receiver is folded here too; the add solve would swap haystack and needle.
+     * {@code null} for any other shape, a null receiver included, which reaches the null-value
+     * error.
+     */
+    private Predicate constantReceiverMatch(String op, Resolved left, Resolved right,
+                                            Scope scope) {
+        StringMatch match = StringMatch.of(op);
+        if (match == null || !(right instanceof Resolved.Field needleField)) {
+            return null;
+        }
+        Object receiver = left instanceof Resolved.Constant c ? c.value()
+                : left instanceof Resolved.ConstantAdd ca ? ca.fold()
+                : null;
+        if (receiver == null) {
+            return null;
+        }
+        if (!(receiver instanceof String haystack)) {
+            // CEL has no contains() on a number, so the planner cannot emit this.
+            throw Refusals.malformed(
+                    op + " requires a string receiver, got " + PlanValues.typeName(receiver));
+        }
+        return fieldToFieldLike(cb.literal(haystack), scope.path(needleField.variable()), match);
+    }
+
+    /**
+     * A comparison with a conversion, function or arithmetic on either side; {@code null} for
+     * the plain column shapes.
+     */
+    private Predicate comparison(String op, Resolved left, Resolved right,
+                                 List<Operand> operands, Scope scope) {
+        Predicate temporal = temporalComparison(op, left, right, scope);
+        if (temporal != null) {
+            return temporal;
+        }
+        if (right instanceof Resolved.Constant c) {
+            Predicate converted = convertedComparison(op, left, c, operands, scope);
+            if (converted != null) {
+                return converted;
+            }
+        }
+        if (left instanceof Resolved.Constant c
+                && right instanceof Resolved.UpperAsciiField upper) {
+            return upperAsciiComparison(NormalizedBinary.mirror(op), upper, c.value(), scope);
+        }
+        // `field op add(value, value)`: strings concatenate, as in CEL.
+        if (left instanceof Resolved.Field f && right instanceof Resolved.ConstantAdd ca) {
+            return leaf.applyLeaf(op, scope.path(f.variable()), ca.fold());
+        }
+        if (isAddRooted(left) || isAddRooted(right)) {
+            if (ORDERING_OPS.contains(op) && ordersStringAgainstNumericAdd(operands, scope)) {
+                return tri.unknown();
+            }
+            Predicate concat = tryConcatComparison(op, operands, scope);
+            if (concat != null) {
+                return concat;
+            }
+        }
+        if (isArithmeticRooted(left) || isArithmeticRooted(right)) {
+            return arithmetic.numericComparison(op, operands, scope);
+        }
+        return null;
+    }
+
+    /**
+     * A conversion or function of a column against a constant; {@code null} when {@code left}
+     * is not one this translates. NormalizedBinary puts an expression first, so both spellings
+     * arrive here.
+     */
+    private Predicate convertedComparison(String op, Resolved left, Resolved.Constant c,
+                                          List<Operand> operands, Scope scope) {
+        boolean equality = "eq".equals(op) || "ne".equals(op);
+        if (equality && left instanceof Resolved.StringOf stringOf
+                && c.value() instanceof String text) {
+            return stringOfComparison(op, stringOf, text, operands, scope);
+        }
+        if (left instanceof Resolved.UpperAsciiField upper) {
+            return upperAsciiComparison(op, upper, c.value(), scope);
+        }
+        if (left instanceof Resolved.IntOfField intField && c.value() instanceof Number n) {
+            return intOfFieldComparison(op, intField, n.doubleValue(), operands, scope);
+        }
+        if (left instanceof Resolved.DoubleOfField doubleField
+                && c.value() instanceof Number n) {
+            return doubleOfFieldComparison(op, doubleField, n, operands, scope);
+        }
+        // `add(field, c) eq/ne value` is solved in Java only when the solve is exact
+        // (strings, in-range integers). Floating-point subtraction does not invert
+        // addition, so other numbers are compared in SQL.
+        if (equality && left instanceof Resolved.FieldPlusConstant fpc
+                && !PlanValues.requiresSqlLowering(
+                        c.value(), PlanValues.protoValueToJava(fpc.constant().getValue()))) {
+            return solveAddComparison(op, fpc, c, scope);
+        }
+        return null;
+    }
+
+    /**
+     * The timestamp and duration shapes; {@code null} for any other pair. Both operands are
+     * expressions, so NormalizedBinary cannot reorder them, and the value-first form is
+     * mirrored here.
+     */
+    private Predicate temporalComparison(String op, Resolved left, Resolved right, Scope scope) {
+        boolean valueFirst = left instanceof Resolved.TimestampConstant
+                || left instanceof Resolved.DurationConstant;
+        Resolved subject = valueFirst ? right : left;
+        Resolved bound = valueFirst ? left : right;
+        String subjectOp = valueFirst ? NormalizedBinary.mirror(op) : op;
+        if (subject instanceof Resolved.TimestampField field
+                && bound instanceof Resolved.TimestampConstant constant) {
+            return timestampLeaf(subjectOp, field, constant, scope);
+        }
+        if (subject instanceof Resolved.ShiftedTimestampField shifted
+                && bound instanceof Resolved.TimestampConstant constant) {
+            return shiftedTimestampLeaf(subjectOp, shifted, constant.instant(), scope);
+        }
+        if (subject instanceof Resolved.TimeSinceField since
+                && bound instanceof Resolved.DurationConstant d) {
+            return timeSinceLeaf(subjectOp, since, d.duration(), scope);
+        }
+        // An attribute is never a CEL timestamp: check() receives JSON values, so a string,
+        // number, bool, list or map ordered against a timestamp has no overload and errors.
+        if (ORDERING_OPS.contains(op) && subject instanceof Resolved.Field
+                && bound instanceof Resolved.TimestampConstant) {
+            return tri.unknown();
+        }
+        // Reachable through ternary substitution.
+        if (left instanceof Resolved.TimestampConstant lts
+                && right instanceof Resolved.TimestampConstant rts) {
+            return timestampConstantComparison(op, lts.instant(), rts.instant());
+        }
+        return null;
+    }
+
+    private Predicate stringOfComparison(String op, Resolved.StringOf stringOf, String text,
+                                         List<Operand> operands, Scope scope) {
+        if (stringOf instanceof Resolved.StringOfField sf) {
+            return stringOfFieldComparison(op, sf, text, operands, scope);
+        }
+        if (stringOf instanceof Resolved.StringOfIntOfField sif) {
+            return stringOfIntOfFieldComparison(op, sif, text, operands, scope);
+        }
+        return stringOfBooleanComparison(op, (Resolved.StringOfBoolean) stringOf, text, scope);
     }
 
     private Predicate leafFieldValue(String op, Resolved.Field field,
@@ -637,7 +659,7 @@ final class ComparisonTranslator {
             // lets this shape through only without an override for op.
             if (("eq".equals(op) || "ne".equals(op)) && !leaf.overridden(op)
                     && leaf.isDeclaredOmitted(field.variable(), scope)) {
-                return tri.baseUnlessUnknown("ne".equals(op) ? cb.conjunction() : cb.disjunction(),
+                return tri.baseUnlessUnknown(tri.constant("ne".equals(op)),
                         () -> cb.isNull(path));
             }
             return leaf.withOverride(op, path, null, () -> switch (op) {
@@ -702,7 +724,7 @@ final class ComparisonTranslator {
             return tri.unknown();
         }
         if (leaf.isExplicitNull(field.variable(), scope)) {
-            return constant("ne".equals(op));
+            return tri.constant("ne".equals(op));
         }
         Path<?> path = scope.path(field.variable());
         return matchesNothing(op, path);
@@ -801,7 +823,7 @@ final class ComparisonTranslator {
     }
 
     private Predicate timestampConstantComparison(String op, Instant left, Instant right) {
-        return constant(holds(op, left.compareTo(right)));
+        return tri.constant(holds(op, left.compareTo(right)));
     }
 
     /** {@code 2^63}: CEL's int() errors at or beyond it in either direction. */
@@ -1100,7 +1122,7 @@ final class ComparisonTranslator {
 
     /** eq FALSE and ne TRUE, UNKNOWN for a NULL column. */
     private Predicate matchesNothing(String op, Path<?> path) {
-        return tri.baseUnlessUnknown("ne".equals(op) ? cb.conjunction() : cb.disjunction(),
+        return tri.baseUnlessUnknown(tri.constant("ne".equals(op)),
                 () -> cb.isNull(path));
     }
 
@@ -1255,7 +1277,7 @@ final class ComparisonTranslator {
         Object addConst = PlanValues.protoValueToJava(fpc.constant().getValue());
         Object solved = PlanValues.solveAdd(otherValue, addConst, fpc.fieldIsLeft());
         if (solved == null) {
-            return tri.baseUnlessUnknown("ne".equals(op) ? cb.conjunction() : cb.disjunction(),
+            return tri.baseUnlessUnknown(tri.constant("ne".equals(op)),
                     () -> cb.isNull(scope.path(fpc.fieldVariable())));
         }
         return leaf.applyLeaf(op, scope.path(fpc.fieldVariable()), solved);
@@ -1354,12 +1376,12 @@ final class ComparisonTranslator {
             boolean equal = (left instanceof Number ln && right instanceof Number rn)
                     ? ln.doubleValue() == rn.doubleValue()
                     : Objects.equals(left, right);
-            return constant("eq".equals(op) == equal);
+            return tri.constant("eq".equals(op) == equal);
         }
         if (left instanceof Number ln && right instanceof Number rn) {
             double l = ln.doubleValue();
             double r = rn.doubleValue();
-            return constant(switch (op) {
+            return tri.constant(switch (op) {
                 case "lt" -> l < r;
                 case "gt" -> l > r;
                 case "le" -> l <= r;
@@ -1369,7 +1391,7 @@ final class ComparisonTranslator {
             });
         }
         if (left instanceof String ls && right instanceof String rs) {
-            return constant(holds(op, ls.compareTo(rs)));
+            return tri.constant(holds(op, ls.compareTo(rs)));
         }
         // CEL cannot order two booleans or a string against a number, so the planner would
         // have rejected the policy.
@@ -1379,7 +1401,7 @@ final class ComparisonTranslator {
     }
 
     /** Applies {@code op} to a {@code compareTo} result. Not used for numbers. */
-    private static boolean holds(String op, int cmp) {
+    static boolean holds(String op, int cmp) {
         return switch (op) {
             case "eq" -> cmp == 0;
             case "ne" -> cmp != 0;
@@ -1390,10 +1412,6 @@ final class ComparisonTranslator {
             default -> throw Refusals.internal(
                     "Unsupported constant comparison operator: " + op);
         };
-    }
-
-    private Predicate constant(boolean result) {
-        return result ? cb.conjunction() : cb.disjunction();
     }
 
     /**
@@ -1451,16 +1469,7 @@ final class ComparisonTranslator {
                                Expression right) {
         left = ExactStrings.forOperator(cb, op, left);
         right = ExactStrings.forOperator(cb, op, right);
-        return switch (op) {
-            case "eq" -> cb.equal(left, right);
-            case "ne" -> cb.notEqual(left, right);
-            case "lt" -> cb.lessThan(left, right);
-            case "gt" -> cb.greaterThan(left, right);
-            case "le" -> cb.lessThanOrEqualTo(left, right);
-            case "ge" -> cb.greaterThanOrEqualTo(left, right);
-            default -> throw Refusals.internal(
-                    "Unsupported arithmetic comparison operator: " + op);
-        };
+        return LeafTranslator.compare(cb, op, left, right);
     }
 
     // Escaped in this order: the escape character itself must go first.

@@ -194,7 +194,7 @@ final class TernaryTranslator {
                 throw Refusals.malformed(
                         "if (ternary) branch in boolean position must be a boolean");
             }
-            return constant ? cb.conjunction() : cb.disjunction();
+            return tri.constant(constant);
         }
         return walker.traverse(branch, scope);
     }

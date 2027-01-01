@@ -38,6 +38,11 @@ final class TriPredicate {
      * A constant SQL UNKNOWN ({@code 1 = NULL}). It absorbs in AND/OR the way a CEL error does,
      * and its negation is also UNKNOWN.
      */
+    /** The predicate that is {@code result} on every row. */
+    Predicate constant(boolean result) {
+        return result ? cb.conjunction() : cb.disjunction();
+    }
+
     Predicate unknown() {
         return cb.equal(cb.literal(1), cb.nullLiteral(Integer.class));
     }

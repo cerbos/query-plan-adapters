@@ -153,7 +153,7 @@ final class LeafTranslator {
         if (ComparisonTranslator.COMPARISON_OPS.contains(op) && value != null
                 && !compatibleTypes(path.getJavaType(), value.getClass())) {
             if ("eq".equals(op) || "ne".equals(op)) {
-                return tri.baseUnlessUnknown("ne".equals(op) ? cb.conjunction() : cb.disjunction(),
+                return tri.baseUnlessUnknown(tri.constant("ne".equals(op)),
                         () -> cb.isNull(path));
             }
             return tri.unknown();
@@ -178,6 +178,34 @@ final class LeafTranslator {
             case "ge" -> cb.greaterThanOrEqualTo(raw, (Comparable) value);
             // e.g. `matches`, unless an override is registered for it.
             default -> throw Refusals.unsupported("Unsupported operator: " + op);
+        };
+    }
+
+    /** {@code e op value} for a comparison operator, the value bound as Criteria binds one. */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    static Predicate compare(CriteriaBuilder cb, String op, Expression e, Object value) {
+        return switch (op) {
+            case "eq" -> cb.equal(e, value);
+            case "ne" -> cb.notEqual(e, value);
+            case "lt" -> cb.lessThan(e, (Comparable) value);
+            case "gt" -> cb.greaterThan(e, (Comparable) value);
+            case "le" -> cb.lessThanOrEqualTo(e, (Comparable) value);
+            case "ge" -> cb.greaterThanOrEqualTo(e, (Comparable) value);
+            default -> throw Refusals.internal("Unsupported comparison operator: " + op);
+        };
+    }
+
+    /** {@code left op right} for a comparison operator. */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    static Predicate compare(CriteriaBuilder cb, String op, Expression left, Expression right) {
+        return switch (op) {
+            case "eq" -> cb.equal(left, right);
+            case "ne" -> cb.notEqual(left, right);
+            case "lt" -> cb.lessThan(left, right);
+            case "gt" -> cb.greaterThan(left, right);
+            case "le" -> cb.lessThanOrEqualTo(left, right);
+            case "ge" -> cb.greaterThanOrEqualTo(left, right);
+            default -> throw Refusals.internal("Unsupported comparison operator: " + op);
         };
     }
 

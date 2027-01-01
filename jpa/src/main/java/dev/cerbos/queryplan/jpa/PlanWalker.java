@@ -91,7 +91,7 @@ final class PlanWalker {
             // as `false`. Any other value where CEL needs a boolean is a no-overload error, which
             // denies under both polarities.
             case VALUE -> operand.getValue().getKindCase() == Value.KindCase.BOOL_VALUE
-                    ? (operand.getValue().getBoolValue() ? cb.conjunction() : cb.disjunction())
+                    ? tri.constant(operand.getValue().getBoolValue())
                     : tri.unknown();
             default -> throw Refusals.malformed("Unexpected operand type: " + operand.getNodeCase());
         };
@@ -116,100 +116,101 @@ final class PlanWalker {
                     .map(o -> traverse(o, scope)).toArray(Predicate[]::new));
             case "or" -> cb.or(operands.stream()
                     .map(o -> traverse(o, scope)).toArray(Predicate[]::new));
-            case "not" -> {
-                if (operands.size() != 1) {
-                    throw Refusals.malformed("not requires exactly 1 operand");
-                }
-                yield tri.not(traverse(operands.get(0), scope));
-            }
+            case "not" -> tri.not(traverse(only(op, operands), scope));
             case "exists", "exists_one", "all" ->
                     collections.handleCollectionOperator(op, operands, scope);
             // A list where CEL needs a boolean is a no-overload error on every row, which denies
             // under both polarities. size(filter(...)) and the like never reach here.
             case "filter", "map", "except", "intersect" -> tri.unknown();
-            case "dyn" -> {
-                if (operands.size() != 1) {
-                    throw Refusals.malformed("dyn requires exactly 1 operand");
-                }
-                yield traverse(operands.get(0), scope);
-            }
-            case "has" -> {
-                if (operands.size() == 1
-                        && operands.get(0).getNodeCase() == Operand.NodeCase.VARIABLE
-                        && ObjectAttributeTranslator.isObject(scope,
-                                operands.get(0).getVariable())) {
-                    yield objects.present(scope, operands.get(0).getVariable());
-                }
-                yield presence.handleHas(operands, scope);
-            }
+            case "dyn" -> traverse(only(op, operands), scope);
+            case "has" -> has(operands, scope);
             // has_intersection is a deprecated alias the PDP still accepts.
             case "hasIntersection", "has_intersection" ->
                     membership.handleHasIntersection(operands, scope);
-            case "in" -> {
-                Predicate viaTernary = ternary.tryTernaryComparison(op, operands, scope);
-                if (viaTernary != null) {
-                    yield viaTernary;
-                }
-                Operand projected = membershipInProjection(operands);
-                if (projected != null && operands.get(0).getNodeCase() != Operand.NodeCase.VALUE) {
-                    // CEL raises on an erroring needle even when the projection is empty.
-                    Operand same = expression("eq", operands.get(0), operands.get(0));
-                    Operand determined = expression("or", same, expression("not", same));
-                    yield tri.ternary(() -> traverse(determined, scope),
-                            () -> traverse(projected, scope), cb::disjunction);
-                }
-                Operand rewritten = projected != null
-                        ? projected : membershipInConcatenation(operands, scope);
-                if (rewritten != null) {
-                    yield traverse(rewritten, scope);
-                }
-                if (operands.size() == 2 && isComputedList(operands.get(1))) {
-                    List<Operand> elements = operands.get(1).getExpression().getOperandsList();
-                    yield overComputedList(elements,
-                            elements.stream().map(e -> expression("eq", operands.get(0), e))
-                                    .toList(),
-                            true, scope);
-                }
-                yield membership.handleIn(operands, scope);
-            }
-            case "isSubset" -> {
-                Operand rewritten = subsetAsMembership(operands, scope);
-                yield rewritten != null
-                        ? traverse(rewritten, scope) : leafComparison(op, operands, scope);
-            }
+            case "in" -> in(operands, scope);
+            case "isSubset" -> rewrittenOrLeaf(subsetAsMembership(operands, scope), op, operands, scope);
             case "if" -> ternary.handleBareTernary(operands, scope);
             case "overlaps" -> hierarchy.handleOverlaps(operands, scope);
             case "ancestorOf" -> hierarchy.handleAncestorDescendant(operands, scope, true);
             case "descendentOf" -> hierarchy.handleAncestorDescendant(operands, scope, false);
-            case "matches" -> {
-                if (leaf.overridden("matches") || operands.size() != 2
-                        || operands.get(0).getNodeCase() != Operand.NodeCase.VARIABLE
-                        || operands.get(1).getNodeCase() != Operand.NodeCase.VALUE
-                        || operands.get(1).getValue().getKindCase()
-                                != Value.KindCase.STRING_VALUE) {
-                    yield leafComparison(op, operands, scope);
-                }
-                yield regex.matches(scope.path(operands.get(0).getVariable()),
-                        operands.get(1).getValue().getStringValue());
-            }
-            case "eq", "ne" -> {
-                Operand predicate = booleanComparison(op, operands);
-                if (predicate == null) {
-                    predicate = intersectionEmptiness(op, operands);
-                }
-                if (predicate != null) {
-                    yield traverse(predicate, scope);
-                }
-                Predicate lookup = mapLiteralLookup(op, operands, scope);
-                if (lookup != null) {
-                    yield lookup;
-                }
-                Operand rewritten = wholeListEquality(op, operands, scope);
-                yield rewritten != null
-                        ? traverse(rewritten, scope) : leafComparison(op, operands, scope);
-            }
+            case "matches" -> matches(operands, scope);
+            case "eq", "ne" -> equality(op, operands, scope);
             default -> leafComparison(op, operands, scope);
         };
+    }
+
+    private static Operand only(String op, List<Operand> operands) {
+        if (operands.size() != 1) {
+            throw Refusals.malformed(op + " requires exactly 1 operand");
+        }
+        return operands.get(0);
+    }
+
+    private Predicate rewrittenOrLeaf(Operand rewritten, String op, List<Operand> operands,
+                                      Scope scope) {
+        return rewritten != null ? traverse(rewritten, scope) : leafComparison(op, operands, scope);
+    }
+
+    private Predicate has(List<Operand> operands, Scope scope) {
+        if (operands.size() == 1
+                && operands.get(0).getNodeCase() == Operand.NodeCase.VARIABLE
+                && ObjectAttributeTranslator.isObject(scope, operands.get(0).getVariable())) {
+            return objects.present(scope, operands.get(0).getVariable());
+        }
+        return presence.handleHas(operands, scope);
+    }
+
+    private Predicate in(List<Operand> operands, Scope scope) {
+        Predicate viaTernary = ternary.tryTernaryComparison("in", operands, scope);
+        if (viaTernary != null) {
+            return viaTernary;
+        }
+        Operand projected = membershipInProjection(operands);
+        if (projected != null && operands.get(0).getNodeCase() != Operand.NodeCase.VALUE) {
+            // CEL raises on an erroring needle even when the projection is empty.
+            Operand same = expression("eq", operands.get(0), operands.get(0));
+            Operand determined = expression("or", same, expression("not", same));
+            return tri.ternary(() -> traverse(determined, scope),
+                    () -> traverse(projected, scope), cb::disjunction);
+        }
+        Operand rewritten = projected != null
+                ? projected : membershipInConcatenation(operands, scope);
+        if (rewritten != null) {
+            return traverse(rewritten, scope);
+        }
+        if (operands.size() == 2 && isComputedList(operands.get(1))) {
+            List<Operand> elements = operands.get(1).getExpression().getOperandsList();
+            return overComputedList(elements,
+                    elements.stream().map(e -> expression("eq", operands.get(0), e)).toList(),
+                    true, scope);
+        }
+        return membership.handleIn(operands, scope);
+    }
+
+    private Predicate matches(List<Operand> operands, Scope scope) {
+        if (leaf.overridden("matches") || operands.size() != 2
+                || operands.get(0).getNodeCase() != Operand.NodeCase.VARIABLE
+                || operands.get(1).getNodeCase() != Operand.NodeCase.VALUE
+                || operands.get(1).getValue().getKindCase() != Value.KindCase.STRING_VALUE) {
+            return leafComparison("matches", operands, scope);
+        }
+        return regex.matches(scope.path(operands.get(0).getVariable()),
+                operands.get(1).getValue().getStringValue());
+    }
+
+    private Predicate equality(String op, List<Operand> operands, Scope scope) {
+        Operand predicate = booleanComparison(op, operands);
+        if (predicate == null) {
+            predicate = intersectionEmptiness(op, operands);
+        }
+        if (predicate != null) {
+            return traverse(predicate, scope);
+        }
+        Predicate lookup = mapLiteralLookup(op, operands, scope);
+        if (lookup != null) {
+            return lookup;
+        }
+        return rewrittenOrLeaf(wholeListEquality(op, operands, scope), op, operands, scope);
     }
 
     /**
@@ -491,7 +492,7 @@ final class PlanWalker {
     Predicate overComputedList(List<Operand> elements, List<Operand> perElement, boolean any,
                                Scope scope) {
         if (perElement.isEmpty()) {
-            return any ? cb.disjunction() : cb.conjunction();
+            return tri.constant(!any);
         }
         PlanResourcesFilter.Expression.Builder fold = PlanResourcesFilter.Expression.newBuilder()
                 .setOperator(any ? "or" : "and").addAllOperands(perElement);

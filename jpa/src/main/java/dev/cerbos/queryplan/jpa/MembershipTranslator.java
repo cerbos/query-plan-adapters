@@ -129,7 +129,7 @@ final class MembershipTranslator {
             default -> throw Refusals.malformed(
                     "in requires a list or map, got " + collection.getKindCase());
         };
-        return holds ? cb.conjunction() : cb.disjunction();
+        return tri.constant(holds);
     }
 
     private static boolean celEquals(Object left, Object right) {

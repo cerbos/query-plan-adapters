@@ -169,10 +169,10 @@ final class ArithmeticTranslator {
                     ? () -> cb.conjunction()
                     : () -> cb.equal(sqlOf(divisor), 0.0);
             Supplier<Predicate> zeroDividend = dividend instanceof NumericOperand.Constant dc
-                    ? () -> dc.value() == 0.0 ? cb.conjunction() : cb.disjunction()
+                    ? () -> tri.constant(dc.value() == 0.0)
                     : () -> cb.equal(sqlOf(dividend), 0.0);
             Supplier<Predicate> positiveDividend = dividend instanceof NumericOperand.Constant dc
-                    ? () -> dc.value() > 0.0 ? cb.conjunction() : cb.disjunction()
+                    ? () -> tri.constant(dc.value() > 0.0)
                     : () -> cb.gt(sqlOf(dividend), 0.0);
 
             return tri.ternary(
@@ -371,16 +371,8 @@ final class ArithmeticTranslator {
                 return leaf.withOverride(cmpOp, lhs, v, () -> tri.baseUnlessUnknown(
                         cb.disjunction(), () -> cb.isNull(presence)));
             }
-            return leaf.withOverride(cmpOp, lhs, rc.value(), () -> switch (cmpOp) {
-                case "eq" -> cb.equal(lhs, v);
-                case "ne" -> cb.notEqual(lhs, v);
-                case "lt" -> cb.lt(lhs, v);
-                case "gt" -> cb.gt(lhs, v);
-                case "le" -> cb.le(lhs, v);
-                case "ge" -> cb.ge(lhs, v);
-                default -> throw Refusals.internal(
-                        "Unsupported arithmetic comparison operator: " + cmpOp);
-            });
+            return leaf.withOverride(cmpOp, lhs, rc.value(),
+                    () -> LeafTranslator.compare(cb, cmpOp, lhs, (Object) v));
         }
         return comparisons.comparePredicate(op, lhs, sqlOf(right));
     }
