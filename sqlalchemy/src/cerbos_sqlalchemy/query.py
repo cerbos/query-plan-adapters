@@ -195,7 +195,7 @@ def _require_table_mapping(
         )
         attributes = [
             (variable, attr_map[variable])
-            for variable in variables
+            for variable in sorted(variables)
             if variable in attr_map
         ]
     # Declared collection columns must also be on the queried or a joined table.
