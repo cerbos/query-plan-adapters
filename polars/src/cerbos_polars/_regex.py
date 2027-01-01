@@ -155,6 +155,10 @@ class _Flags:
     dotall: bool = False
 
 
+_FLAG_NAMES = {"i": "fold", "m": "multiline", "s": "dotall"}
+_ASSERTIONS = {"A": r"\A", "z": r"\z", "b": r"(?-u:\b)", "B": r"(?-u:\B)"}
+
+
 def _hex(cp: int) -> str:
     return f"\\x{{{cp:X}}}"
 
@@ -230,6 +234,11 @@ class _Parser:
         def done(stop: str) -> tuple[str, _Flags, str, Callable[[int], bool]]:
             return "".join(items), flags, stop, lambda n: all(c(n) for c in valids)
 
+        def push(item: str, valid: Callable[[int], bool] = _always) -> None:
+            items.append(item)
+            repeated.append(False)
+            valids.append(valid)
+
         while not self.eof():
             c = self.peek()
             if c == "|":
@@ -240,96 +249,55 @@ class _Parser:
                     raise _GoSyntaxError("unexpected )")
                 self.take()
                 return done(")")
-            if c in "*+?":
-                self.take()
-                op = c
+            rep = self.try_repeat() if c == "{" else (c, None) if c in "*+?" else None
+            if rep is not None:
+                op, bounds = rep
+                if bounds is None:
+                    self.take()
                 if self.peek() == "?":
                     self.take()
                     op += "?"
-                self.apply_repeat(items, repeated, valids, op, None)
-                continue
-            if c == "{":
-                rep = self.try_repeat()
-                if rep is not None:
-                    op, bounds = rep
-                    if self.peek() == "?":
-                        self.take()
-                        op += "?"
-                    self.apply_repeat(items, repeated, valids, op, bounds)
-                    continue
-                self.take()
-                items.append(
-                    _hex(ord("{"))
-                    if not flags.fold
-                    else _class(_fold(((123, 123),), self.pattern))
-                )
-                repeated.append(False)
-                valids.append(_always)
-                continue
-            if c == "(":
-                self.take()
-                group = self.group(flags, depth)
-                if group is None:
-                    if repeated:
-                        repeated[-1] = False
-                    continue
-                items.append(group[0])
-                repeated.append(False)
-                valids.append(group[1])
-                continue
-            if c == "[":
-                self.take()
-                items.append(_class(self.bracket(flags)))
-                repeated.append(False)
-                valids.append(_always)
-                continue
-            if c == "^":
-                self.take()
-                items.append("(?m:^)" if flags.multiline else r"\A")
-                repeated.append(False)
-                valids.append(_always)
-                continue
-            if c == "$":
-                self.take()
-                items.append("(?m:$)" if flags.multiline else r"\z")
-                repeated.append(False)
-                valids.append(_always)
-                continue
-            if c == ".":
-                self.take()
-                items.append(
-                    _class(((0, MAX_RUNE),))
-                    if flags.dotall
-                    else _class(_negate(((10, 10),)))
-                )
-                repeated.append(False)
-                valids.append(_always)
+                self.apply_repeat(items, repeated, valids, op, bounds)
                 continue
             if c == "\\" and self.src.startswith("Q", self.pos + 1):
-                self.pos += 2
-                end = self.src.find(r"\E", self.pos)
-                text = self.src[self.pos :] if end < 0 else self.src[self.pos : end]
-                self.pos = len(self.src) if end < 0 else end + 2
-                for ch in text:
-                    items.append(self.literal(ord(ch), flags))
-                    repeated.append(False)
-                    valids.append(_always)
+                for ch in self.quoted():
+                    push(self.literal(ord(ch), flags))
                 if repeated:
                     repeated[-1] = False
                 continue
-            if c == "\\":
-                self.take()
-                items.append(self.escape(flags))
-                repeated.append(False)
-                valids.append(_always)
-                continue
             self.take()
-            items.append(self.literal(ord(c), flags))
-            repeated.append(False)
-            valids.append(_always)
+            if c != "(":
+                push(self.atom(c, flags))
+                continue
+            group = self.group(flags, depth)
+            if group is not None:
+                push(*group)
+            elif repeated:
+                repeated[-1] = False
         if depth > 0:
             raise _GoSyntaxError("missing )")
         return done("")
+
+    def quoted(self) -> str:
+        self.pos += 2
+        end = self.src.find(r"\E", self.pos)
+        text = self.src[self.pos :] if end < 0 else self.src[self.pos : end]
+        self.pos = len(self.src) if end < 0 else end + 2
+        return text
+
+    def atom(self, c: str, flags: _Flags) -> str:
+        """The item ``c``, already taken, starts, when it is no group and no repetition."""
+        if c == "[":
+            return _class(self.bracket(flags))
+        if c == "^":
+            return "(?m:^)" if flags.multiline else r"\A"
+        if c == "$":
+            return "(?m:$)" if flags.multiline else r"\z"
+        if c == ".":
+            return _class(((0, MAX_RUNE),) if flags.dotall else _negate(((10, 10),)))
+        if c == "\\":
+            return self.escape(flags)
+        return self.literal(ord(c), flags)
 
     def apply_repeat(self, items, repeated, valids, op, bounds) -> None:
         if not items:
@@ -381,62 +349,53 @@ class _Parser:
     def group(
         self, flags: _Flags, depth: int
     ) -> tuple[str, Callable[[int], bool]] | None:
-        if self.peek() == "?":
-            if self.peek(1) == "P" and self.peek(2) == "<" or self.peek(1) == "<":
-                self.pos += 3 if self.peek(1) == "P" else 2
-                end = self.src.find(">", self.pos)
-                if end < 0:
-                    raise _GoSyntaxError("invalid named capture")
-                name = self.src[self.pos : end]
-                if not name or not all(
-                    ch == "_" or ch.isascii() and ch.isalnum() for ch in name
-                ):
-                    raise _GoSyntaxError("invalid named capture")
-                if name in self.names:
-                    raise _GoSyntaxError("duplicate capture group name")
-                self.names.add(name)
-                self.pos = end + 1
-                body, closed, valid = self.alternation(flags, depth + 1)
-                if not closed:
-                    raise _GoSyntaxError("missing )")
-                return f"(?:{body})", valid
-            self.take()
-            new = _Flags(flags.fold, flags.multiline, flags.dotall)
-            negate = False
-            seen = False
-            while True:
-                c = self.take() if not self.eof() else ""
-                if c in ("i", "m", "s", "U"):
-                    seen = True
-                    if c == "i":
-                        new.fold = not negate
-                    elif c == "m":
-                        new.multiline = not negate
-                    elif c == "s":
-                        new.dotall = not negate
-                elif c == "-":
-                    if negate:
-                        raise _GoSyntaxError("invalid or unsupported Perl syntax")
-                    negate = True
-                    seen = False
-                elif c == ":":
-                    if negate and not seen:
-                        raise _GoSyntaxError("invalid or unsupported Perl syntax")
-                    body, closed, valid = self.alternation(new, depth + 1)
-                    if not closed:
-                        raise _GoSyntaxError("missing )")
-                    return f"(?:{body})", valid
-                elif c == ")":
-                    if negate and not seen:
-                        raise _GoSyntaxError("invalid or unsupported Perl syntax")
-                    flags.fold, flags.multiline, flags.dotall = (
-                        new.fold,
-                        new.multiline,
-                        new.dotall,
-                    )
-                    return None
-                else:
-                    raise _GoSyntaxError("invalid or unsupported Perl syntax")
+        if self.peek() != "?":
+            return self.group_body(flags, depth)
+        if self.peek(1) == "P" and self.peek(2) == "<" or self.peek(1) == "<":
+            self.capture_name()
+            return self.group_body(flags, depth)
+        self.take()
+        new = _Flags(flags.fold, flags.multiline, flags.dotall)
+        negate = False
+        seen = False
+        while True:
+            c = self.take() if not self.eof() else ""
+            if c in ("i", "m", "s", "U"):
+                seen = True
+                if c != "U":
+                    setattr(new, _FLAG_NAMES[c], not negate)
+                continue
+            if c not in ("-", ":", ")") or negate and (c == "-" or not seen):
+                raise _GoSyntaxError("invalid or unsupported Perl syntax")
+            if c == "-":
+                negate = True
+                seen = False
+            elif c == ":":
+                return self.group_body(new, depth)
+            else:
+                flags.fold, flags.multiline, flags.dotall = (
+                    new.fold,
+                    new.multiline,
+                    new.dotall,
+                )
+                return None
+
+    def capture_name(self) -> None:
+        self.pos += 3 if self.peek(1) == "P" else 2
+        end = self.src.find(">", self.pos)
+        name = self.src[self.pos : max(end, 0)]
+        if not name or not all(
+            ch == "_" or ch.isascii() and ch.isalnum() for ch in name
+        ):
+            raise _GoSyntaxError("invalid named capture")
+        if name in self.names:
+            raise _GoSyntaxError("duplicate capture group name")
+        self.names.add(name)
+        self.pos = end + 1
+
+    def group_body(
+        self, flags: _Flags, depth: int
+    ) -> tuple[str, Callable[[int], bool]]:
         body, closed, valid = self.alternation(flags, depth + 1)
         if not closed:
             raise _GoSyntaxError("missing )")
@@ -457,18 +416,9 @@ class _Parser:
         if self.eof():
             raise _GoSyntaxError("trailing backslash at end of expression")
         c = self.peek()
-        if c == "A":
+        if c in _ASSERTIONS:
             self.take()
-            return r"\A"
-        if c == "z":
-            self.take()
-            return r"\z"
-        if c == "b":
-            self.take()
-            return r"(?-u:\b)"
-        if c == "B":
-            self.take()
-            return r"(?-u:\B)"
+            return _ASSERTIONS[c]
         perl = self.perl_class(flags)
         if perl is not None:
             return _class(perl)
@@ -503,33 +453,28 @@ class _Parser:
                     break
             return value
         if c == "x":
-            if self.peek() == "{":
-                end = self.src.find("}", self.pos)
-                digits = self.src[self.pos + 1 : end] if end >= 0 else ""
-                if (
-                    end < 0
-                    or not digits
-                    or not all(d in "0123456789abcdefABCDEF" for d in digits)
-                ):
-                    raise _GoSyntaxError("invalid escape sequence")
-                value = int(digits, 16)
-                if value > MAX_RUNE:
-                    raise _GoSyntaxError("invalid escape sequence")
-                self.pos = end + 1
-                return value
-            digits = self.src[self.pos : self.pos + 2]
-            if len(digits) != 2 or not all(
-                d in "0123456789abcdefABCDEF" for d in digits
-            ):
-                raise _GoSyntaxError("invalid escape sequence")
-            self.pos += 2
-            return int(digits, 16)
+            return self.hex_escape()
         simple = {"a": 7, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11}
         if c in simple:
             return simple[c]
         if ord(c) < 128 and not c.isalnum():
             return ord(c)
         raise _GoSyntaxError("invalid escape sequence")
+
+    def hex_escape(self) -> int:
+        braced = self.peek() == "{"
+        end = self.src.find("}", self.pos) if braced else self.pos + 2
+        digits = self.src[self.pos + braced : max(end, 0)]
+        if (
+            not digits
+            or len(digits) != 2
+            and not braced
+            or not all(d in "0123456789abcdefABCDEF" for d in digits)
+            or int(digits, 16) > MAX_RUNE
+        ):
+            raise _GoSyntaxError("invalid escape sequence")
+        self.pos = end + braced
+        return int(digits, 16)
 
     def bracket(self, flags: _Flags) -> Ranges:
         negated = False
@@ -546,20 +491,10 @@ class _Parser:
                 self.take()
                 break
             first = False
-            if c == "[" and self.peek(1) == ":":
-                end = self.src.find(":]", self.pos + 2)
-                if end >= 0:
-                    name = self.src[self.pos + 2 : end]
-                    neg = name.startswith("^")
-                    key = name[1:] if neg else name
-                    if key not in _POSIX:
-                        raise _GoSyntaxError("invalid character class range")
-                    self.pos = end + 2
-                    posix = _normalise(list(_POSIX[key]))
-                    if flags.fold:
-                        posix = _fold(posix, self.pattern)
-                    ranges.extend(_negate(posix) if neg else posix)
-                    continue
+            posix = self.posix_class(flags) if c == "[" else None
+            if posix is not None:
+                ranges.extend(posix)
+                continue
             if c == "\\":
                 self.take()
                 if self.eof():
@@ -576,25 +511,43 @@ class _Parser:
                 lo = self.escape_char()
             else:
                 lo = ord(self.take())
-            hi = lo
-            if self.peek() == "-" and self.peek(1) not in ("]", ""):
-                self.take()
-                if self.peek() == "\\":
-                    self.take()
-                    if self.eof():
-                        raise _GoSyntaxError("missing closing ]")
-                    if self.peek().lower() in "dswp":
-                        raise _GoSyntaxError("invalid character class range")
-                    hi = self.escape_char()
-                else:
-                    hi = ord(self.take())
-                if hi < lo:
-                    raise _GoSyntaxError("invalid character class range")
-            ranges.append((lo, hi))
+            ranges.append((lo, self.range_end(lo)))
         result = _normalise(ranges)
         if flags.fold:
             result = _fold(result, self.pattern)
         return _negate(result) if negated else result
+
+    def posix_class(self, flags: _Flags) -> Ranges | None:
+        end = self.src.find(":]", self.pos + 2)
+        if self.peek(1) != ":" or end < 0:
+            return None
+        name = self.src[self.pos + 2 : end]
+        neg = name.startswith("^")
+        key = name[1:] if neg else name
+        if key not in _POSIX:
+            raise _GoSyntaxError("invalid character class range")
+        self.pos = end + 2
+        posix = _normalise(list(_POSIX[key]))
+        if flags.fold:
+            posix = _fold(posix, self.pattern)
+        return _negate(posix) if neg else posix
+
+    def range_end(self, lo: int) -> int:
+        if self.peek() != "-" or self.peek(1) in ("]", ""):
+            return lo
+        self.take()
+        if self.peek() == "\\":
+            self.take()
+            if self.eof():
+                raise _GoSyntaxError("missing closing ]")
+            if self.peek().lower() in "dswp":
+                raise _GoSyntaxError("invalid character class range")
+            hi = self.escape_char()
+        else:
+            hi = ord(self.take())
+        if hi < lo:
+            raise _GoSyntaxError("invalid character class range")
+        return hi
 
 
 def translate_regex(pattern: str) -> str | None:
