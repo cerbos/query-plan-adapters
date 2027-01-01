@@ -23,20 +23,8 @@ module Cerbos
         # `left + right` over lists. Two constant lists concatenate here; a ternary's arms each
         # take the other operand; an association part is held as a {Values::ConcatenatedList}.
         def concatenate(left, right)
-          if left.is_a?(Values::ConditionalValue)
-            return Values::ConditionalValue.new(
-              condition: left.condition,
-              then_value: concatenate(left.then_value, right),
-              else_value: concatenate(left.else_value, right)
-            )
-          end
-          if right.is_a?(Values::ConditionalValue)
-            return Values::ConditionalValue.new(
-              condition: right.condition,
-              then_value: concatenate(left, right.then_value),
-              else_value: concatenate(left, right.else_value)
-            )
-          end
+          arms = over_arms(left, right) { |arm_left, arm_right| concatenate(arm_left, arm_right) }
+          return held_ternary(*arms) if arms
           return left + right if left.is_a?(Array) && right.is_a?(Array)
 
           parts = [left, right].flat_map { |part|

@@ -22,6 +22,10 @@ module Cerbos
             return deferred_arithmetic(operator, left, right)
           end
 
+          scalar_arithmetic(operator, left, right)
+        end
+
+        def scalar_arithmetic(operator, left, right)
           # A division that can give a value which is not finite stays as branches until a
           # comparison calculates it. More arithmetic on those branches has no SQL equivalent,
           # so the adapter raises instead of making an incorrect filter.
@@ -29,44 +33,46 @@ module Cerbos
           return cel_type_error if arithmetic_type_error?(operator, left, right)
           return cel_type_error if int_beside_non_int?(operator, left, right)
 
-          # CEL uses `+` for strings and for numbers. SQL does not. On SQLite and MySQL,
-          # `'a' + 'b'` is an addition of numbers, and it changes both sides into 0. Thus string
-          # operands need the concatenation operation of the dialect.
-          if operator == "add" && (string_valued?(left) || string_valued?(right))
-            return left + right if left.is_a?(::String) && right.is_a?(::String)
+          return add_strings(left, right) if operator == "add" && (string_valued?(left) || string_valued?(right))
 
-            return record_cel_type(dialect.concat(left, right), :string)
-          end
-
-          if operator == "mod" && !(cel_int?(left) && cel_int?(right))
-            # `%` exists for ints only. An operand CEL certainly holds as something else — every
-            # attribute number is a double — makes it an error on every row.
-            return cel_type_error if certainly_non_int?(left) || certainly_non_int?(right)
-
-            raise UnsupportedOperatorError,
-              "% has no double overload in CEL, and every number in a request attribute is a " \
-              "double, so % over an attribute that has not gone through int() is an error that " \
-              "denies the row. SQL computes a remainder instead. Wrap the operands in int()."
-          end
-
-          if left.is_a?(Numeric) && right.is_a?(Numeric)
-            return left.public_send(ARITHMETIC.fetch(operator), right)
-          end
-
-          if cel_int?(left) && cel_int?(right)
-            # CEL's `%` by zero is an error, which denies the row under either polarity.
-            # PostgreSQL raises instead, failing the whole query; NULLIF makes it UNKNOWN, as
-            # SQLite and MySQL already make it.
-            left, right = int_operand(left), int_operand(right)
-            right = SqlSupport.function("NULLIF", [right, 0]) if operator == "mod" && (!right.is_a?(Numeric) || right.zero?)
-            return record_cel_type(int_overflow_guarded(operator, left, right), :int)
-          end
+          ints = cel_int?(left) && cel_int?(right)
+          return modulo_of_non_ints(left, right) if operator == "mod" && !ints
+          return left.public_send(ARITHMETIC.fetch(operator), right) if left.is_a?(Numeric) && right.is_a?(Numeric)
+          return int_arithmetic(operator, int_operand(left), int_operand(right)) if ints
 
           # CEL holds every attribute number as a double. PostgreSQL and MySQL would compute an
           # integer or decimal column with a literal like 0.1 in exact decimal, so
           # `aNumber * 0.1 == 0.3` would hold for 3 where CEL computes 0.30000000000000004.
           left, right = [left, right].map { |operand| exact_numeric_column?(operand) ? as_double(operand) : operand }
           record_cel_type(SqlSupport.infix(ARITHMETIC.fetch(operator), left, right), :double)
+        end
+
+        # CEL uses `+` for strings and for numbers. SQL does not. On SQLite and MySQL,
+        # `'a' + 'b'` is an addition of numbers, and it changes both sides into 0. Thus string
+        # operands need the concatenation operation of the dialect.
+        def add_strings(left, right)
+          return left + right if left.is_a?(::String) && right.is_a?(::String)
+
+          record_cel_type(dialect.concat(left, right), :string)
+        end
+
+        # `%` exists for ints only. An operand CEL certainly holds as something else — every
+        # attribute number is a double — makes it an error on every row.
+        def modulo_of_non_ints(left, right)
+          return cel_type_error if certainly_non_int?(left) || certainly_non_int?(right)
+
+          raise UnsupportedOperatorError,
+            "% has no double overload in CEL, and every number in a request attribute is a " \
+            "double, so % over an attribute that has not gone through int() is an error that " \
+            "denies the row. SQL computes a remainder instead. Wrap the operands in int()."
+        end
+
+        # CEL's `%` by zero is an error, which denies the row under either polarity. PostgreSQL
+        # raises instead, failing the whole query; NULLIF makes it UNKNOWN, as SQLite and MySQL
+        # already make it.
+        def int_arithmetic(operator, left, right)
+          right = SqlSupport.function("NULLIF", [right, 0]) if operator == "mod" && (!right.is_a?(Numeric) || right.zero?)
+          record_cel_type(int_overflow_guarded(operator, left, right), :int)
         end
 
         # `+`, `-` or `*` over a division that may be NaN or an Infinity. CEL carries the non-finite
@@ -82,20 +88,8 @@ module Cerbos
             raise UnsupportedOperatorError,
               "#{operator} of two values that may each be NaN or Infinity is not translated"
           end
-          if left.is_a?(Values::ConditionalValue)
-            return Values::ConditionalValue.new(
-              condition: left.condition,
-              then_value: arithmetic(operator, left.then_value, right),
-              else_value: arithmetic(operator, left.else_value, right)
-            )
-          end
-          if right.is_a?(Values::ConditionalValue)
-            return Values::ConditionalValue.new(
-              condition: right.condition,
-              then_value: arithmetic(operator, left, right.then_value),
-              else_value: arithmetic(operator, left, right.else_value)
-            )
-          end
+          arms = over_arms(left, right) { |arm_left, arm_right| arithmetic(operator, arm_left, arm_right) }
+          return held_ternary(*arms) if arms
 
           constant, other = left.is_a?(Values::IEEEConstant) ? [left, right] : [right, left]
           other_value = other.is_a?(Values::IEEEConstant) ? other.value : other
@@ -108,7 +102,7 @@ module Cerbos
             # `other = other` is TRUE wherever the column holds a number and UNKNOWN where it is
             # NULL, so the CASE the comparison builds is NaN or NULL, never the unreachable arm.
             present = SqlSupport.comparison("eq", other, other)
-            return Values::ConditionalValue.new(condition: present, then_value: constant, else_value: constant)
+            return held_ternary(present, constant, constant)
           end
 
           raise UnsupportedOperatorError,

@@ -146,58 +146,14 @@ module Cerbos
 
         def scalar_membership(needle, values)
           members = values.is_a?(Array) ? values : [values]
-          if members.empty?
-            return false unless SqlSupport.sql_node?(needle) && !explicit_null?(needle)
-
-            # A missing attribute is an error even against an empty list.
-            return unknown_if_any([SqlSupport.is_null(needle)], false)
-          end
-
           # A list or map element never equals a scalar column, so it cannot match. A constant
           # needle is folded against it like any other element, below.
-          if SqlSupport.sql_node?(needle) && members.any? { |member| composite?(member) }
-            members = members.reject { |member| composite?(member) }
-            if members.empty?
-              return false if explicit_null?(needle)
-
-              # A missing attribute is still an error.
-              return unknown_if_any([SqlSupport.is_null(needle)], false)
-            end
-          end
-
+          members = members.reject { |member| composite?(member) } if SqlSupport.sql_node?(needle)
+          return no_member(needle) if members.empty?
           # The usual shape: a column against a list of constants. An IN clause reads better than
           # a chain of equality tests.
           if SqlSupport.sql_node?(needle) && members.none? { |member| SqlSupport.sql_node?(member) }
-            # `R.attr.aNumber in ["5", 2]` is false for the string in CEL, whose equality is
-            # heterogeneous. Inside IN, SQLite's NUMERIC affinity reads '5' as the number 5, so
-            # the adapter drops each constant the column's kind can never equal, as it does for
-            # the member column of an association (#505).
-            kind = scalar_kind(needle)
-            members = members.reject { |member| cross_type_literal?(member, kind) }
-            if members.empty?
-              return false if explicit_null?(needle)
-
-              # A missing attribute is still an error, so `!(x in ["5"])` must not grant it.
-              return unknown_if_any([SqlSupport.is_null(needle)], false)
-            end
-
-            present = members.compact
-
-            predicates = []
-            unless present.empty?
-              predicates << SqlSupport.in_list(needle, present)
-            end
-            return SqlSupport.or_node(predicates) if present.length == members.length
-            # A computed needle is never null in CEL; NULL is its error, which errors the whole
-            # membership. See {Comparisons#computed_node?}.
-            if computed_node?(needle)
-              return unknown_if_any([SqlSupport.is_null(needle)], SqlSupport.or_node(predicates))
-            end
-
-            # A null element makes the membership test true for an attribute that is null. The
-            # attribute must be null and not only missing.
-            predicates << SqlSupport.comparison("eq", needle, nil)
-            return SqlSupport.or_node(predicates)
+            return constant_list_membership(needle, members)
           end
 
           # A list that holds a column, or a needle that is a constant, needs one comparison for
@@ -218,6 +174,35 @@ module Cerbos
           # under `not` too.
           missing = columns.reject { |column| null_convention(column) == :explicit }
           unknown_if_any(missing.uniq.map { |column| SqlSupport.is_null(column) }, result)
+        end
+
+        # Membership in a list no element of which can match: FALSE, except that a missing
+        # attribute is an error even against an empty list, so `!(x in ["5"])` must not grant it.
+        def no_member(needle)
+          return false unless SqlSupport.sql_node?(needle) && !explicit_null?(needle)
+
+          unknown_if_any([SqlSupport.is_null(needle)], false)
+        end
+
+        # `R.attr.aNumber in ["5", 2]` is false for the string in CEL, whose equality is
+        # heterogeneous. Inside IN, SQLite's NUMERIC affinity reads '5' as the number 5, so the
+        # adapter drops each constant the column's kind can never equal, as it does for the
+        # member column of an association (#505).
+        def constant_list_membership(needle, members)
+          kind = scalar_kind(needle)
+          members = members.reject { |member| cross_type_literal?(member, kind) }
+          return no_member(needle) if members.empty?
+
+          present = members.compact
+          predicates = present.empty? ? [] : [SqlSupport.in_list(needle, present)]
+          return SqlSupport.or_node(predicates) if present.length == members.length
+          # A computed needle is never null in CEL; NULL is its error, which errors the whole
+          # membership. See {Comparisons#computed_node?}.
+          return unknown_if_any([SqlSupport.is_null(needle)], SqlSupport.or_node(predicates)) if computed_node?(needle)
+
+          # A null element makes the membership test true for an attribute that is null. The
+          # attribute must be null and not only missing.
+          SqlSupport.or_node(predicates << SqlSupport.comparison("eq", needle, nil))
         end
 
         # CEL equality for one element of a membership test. A NULL column under `:explicit` is a

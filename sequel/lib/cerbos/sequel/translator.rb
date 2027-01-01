@@ -457,55 +457,46 @@ module Cerbos
         end
 
         condition = predicate(operands[0], environment)
-        then_value = positioned_arm(evaluate(operands[1], environment))
-        else_value = positioned_arm(evaluate(operands[2], environment))
-
-        reject_double_text("if", then_value)
-        reject_double_text("if", else_value)
+        arms = operands[1..].map { |operand| positioned_arm(evaluate(operand, environment)) }
+        arms.each { |arm| reject_double_text("if", arm) }
         # A map or collection arm has no SQL value for the CASE to hold. A list arm is held
         # below, for `in`, `==` and `+` to take each arm.
-        if [then_value, else_value].any? { |value| value.is_a?(Hash) || collection?(value) }
+        if arms.any? { |value| value.is_a?(Hash) || collection?(value) }
           raise UnsupportedOperatorError, "A ternary with a map or collection arm is not translated"
         end
         return cel_type_error if cel_error?(condition)
-        # The CASE would hide the error from {#apply}: `(c ? size(aNumber) : 1) in [2, null]`
-        # would test the CASE with IS NULL, TRUE wherever `c` picks the error arm. So the
-        # ternary is held for each consumer to take arm by arm, where the error arm is UNKNOWN.
-        if [then_value, else_value].any? { |value| cel_error?(value) }
-          return Values::ConditionalValue.new(condition: condition, then_value: then_value, else_value: else_value)
-        end
+        return held_ternary(condition, *arms) if held_arms?(arms)
 
-        # An arm with a value that is not finite must not go to the database. Thus the
-        # translator keeps the ternary, and the comparison around it calculates each branch. So
-        # must a string arm beside a number arm: CEL compares the operand with one branch and
-        # errors on the other, per row, where one CASE would compare both through a single
-        # coercion. And so must a list arm, which SQL has no value for: `in`, `==` and `+` take
-        # each arm.
-        arm_kinds = [scalar_kind(then_value), scalar_kind(else_value)]
-        mixed_arms = arm_kinds.uniq.length == 2 && arm_kinds.all? { |kind| %i[string number].include?(kind) }
-        list_arms = then_value.is_a?(Array) || else_value.is_a?(Array)
-        # So must an int arm beside one that is not: arithmetic over the ternary is a CEL error
-        # only on the rows that select the arm of the other type.
-        int_arms = [then_value, else_value].any? { |value| cel_type(value) == :int } &&
-          ![then_value, else_value].all? { |value| cel_int?(value) }
-        if deferred_value?(then_value) || deferred_value?(else_value) || mixed_arms || list_arms || int_arms
-          return Values::ConditionalValue.new(
-            condition: condition, then_value: then_value, else_value: else_value
-          )
-        end
-
-        if branch_cel_type(then_value, else_value) == :int
-          then_value = int_constant(then_value)
-          else_value = int_constant(else_value)
-        end
-        result = branches(condition, then_value, else_value)
-        return record_boolean(result) if boolean_arm?(then_value) || boolean_arm?(else_value)
+        type = branch_cel_type(*arms)
+        arms = arms.map { |arm| int_constant(arm) } if type == :int
+        result = branches(condition, *arms)
+        return record_boolean(result) if arms.any? { |arm| boolean_arm?(arm) }
 
         # Arms of one kind that fix no finer CEL type still give the CASE that kind, so an
         # ordering against an operand of another type is answered as one (see
         # {Comparisons#scalar_kind}).
-        shared_kind = arm_kinds.first if arm_kinds.uniq.length == 1 && %i[string number].include?(arm_kinds.first)
-        record_cel_type(result, branch_cel_type(then_value, else_value) || shared_kind)
+        kinds = arms.map { |arm| scalar_kind(arm) }.uniq
+        shared_kind = kinds.first if kinds.length == 1 && %i[string number].include?(kinds.first)
+        record_cel_type(result, type || shared_kind)
+      end
+
+      # True when the arms cannot share one CASE, so the ternary is held for each consumer to
+      # take arm by arm:
+      #
+      # - An error arm, which the CASE would hide from {#apply}:
+      #   `(c ? size(aNumber) : 1) in [2, null]` would test the CASE with IS NULL, TRUE wherever
+      #   `c` picks the error arm.
+      # - An arm that may not be finite, which must not go to the database.
+      # - A string arm beside a number arm: CEL compares the operand with one branch and errors
+      #   on the other, per row, where one CASE would compare both through a single coercion.
+      # - A list arm, which SQL has no value for.
+      # - An int arm beside one that is not: arithmetic over the ternary is a CEL error only on
+      #   the rows that select the arm of the other type.
+      def held_arms?(arms)
+        kinds = arms.map { |arm| scalar_kind(arm) }
+        arms.any? { |arm| cel_error?(arm) || deferred_value?(arm) || arm.is_a?(Array) } ||
+          (kinds.uniq.length == 2 && kinds.all? { |kind| %i[string number].include?(kind) }) ||
+          (arms.any? { |arm| cel_type(arm) == :int } && !arms.all? { |arm| cel_int?(arm) })
       end
 
       def boolean_arm?(value)
@@ -542,6 +533,20 @@ module Cerbos
         return false unless value.is_a?(Numeric) && value.finite? && value == value.truncate
 
         value.to_i.to_s != cel_double_spelling(value.to_f)
+      end
+
+      # Moves an operation over a held ternary, the left one first, into its arms. Gives the
+      # condition and the two results, or nil when neither operand is a held ternary.
+      def over_arms(left, right)
+        held = [left, right].find { |value| value.is_a?(Values::ConditionalValue) }
+        return unless held
+
+        on_left = held.equal?(left)
+        [held.condition, *[held.then_value, held.else_value].map { |arm| on_left ? yield(arm, right) : yield(left, arm) }]
+      end
+
+      def held_ternary(condition, then_value, else_value)
+        Values::ConditionalValue.new(condition: condition, then_value: then_value, else_value: else_value)
       end
 
       # +CASE WHEN c THEN a WHEN NOT c THEN b END+, with no ELSE clause, so an UNKNOWN
