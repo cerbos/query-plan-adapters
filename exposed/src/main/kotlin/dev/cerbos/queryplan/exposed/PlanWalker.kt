@@ -69,18 +69,22 @@ internal class PlanWalker(private val translation: Translation) {
             "has" -> translation.presence.translate(operands, scope)
             "overlaps", "ancestorOf", "descendentOf" -> translation.hierarchy.translate(operator, operands, scope)
             "matches" -> matches(operands, scope)
-            else -> matchesComparedWithBoolean(operator, operands, scope)
-                ?: conditionComparedWithBoolean(operator, operands, scope)
-                ?: textOfConditionCompared(operator, operands, scope)
-                ?: (
-                    PlanRewrites.intersectionEmptiness(operator, operands)
-                        ?: PlanRewrites.differenceEmptiness(operator, operands, scope)
-                    )?.let { traverse(it, scope) }
-                ?: mapLiteralLookup(operator, operands, scope)
-                ?: comparedWithCondition(operator, operands, scope)
-                ?: translation.comparisons.translate(operator, operands, scope)
+            else -> comparison(operator, operands, scope)
         }
     }
+
+    /** A comparison, after the shapes that rewrite into others. */
+    private fun comparison(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean> =
+        matchesComparedWithBoolean(operator, operands, scope)
+            ?: conditionComparedWithBoolean(operator, operands, scope)
+            ?: textOfConditionCompared(operator, operands, scope)
+            ?: (
+                PlanRewrites.intersectionEmptiness(operator, operands)
+                    ?: PlanRewrites.differenceEmptiness(operator, operands, scope)
+                )?.let { traverse(it, scope) }
+            ?: mapLiteralLookup(operator, operands, scope)
+            ?: comparedWithCondition(operator, operands, scope)
+            ?: translation.comparisons.translate(operator, operands, scope)
 
     /**
      * `in`, after the shapes that rewrite into others: a ternary operand (substituted in place),
@@ -130,17 +134,19 @@ internal class PlanWalker(private val translation: Translation) {
         val terms = haystack.mapNotNull { element ->
             when {
                 element == null -> null
-                boolean -> when (element) {
-                    true -> needle
-                    false -> PlanRewrites.expression("not", needle)
-                    else -> null
-                }
+                boolean -> booleanTerm(needle, element)
                 (operator == "size" || arithmetic) && element !is Number -> null
                 else -> PlanRewrites.expression("eq", needle, PlanRewrites.constant(PlanValues.toValue(element) ?: return null))
             }
         }.distinct()
         if (terms.isEmpty()) return null
         return if (terms.size == 1) terms[0] else PlanRewrites.expression("or", *terms.toTypedArray())
+    }
+
+    private fun booleanTerm(condition: Operand, element: Any): Operand? = when (element) {
+        true -> condition
+        false -> PlanRewrites.expression("not", condition)
+        else -> null
     }
 
     /**

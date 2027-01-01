@@ -264,9 +264,15 @@ internal class ComparisonTranslator(private val translation: Translation) {
             return fieldToFieldComparison(operator, left.variable, right.variable, scope)
         }
 
-        // The ordinary scalar leaf: one mapped column against one plan constant. Order-insensitive
-        // on purpose — receiver-sensitive operators are never normalised, so a null receiver
-        // arrives value-first and must still reach the null-constant message.
+        return plainLeaf(operator, left, right, scope) ?: throw leafOperandError(operator, operands)
+    }
+
+    /**
+     * The ordinary scalar leaf: one mapped column against one plan constant. Order-insensitive on
+     * purpose — receiver-sensitive operators are never normalised, so a null receiver arrives
+     * value-first and must still reach the null-constant message.
+     */
+    private fun plainLeaf(operator: String, left: Resolved, right: Resolved, scope: Scope): Op<Boolean>? {
         val field = (left as? Resolved.Field) ?: (right as? Resolved.Field)
         val constant = (left as? Resolved.Constant) ?: (right as? Resolved.Constant)
         if (field != null && constant != null) {
@@ -277,12 +283,8 @@ internal class ComparisonTranslator(private val translation: Translation) {
                 intCastComparison(fieldFirst, cast.variable, bound.value(), scope)
             }?.let { return it }
         }
-        val built = (left as? Resolved.BuiltConstant) ?: (right as? Resolved.BuiltConstant)
-        if (field != null && built != null) {
-            return leafFieldValue(operator, field, built.value, scope)
-        }
-
-        throw leafOperandError(operator, operands)
+        val built = (left as? Resolved.BuiltConstant) ?: (right as? Resolved.BuiltConstant) ?: return null
+        return field?.let { leafFieldValue(operator, it, built.value, scope) }
     }
 
     /**
@@ -339,6 +341,22 @@ internal class ComparisonTranslator(private val translation: Translation) {
         paired<Resolved.UpperAsciiField, Resolved.Constant>(operator, left, right) { fieldFirst, field, constant ->
             upperAsciiComparison(fieldFirst, field, constant.value(), scope)
         }?.let { return it }
+        foldedComparison(operator, left, right, operands, scope)?.let { return it }
+        printedIntComparison(operator, operands, scope)?.let { return it }
+        intChainComparison(operator, operands, scope)?.let { return it }
+        remainderComparison(operator, operands, scope)?.let { return it }
+        if (!isArithmeticRooted(left) && !isArithmeticRooted(right)) return null
+        return arithmeticComparison(operator, left, right, operands, scope)
+    }
+
+    /** A `string()` cast, or an `add` that folds to a constant or solves exactly; `null` otherwise. */
+    private fun foldedComparison(
+        operator: String,
+        left: Resolved,
+        right: Resolved,
+        operands: List<Operand>,
+        scope: Scope,
+    ): Op<Boolean>? {
         if (left is Resolved.TextCast || right is Resolved.TextCast) {
             // string() has no overload for a list or a map: an error on every row.
             val casts = listOf(left, right).filterIsInstance<Resolved.TextCast>()
@@ -362,10 +380,16 @@ internal class ComparisonTranslator(private val translation: Translation) {
         ) {
             return solveAddComparison(operator, left, right, scope)
         }
-        printedIntComparison(operator, operands, scope)?.let { return it }
-        intChainComparison(operator, operands, scope)?.let { return it }
-        remainderComparison(operator, operands, scope)?.let { return it }
-        if (!isArithmeticRooted(left) && !isArithmeticRooted(right)) return null
+        return null
+    }
+
+    private fun arithmeticComparison(
+        operator: String,
+        left: Resolved,
+        right: Resolved,
+        operands: List<Operand>,
+        scope: Scope,
+    ): Op<Boolean> {
         // CEL overloads `+` on strings, so an add-rooted operand is only arithmetic once the
         // mapped column types say it is not a concatenation.
         if (operands.any { ConcatTranslator.isConcatenation(it, scope) }) {
