@@ -129,7 +129,7 @@ module Cerbos
           needle_guard(needle, result)
         end
 
-        # `value in relation.map(x, projection)`: {#has_intersection} with a one-element list.
+        # `value in relation.map(x, projection)`: {#intersects_list} with a one-element list.
         def mapped_membership(needle, mapped)
           unless ArelSupport.arel_node?(mapped.projection)
             raise UnsupportedOperatorError,
@@ -137,61 +137,21 @@ module Cerbos
               "projection to a scalar value is translated"
           end
 
-          needle_guard(needle, has_intersection(mapped, [needle]))
+          needle_guard(needle, intersects_list(mapped, [needle]))
         end
 
         def scalar_membership(needle, values)
           members = values.is_a?(Array) ? values : [values]
-          if members.empty?
-            return false if !ArelSupport.arel_node?(needle) || explicit_null?(needle)
+          # A ternary's empty arm reaches here unfolded.
+          return no_member(needle) if members.empty?
 
-            # A ternary's empty arm reaches here unfolded, and a missing needle is still an error.
-            return unknown_if_any([ArelSupport.is_null(needle)], false)
-          end
-
-          # A list or map element never equals a scalar column, so it cannot match. A constant
-          # needle is folded against it like any other element, below.
-          if ArelSupport.arel_node?(needle) && members.any? { |member| composite?(member) }
+          if ArelSupport.arel_node?(needle)
+            # A list or map element never equals a scalar column, so it cannot match. A constant
+            # needle is folded against it like any other element, below.
             members = members.reject { |member| composite?(member) }
-            if members.empty?
-              return false if explicit_null?(needle)
-
-              # A missing attribute is still an error.
-              return unknown_if_any([ArelSupport.is_null(needle)], false)
-            end
-          end
-
-          # Common case: a column against constants, as an IN clause.
-          if ArelSupport.arel_node?(needle) && members.none? { |member| ArelSupport.arel_node?(member) }
-            # Drop constants of another type: `aNumber in ["5"]` is false in CEL, but SQLite
-            # reads '5' as 5 inside IN.
-            kind = scalar_kind(needle)
-            members = members.reject { |member| cross_type_literal?(member, kind) || (dialect.postgres? && nul_string?(member)) }
-            if members.empty?
-              return false if explicit_null?(needle)
-
-              # A missing attribute is still an error, so `!(x in ["5"])` must not grant it.
-              return unknown_if_any([ArelSupport.is_null(needle)], false)
-            end
-
-            present = members.compact
-
-            predicates = []
-            unless present.empty?
-              predicates << ArelSupport.indexable(Arel::Nodes::In.new(
-                ArelSupport.operand(needle), present.map { |value| ArelSupport.quote(value) }
-              ))
-            end
-            return ArelSupport.or_node(predicates) if present.length == members.length
-            # A computed needle is never null in CEL; NULL is its error, which errors the whole
-            # membership. See {Comparisons#computed_node?}.
-            if computed_node?(needle)
-              return unknown_if_any([ArelSupport.is_null(needle)], ArelSupport.or_node(predicates))
-            end
-
-            # A null element matches a null attribute (a null value, not a missing one).
-            predicates << ArelSupport.comparison("eq", needle, nil)
-            return ArelSupport.or_node(predicates)
+            return no_member(needle) if members.empty?
+            # Common case: a column against constants, as an IN clause.
+            return constant_membership(needle, members) if members.none? { |member| ArelSupport.arel_node?(member) }
           end
 
           # A column in the list, or a constant needle: one comparison per element, each as `==`
@@ -203,6 +163,38 @@ module Cerbos
           # anywhere errors the whole membership, whatever the other elements say. Under `not` too.
           missing = columns.reject { |column| null_convention(column) == :explicit }
           unknown_if_any(missing.uniq.map { |column| ArelSupport.is_null(column) }, result)
+        end
+
+        # No element can match. A missing attribute is still an error, so `!(x in ["5"])` must
+        # not grant it.
+        def no_member(needle)
+          return false if !ArelSupport.arel_node?(needle) || explicit_null?(needle)
+
+          unknown_if_any([ArelSupport.is_null(needle)], false)
+        end
+
+        # A column against constants.
+        def constant_membership(needle, members)
+          # Drop constants of another type: `aNumber in ["5"]` is false in CEL, but SQLite
+          # reads '5' as 5 inside IN.
+          kind = scalar_kind(needle)
+          members = members.reject { |member| cross_type_literal?(member, kind) || (dialect.postgres? && nul_string?(member)) }
+          return no_member(needle) if members.empty?
+
+          present = members.compact
+          predicates = []
+          unless present.empty?
+            predicates << ArelSupport.indexable(Arel::Nodes::In.new(
+              ArelSupport.operand(needle), present.map { |value| ArelSupport.quote(value) }
+            ))
+          end
+          return ArelSupport.or_node(predicates) if present.length == members.length
+          # A computed needle is never null in CEL; NULL is its error, which errors the whole
+          # membership. See {Comparisons#computed_node?}.
+          return unknown_if_any([ArelSupport.is_null(needle)], ArelSupport.or_node(predicates)) if computed_node?(needle)
+
+          # A null element matches a null attribute (a null value, not a missing one).
+          ArelSupport.or_node(predicates << ArelSupport.comparison("eq", needle, nil))
         end
 
         # CEL equality for one element. A NULL column under `:explicit` is a null value, so a
@@ -256,11 +248,23 @@ module Cerbos
             # column might hold an array the adapter cannot see, so it is refused.
             return cel_type_error if right.nil? || right.is_a?(Hash) || constant?(right)
 
-            raise UnsupportedOperatorError,
-              "hasIntersection is translated only against a list literal, got #{describe(right)}"
+            # Two relations: `hasAny`, member by member.
+            return set_function("hasIntersection", left, right)
           end
-          values = right
+          # So are two list literals.
+          return set_function("hasIntersection", left, right) if left.is_a?(Array)
+          # CEL builds the list before it compares, so a missing attribute in it is the error.
+          if left.is_a?(Values::Collection) || left.is_a?(Values::MappedCollection)
+            return unknown_if_any(missing_members(right), intersects_list(left, right))
+          end
+          # A scalar is CEL's no-overload error, whatever the list holds.
+          return cel_type_error if constant?(left) || scalar_column?(left)
 
+          raise UnmappedAttributeError, "hasIntersection needs a collection, got #{describe(left)}"
+        end
+
+        # A relation or a projection against a list literal.
+        def intersects_list(left, values)
           case left
           when Values::Collection
             # Nothing intersects an empty list, whatever the relation's members are.
@@ -284,12 +288,6 @@ module Cerbos
                 else_value: false
               )
             )
-          else
-            # A scalar is CEL's no-overload error, whatever the list holds.
-            return cel_type_error if constant?(left) || scalar_column?(left)
-
-            raise UnmappedAttributeError,
-              "hasIntersection needs a collection, got #{describe(left)}"
           end
         end
       end

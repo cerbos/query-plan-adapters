@@ -273,6 +273,16 @@ module Cerbos
             )
           when Values::SetOperation
             set_operation_size(target)
+          when Array
+            list_guard(target, target.length)
+          when Values::MappedCollection
+            # map() never ignores an element's error either.
+            list_guard(target, target.scope.count)
+          when Values::ConcatenatedList
+            sizes = target.parts.map { |part| part.is_a?(Array) ? part.length : part.scope.count }
+            target.parts.reduce(sizes.reduce { |sum, size| ArelSupport.infix("+", sum, size) }) { |sum, part| list_guard(part, sum) }
+          when Values::ConditionalValue
+            branches(target.condition, size(target.then_value), size(target.else_value))
           when ::String
             target.length
           else

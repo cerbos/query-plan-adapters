@@ -11,99 +11,98 @@ module Cerbos
 
         def compare(operator, left, right)
           return cel_type_error if cel_error?(left) || cel_error?(right)
-          if left.is_a?(Values::DoubleText) || right.is_a?(Values::DoubleText)
-            return compare_double_text(operator, left, right)
-          end
 
-          # A kept ternary: compare each arm, then rebuild the branches. The CASE has no ELSE,
-          # so an UNKNOWN condition stays UNKNOWN.
-          if left.is_a?(Values::ConditionalValue)
-            return branches(left.condition,
-              compare(operator, left.then_value, right), compare(operator, left.else_value, right))
+          operands = [left, right]
+          return compare_double_text(operator, left, right) if operands.any?(Values::DoubleText)
+          # A kept ternary: compare each arm, then rebuild the branches. The CASE has no ELSE, so
+          # an UNKNOWN condition stays UNKNOWN.
+          if operands.any?(Values::ConditionalValue)
+            return branches(*arm_by_arm(left, right) { |a, b| compare(operator, a, b) }.values)
           end
-          if right.is_a?(Values::ConditionalValue)
-            return branches(right.condition,
-              compare(operator, left, right.then_value), compare(operator, left, right.else_value))
-          end
+          return compare_nul_string(operator, left, right) if postgres_nul_comparison?(operator, operands)
 
-          if dialect.postgres? && %w[eq ne].include?(operator) && [left, right].any? { |value| nul_string?(value) } &&
-              [left, right].any? { |value| ArelSupport.arel_node?(value) }
-            # PostgreSQL text cannot hold a NUL, so no stored value equals the literal.
-            other = nul_string?(left) ? right : left
-            return operator == "ne" if explicit_null?(other)
+          refuse_inexact(operator, operands)
+          return compare_non_finite(operator, left, right) if operands.any?(Values::IEEEConstant)
+          return compare_temporal(operator, left, right) if operands.any? { |value| temporal_value?(value) }
+          return compare_set_operation(operator, left, right) if operands.any?(Values::SetOperation)
 
-            return unknown_if_any([ArelSupport.is_null(other)], operator == "ne")
-          end
-          if [left, right].any?(::String) && [left, right].any? { |value| bare_temporal_column?(value) }
+          whole = compare_whole_list(operator, left, right)
+          whole.nil? ? compare_scalars(operator, left, right) : whole
+        end
+
+        # A list compared whole, or nil where no operand is one this can compare.
+        def compare_whole_list(operator, left, right)
+          operands = [left, right]
+          return compare_list_with_scalar(operator, left, right) if list_against_scalar?(operands)
+          return unless %w[eq ne].include?(operator)
+
+          # `except(...) == []` and its `!=`: a list is empty exactly when its size is 0.
+          filtered = operands.find { |value| filtered_list?(value) }
+          return compare(operator, size(filtered), 0) if filtered && operands.include?([])
+
+          relation, literal = left.is_a?(Array) ? [right, left] : [left, right]
+          return unless literal.is_a?(Array)
+          return ordered_list_equality(operator, relation, literal) if ordered_list?(relation)
+
+          uniform_list_equality(operator, relation, literal) if uniform_list_comparison?(relation, literal)
+        end
+
+        # A relation or a map() projection beside a string, number, boolean or scalar column.
+        def list_against_scalar?(operands)
+          operands.one? { |value| value.is_a?(Values::Collection) || value.is_a?(Values::MappedCollection) } &&
+            operands.any? { |value| scalar_column?(value) || [::String, Numeric, true, false].any? { |type| type === value } }
+        end
+
+        # CEL never equates a list with a scalar, and has no ordering between them: `==` is
+        # false, `!=` is true and `<` is an error, each only where both operands exist.
+        def compare_list_with_scalar(operator, left, right)
+          return cel_type_error unless %w[eq ne].include?(operator)
+
+          list, scalar = collection?(left) ? [left, right] : [right, left]
+          list_guard(list, unknown_if_any(missing_members([scalar]), ArelSupport.to_predicate(operator == "ne")))
+        end
+
+        def postgres_nul_comparison?(operator, operands)
+          dialect.postgres? && %w[eq ne].include?(operator) && operands.any? { |value| nul_string?(value) } &&
+            operands.any? { |value| ArelSupport.arel_node?(value) }
+        end
+
+        # PostgreSQL text cannot hold a NUL, so no stored value equals the literal.
+        def compare_nul_string(operator, left, right)
+          other = nul_string?(left) ? right : left
+          return operator == "ne" if explicit_null?(other)
+
+          unknown_if_any([ArelSupport.is_null(other)], operator == "ne")
+        end
+
+        # The comparisons SQL would answer from a value CEL does not compare.
+        def refuse_inexact(operator, operands)
+          if operands.any?(::String) && operands.any? { |value| bare_temporal_column?(value) }
             raise UnsupportedOperatorError,
               "#{operator} between a temporal column read without timestamp() and a string: CEL " \
               "compares the RFC-3339 text the request carried, whose spelling the column does not keep"
           end
-          if [[left, right], [right, left]].any? { |int, other| cel_type(int) == :int && beyond_exact_int?(other) }
-            raise UnsupportedOperatorError,
-              "#{operator} of an int with #{[left, right].grep(Numeric).first}: the plan carries every " \
-              "number as a double, which cannot hold the int literal exactly from 2^53"
-          end
+          return unless operands.permutation.any? { |int, other| cel_type(int) == :int && beyond_exact_int?(other) }
 
-          if left.is_a?(Values::IEEEConstant) || right.is_a?(Values::IEEEConstant)
-            return compare_non_finite(operator, left, right)
-          end
+          raise UnsupportedOperatorError,
+            "#{operator} of an int with #{operands.grep(Numeric).first}: the plan carries every " \
+            "number as a double, which cannot hold the int literal exactly from 2^53"
+        end
 
-          return compare_temporal(operator, left, right) if temporal_value?(left) || temporal_value?(right)
-          if left.is_a?(Values::SetOperation) || right.is_a?(Values::SetOperation)
-            return compare_set_operation(operator, left, right)
-          end
-          # `except(...) == []` and its `!=`: a list is empty exactly when its size is 0.
-          if %w[eq ne].include?(operator) && [left, right].include?([]) && [left, right].any? { |value| filtered_list?(value) }
-            return compare(operator, size(filtered_list?(left) ? left : right), 0)
-          end
-
-          if %w[eq ne].include?(operator) && [left, right].any? { |value| ordered_list?(value) } &&
-              [left, right].any?(Array)
-            ordered, literal = ordered_list?(left) ? [left, right] : [right, left]
-            return ordered_list_equality(operator, ordered, literal)
-          end
-
-          reject_collection(operator, left)
-          reject_collection(operator, right)
+        def compare_scalars(operator, left, right)
+          operands = [left, right]
+          operands.each { |value| reject_collection(operator, value) }
           assert_timestamp_wrapped(left, right)
-          if [left, right].any? { |value| value.is_a?(::Time) && !Timestamps.bindable?(value) } &&
-              [left, right].any? { |value| timestamp_operand?(value) }
-            return compare_sub_microsecond(operator, left, right)
-          end
-          if [left, right].any? { |value| value.is_a?(Array) || value.is_a?(Hash) }
-            return compare_list_literal(operator, left, right)
-          end
-
-          # A timestamp against a value CEL does not hold as one: a bare temporal column is the
-          # RFC-3339 string the request carried. No ordering overload exists, so the comparison
-          # is an error; `==` across types is false. Comparing the column as an instant would
-          # grant the rows the error denies.
-          if left.is_a?(::Time) ^ right.is_a?(::Time)
-            other = left.is_a?(::Time) ? right : left
-            if not_a_timestamp?(other)
-              return heterogeneous_comparison(operator, left, right, explicit_null?(left), explicit_null?(right))
-            end
+          return compare_sub_microsecond(operator, left, right) if sub_microsecond_comparison?(operands)
+          return compare_list_literal(operator, left, right) if operands.any? { |value| composite?(value) }
+          if timestamp_against_another_type?(operands)
+            return heterogeneous_comparison(operator, left, right, explicit_null?(left), explicit_null?(right))
           end
 
           # Two constants: compute the result here instead of emitting constant SQL.
-          if constant?(left) && constant?(right)
-            return fold_comparison(operator, left, right)
-          end
-
-          if (left.nil? || right.nil?) && %w[eq ne].include?(operator)
-            operand = left.nil? ? right : left
-            # CEL never holds a computed value as null, so a NULL one is an error, not a null.
-            if computed_node?(operand)
-              return unknown_if_any([ArelSupport.is_null(operand)], operator == "ne")
-            end
-            # `= NULL` is never true in SQL. Put the null on the right so Arel emits IS [NOT] NULL.
-            return ArelSupport.comparison(operator, right, nil) if left.nil?
-          end
-
-          if different_scalar_types?(left, right)
-            return heterogeneous_comparison(operator, left, right, false, false)
-          end
+          return fold_comparison(operator, left, right) if constant?(left) && constant?(right)
+          return compare_null(operator, left.nil? ? right : left) if operands.any?(&:nil?) && %w[eq ne].include?(operator)
+          return heterogeneous_comparison(operator, left, right, false, false) if different_scalar_types?(left, right)
 
           # An int beside a whole literal: bound as the Integer CEL holds, since MySQL compares a
           # BIGINT with a double literal as doubles, where 2^53 + 1 equals 2^53.
@@ -112,7 +111,27 @@ module Cerbos
           ArelSupport.comparison(operator, left, right)
         end
 
-        TEMPORAL_COLUMN_TYPES = %i[datetime date time timestamp timestamptz].freeze
+        def sub_microsecond_comparison?(operands)
+          operands.any? { |value| value.is_a?(::Time) && !Timestamps.bindable?(value) } &&
+            operands.any? { |value| timestamp_operand?(value) }
+        end
+
+        # A timestamp against a value CEL does not hold as one: a bare temporal column is the
+        # RFC-3339 string the request carried. No ordering overload exists, so the comparison
+        # is an error; `==` across types is false. Comparing the column as an instant would
+        # grant the rows the error denies.
+        def timestamp_against_another_type?(operands)
+          operands.one?(::Time) && operands.any? { |value| !value.is_a?(::Time) && not_a_timestamp?(value) }
+        end
+
+        # `==` or `!=` with a null literal, the operand on the left so Arel emits IS [NOT] NULL:
+        # `= NULL` is never true in SQL. CEL never holds a computed value as null, so a NULL one
+        # is an error, not a null.
+        def compare_null(operator, operand)
+          return unknown_if_any([ArelSupport.is_null(operand)], operator == "ne") if computed_node?(operand)
+
+          ArelSupport.comparison(operator, operand, nil)
+        end
 
         def bare_temporal_column?(value)
           ArelSupport.arel_node?(value) && TEMPORAL_COLUMN_TYPES.include?(column_type(value)) &&

@@ -12,6 +12,8 @@
 - A string literal holding a NUL character no longer fails the query on SQLite; on PostgreSQL, whose text cannot hold one, `==`, `!=` and `in` against it treat it as equal to no stored value, and other uses raise `Cerbos::ActiveRecord::UnsupportedOperatorError` instead of an `ArgumentError`.
 - Fixed an over-grant: a timestamp compared across a duration on a row whose shifted column leaves years 1 to 9999 is CEL's overflow error, UNKNOWN under both polarities, where the comparison was made on the moved literal.
 - Fixed an over-grant on MySQL and MariaDB: `upperAscii()` of a column compared against a list of literals or a relation's values compares under `utf8mb4_0900_bin`, where the default collation matched other spellings.
+- Fixed an over-grant: `hasIntersection` of a relation with a list literal holding a missing attribute (`!hasIntersection(R.attr.tagNames, [R.attr.nickname])`) is CEL's error, UNKNOWN under both polarities, where it was false and its negation granted the row.
+- `hasIntersection` between two list literals is computed member by member, where it was UNKNOWN and denied every row.
 - A duration, `timeSince()` or a timestamp shifted by a duration used where only a comparison can resolve it (as a condition, under `string()`, in `hasIntersection`, divided, or tested for membership in a relation) raises `Cerbos::ActiveRecord::UnsupportedOperatorError`, where it raised a `TypeError` or `ArgumentError`.
 - `int(...) % 0` no longer fails the whole query on PostgreSQL with a division by zero; it is UNKNOWN, as CEL's error denies the row under either polarity.
 
@@ -124,6 +126,10 @@
 
   They previously raised `Cerbos::ActiveRecord::UnsupportedOperatorError`. A non-finite constant is computed in Ruby with IEEE-754, and NaN beside a double stays NaN wherever that value is present. An Infinity beside a column, which might hold the opposite Infinity, and arithmetic between two such values still raise.
 - `lowerAscii()` is translated, as `upperAscii()` is: each ASCII letter is replaced on its own, so `É` stays `É`.
+- `hasAny`, `hasAll`, `hasOnly`, `hasExactly`, `hasIntersection` and `isSubset` are translated between two lists, where one of them had to be a list of constants: each list is a relation of scalar members, a `map()` projection to a scalar, or a list literal that may hold columns (`R.attr.tagNames.hasAny(R.attr.owners)`, `hasIntersection(R.attr.tagNames, R.attr.tags.map(t, t.id))`, `R.attr.tags.map(t, t.name).hasOnly(["public"])`).
+- `size()` is translated over a `map()` projection, a list literal, a list built with `+` and a ternary of lists.
+- A relation or a `map()` projection compared with a string, number, boolean or scalar column is translated as CEL decides it: `==` is false, `!=` is true and an ordering is an error that denies the row. `string()` of a list is that error too. Both raised `Cerbos::ActiveRecord::UnmappedAttributeError`.
+- `==` and `!=` between a relation of scalar members with no `order_field` and a list literal whose elements are all one constant (`R.attr.names == ["finance"]`, `== []`) are translated: the comparison needs no order.
 - `matches()` reads a repeated anchor as RE2 does: `^*a$` is `a$`, and `^+a$` is `^a$`. An alternative whose anchor has text on the wrong side of it (`a$b`, `a^b`) matches nothing, so `a$b|^one$` is `^one$`. Both raised `Cerbos::ActiveRecord::UnsupportedOperatorError`.
 - `timestamp(R.attr.t).getFullYear()` compared with a whole number from 1 to 9998 is translated, as the instants that bound the year in UTC (`t >= <January 1> AND t < <next January 1>`). With a time zone argument, or anywhere but a comparison, it raises `Cerbos::ActiveRecord::UnsupportedOperatorError`.
 

@@ -25,19 +25,8 @@ module Cerbos
         # `left + right` over lists. Two constant lists concatenate here; a ternary's arms each
         # take the other operand; a relation part is held as a {Values::ConcatenatedList}.
         def concatenate(left, right)
-          if left.is_a?(Values::ConditionalValue)
-            return Values::ConditionalValue.new(
-              condition: left.condition,
-              then_value: concatenate(left.then_value, right),
-              else_value: concatenate(left.else_value, right)
-            )
-          end
-          if right.is_a?(Values::ConditionalValue)
-            return Values::ConditionalValue.new(
-              condition: right.condition,
-              then_value: concatenate(left, right.then_value),
-              else_value: concatenate(left, right.else_value)
-            )
+          if [left, right].any?(Values::ConditionalValue)
+            return Values::ConditionalValue.new(**arm_by_arm(left, right) { |a, b| concatenate(a, b) })
           end
           return left + right if left.is_a?(Array) && right.is_a?(Array)
 
@@ -86,17 +75,106 @@ module Cerbos
             return left.all? { |element| right.include?(element) }
           end
 
-          unless left.is_a?(Values::Collection) && left.scope.mapping&.member_field && right.is_a?(Array)
-            raise UnsupportedOperatorError,
-              "isSubset is translated only over a relation of scalar members (a member_field " \
-              "relation) and a list of constants, got #{describe(left)} and #{describe(right)}"
+          # Any other pair of lists is `hasOnly`, member by member.
+          unless left.is_a?(Values::Collection) && left.scope.mapping&.member_field && scalar_constants?(right)
+            return set_function("hasOnly", left, right)
           end
-          require_scalar_constants("isSubset", right)
 
           scope = left.scope
           scope.guarded(
             ArelSupport.not_node(scope.exists(ArelSupport.not_node(member_in_constants(scope, right))))
           )
+        end
+
+        # `hasAny`, `hasAll`, `hasOnly` and `hasExactly` between two lists, each a relation of
+        # scalar members, a `map()` projection or a list literal that may hold columns. (A call
+        # with one list of constants is rewritten by {Plan} first.) CEL builds both lists before
+        # it compares, so an error in either (a missing attribute in a literal, a missing parent,
+        # a projection that errors on one element) is the result, whatever the other holds: each
+        # list's guard wraps the whole test.
+        def set_function(operator, left, right)
+          [left, right].each { |list| reject_deferred(operator, list) }
+          return cel_type_error if [left, right].any? { |list| not_a_list?(list) }
+
+          [left, right].each { |list| require_scalar_list(operator, list) }
+          result =
+            case operator
+            when "hasAny", "hasIntersection" then any_member(left) { |member| any_member(right) { |other| member_equality(member, other) } }
+            when "hasAll" then includes_all(left, right)
+            when "hasOnly" then includes_all(right, left)
+            else ArelSupport.and_node([includes_all(left, right), includes_all(right, left)])
+            end
+          list_guard(left, list_guard(right, ArelSupport.to_predicate(result)))
+        end
+
+        # Every member of `members` equals some member of `list`.
+        def includes_all(list, members)
+          every_member(members) { |member| any_member(list) { |other| member_equality(other, member) } }
+        end
+
+        # A value CEL certainly does not hold as a list, which no set function has an overload for.
+        def not_a_list?(value)
+          value.nil? || value.is_a?(Hash) || scalar_column?(value) || (constant?(value) && !value.is_a?(Array))
+        end
+
+        def require_scalar_list(operator, list)
+          scalars =
+            case list
+            when Array then list.all? { |member| member.nil? || scalar_column?(member) || (constant?(member) && !composite?(member)) }
+            when Values::Collection then !list.scope.mapping&.member_field.nil?
+            when Values::MappedCollection then scalar_column?(list.projection)
+            end
+          return if scalars
+
+          raise UnsupportedOperatorError,
+            "#{operator} is translated only between relations of scalar members, map() " \
+            "projections to a scalar and lists of scalars, got #{describe(list)}"
+        end
+
+        # The members of a list as the test of each sees them: a relation's member column or
+        # projection inside its subquery, or each element of a literal.
+        def any_member(list, &test)
+          return disjunction(list.map(&test)) if list.is_a?(Array)
+
+          list.scope.exists(ArelSupport.to_predicate(test.call(member_value(list))))
+        end
+
+        def every_member(list, &test)
+          return ArelSupport.and_node(list.map(&test)) if list.is_a?(Array)
+
+          ArelSupport.not_node(list.scope.exists(ArelSupport.not_node(test.call(member_value(list)))))
+        end
+
+        def disjunction(tests)
+          tests.empty? ? false : ArelSupport.or_node(tests)
+        end
+
+        # A scalar list holds null values, as {Environment#element} registers it. A projection
+        # that is NULL is an error, which {#list_guard} answers before any member is compared.
+        def member_value(list)
+          return list.projection if list.is_a?(Values::MappedCollection)
+
+          scope = list.scope
+          column = register_column_type(scope.member_column, scope.model, scope.mapping.member_field)
+          register_null_representation(column, :explicit)
+        end
+
+        # `result` where building the list does not error, and UNKNOWN where it does.
+        def list_guard(list, result)
+          case list
+          when Array then unknown_if_any(missing_members(list), result)
+          when Values::Collection then list.scope.guarded(result)
+          else
+            # A projection under `:explicit` holds a null as a value.
+            errors = missing_members([list.projection]).map { |missing| list.scope.exists(missing) }
+            list.scope.guarded(unknown_if_any(errors, result))
+          end
+        end
+
+        # The columns of a list literal that are a missing attribute or a computed error when NULL.
+        def missing_members(list)
+          list.select { |member| ArelSupport.arel_node?(member) && null_convention(member) != :explicit }
+            .uniq.map { |member| ArelSupport.is_null(member) }
         end
 
         # `intersect(...) == []` and its `!=`. Emptiness needs no element order: `intersect` is
@@ -155,8 +233,12 @@ module Cerbos
           ArelSupport.or_node(tests)
         end
 
+        def scalar_constants?(values)
+          values.is_a?(Array) && values.all? { |value| value.nil? || (constant?(value) && !composite?(value)) }
+        end
+
         def require_scalar_constants(operator, values)
-          return if values.all? { |value| value.nil? || (constant?(value) && !value.is_a?(Array) && !value.is_a?(Hash)) }
+          return if scalar_constants?(values)
 
           raise UnsupportedOperatorError,
             "#{operator} needs a list of scalar constants: a column, list or map element has no " \
@@ -295,6 +377,23 @@ module Cerbos
           equal = ArelSupport.and_node([ArelSupport.comparison("eq", scope.count(body), literal.length), *matches])
           result = (operator == "ne") ? ArelSupport.not_node(equal) : equal
           scope.guarded(unknown_if_any(errors, result))
+        end
+
+        # A relation of scalar members with no order against a literal whose elements are all
+        # one constant, or none: the comparison needs no order.
+        def uniform_list_comparison?(relation, literal)
+          relation.is_a?(Values::Collection) && relation.scope.mapping&.member_field && scalar_constants?(literal) &&
+            literal.uniq.length <= 1
+        end
+
+        # The same length, and no member that differs from the literal's one value.
+        def uniform_list_equality(operator, relation, literal)
+          scope = relation.scope
+          equal = ArelSupport.and_node([
+            ArelSupport.comparison("eq", scope.count, literal.length),
+            ArelSupport.not_node(scope.exists(ArelSupport.not_node(member_in_constants(scope, literal.uniq))))
+          ])
+          scope.guarded((operator == "ne") ? ArelSupport.not_node(equal) : equal)
         end
 
         def ordered_list_parts(value)

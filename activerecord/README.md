@@ -410,7 +410,12 @@ instead of collapsing it to a boolean. You will see this in the SQL:
 Most of the corpus translates directly: `LIKE … ESCAPE` for string operators, correlated `COUNT`
 subqueries for relation sizes and `exists_one`, arithmetic and string length computed in the
 database, and plain correlated predicates for model-to-model comparisons. `intersect`, `except`
-and `isSubset` over a relation of scalar members become `EXISTS` and `COUNT` subqueries; `in` over a
+and `isSubset` over a relation of scalar members become `EXISTS` and `COUNT` subqueries;
+`hasIntersection`, `isSubset`, `hasAny`, `hasAll`, `hasOnly` and `hasExactly` between two lists (a
+relation of scalar members, a `map()` projection to a scalar, or a list literal that may hold
+columns) become nested `EXISTS` subqueries that compare member with member; `size()` counts a
+`map()` projection, a list literal and a list built with `+`; a list compared with a scalar is
+false under `==`, true under `!=` and an error under an ordering, as CEL decides it; `in` over a
 list built with `+`, `filter()` or `map()` tests each part; a duration (`timeSince()`,
 `timestamp(x) + duration(...)`) moves onto the constant side, as `x < now - d`;
 `timestamp(x).getFullYear()` compared with a whole number becomes the instants that bound the year,
@@ -470,7 +475,7 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 | --- | --- |
 | core | 44 / 45 |
 | extended | 117 / 124 |
-| adversarial | 660 / 755 |
+| adversarial | 672 / 755 |
 
 Every other case is either refused with a `Cerbos::ActiveRecord::Error`, which the harness
 asserts, or listed as a known wrong result. [`conformance-ledger.json`](conformance-ledger.json)

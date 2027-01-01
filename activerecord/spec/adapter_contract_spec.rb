@@ -534,7 +534,7 @@ RSpec.describe Cerbos::ActiveRecord do
     it "raises when a collection is used where a scalar is required" do
       expect {
         translate(conditional(
-          expression("eq", variable("request.resource.attr.tags"), value("x"))
+          expression("startsWith", variable("request.resource.attr.tags"), value("x"))
         ))
       }.to raise_error(Cerbos::ActiveRecord::UnmappedAttributeError, /relation/)
     end
