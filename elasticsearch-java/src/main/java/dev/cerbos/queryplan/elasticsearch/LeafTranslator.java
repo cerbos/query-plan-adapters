@@ -124,7 +124,9 @@ final class LeafTranslator {
                     + " does over a map, and Elasticsearch indexes no key whose value is null,"
                     + " so a query cannot tell a key held with a null from an absent one");
         }
-        if (!whenTrue && "in".equals(normalizedOperator) && !variableFirst) {
+        boolean notAMember = !whenTrue && "in".equals(normalizedOperator) && !variableFirst;
+        if (notAMember && (!options.presentCollections().contains(field)
+                || options.operatorOverrides().containsKey("in"))) {
             throw unsupported(
                     "Negated membership in a document collection cannot distinguish a missing "
                             + "collection from an empty collection in Elasticsearch");
@@ -158,8 +160,12 @@ final class LeafTranslator {
         if (!variableFirst && "in".equals(normalizedOperator)
                 && !options.operatorOverrides().containsKey("in")
                 && !inhabits(declaredElementType(field, "in", operands), value)) {
-            // A value of the wrong type is never an element. The negated form was refused above.
-            return Queries.matchNone();
+            // A value of the wrong type is never an element.
+            return notAMember ? Queries.matchAll() : Queries.matchNone();
+        }
+        if (notAMember) {
+            // The collection is present, so a document holding no such element is one CEL allows.
+            return Queries.notQuery(positiveQuery("in", field, value));
         }
         if ("hasIntersection".equals(normalizedOperator) && value instanceof List<?> values) {
             rejectNullIntersection(values);

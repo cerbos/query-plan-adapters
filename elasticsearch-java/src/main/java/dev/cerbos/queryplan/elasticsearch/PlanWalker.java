@@ -313,6 +313,9 @@ final class PlanWalker {
             return polarity.holds() ? Queries.matchAll() : Queries.matchNone();
         }
         String field = scope.field(variable);
+        if (options.presentCollections().contains(field)) {
+            return polarity.holds() ? Queries.matchAll() : Queries.matchNone();
+        }
         if (options.nestedPaths().contains(field) || options.collectionFields().contains(field)) {
             throw unsupported("has(" + variable + ") over the collection " + field
                     + ": Elasticsearch does not index an empty array, so a present empty list "

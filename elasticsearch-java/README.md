@@ -141,7 +141,8 @@ Options options = Options.of(fieldMap)
     .withNestedPaths(Set.of("tagObjects"))          // arrays of objects mapped as `nested`
     .withCollectionFields(Set.of("tags"))           // flat scalar arrays whose size() a policy takes
     .withOperatorOverrides(overrides)
-    .withExplicitNullAttributes(Set.of("request.resource.attr.owner"));
+    .withExplicitNullAttributes(Set.of("request.resource.attr.owner"))
+    .withPresentCollections(Set.of("tagObjects", "tags"));  // sent on every resource, [] when empty
 ```
 
 | Option | Keyed by | Needed when |
@@ -152,6 +153,7 @@ Options options = Options.of(fieldMap)
 | `collectionFields` | ES field | A policy takes `size()` of a flat scalar array, or the array holds booleans. See [Size checks](#size-checks) |
 | `operatorOverrides` | plan operator | You need a different lowering. See [Custom operator overrides](#custom-operator-overrides) |
 | `explicitNullAttributes` | plan attribute | You send NULL columns to `check()` as explicit `null`. See [Attributes you send as explicit nulls](#attributes-you-send-as-explicit-nulls) |
+| `presentCollections` | ES field | A policy uses `all`, a negated `exists` / `in` / `hasIntersection`, `has()` or `size() == 0` over a collection you send on every resource. See [Collections you always send](#collections-you-always-send) |
 
 `toElasticsearchQuery(plan, fieldMap)` is `Options.of(fieldMap)`: everything else is empty,
 **including `scalarTypes`**, so it translates a comparison only where an operator override owns the
@@ -241,10 +243,38 @@ translate a lambda equality between the element and a literal; a negated lambda 
 `nested` mapping, because excluding an equality at document level would also exclude an array
 holding both a matching and a non-matching element.
 
-Positive `all` and negated `exists` over a document collection throw: Elasticsearch does not index
-empty arrays, so it cannot tell `[]` from a missing field, and CEL treats the first as an empty
-collection and the second as an error. Positive `exists`, positive non-empty checks, negated `all`
-and negated empty checks are safe and translate.
+Positive `all` and negated `exists` over a document collection throw unless the collection is in
+`presentCollections`: Elasticsearch does not index empty arrays, so it cannot tell `[]` from a
+missing field, and CEL treats the first as an empty collection and the second as an error. Positive
+`exists`, positive non-empty checks, negated `all` and negated empty checks are safe and translate.
+
+### Collections you always send
+
+If every resource you send to `check()` carries a collection as a list, `[]` when it has no element,
+never `null` and never left out, say so, and the adapter reads a document with no indexed element as
+the empty list:
+
+```java
+Options options = Options.of(fieldMap)
+    .withNestedPaths(Set.of("tagObjects"))
+    .withCollectionFields(Set.of("tags"))
+    .withPresentCollections(Set.of("tagObjects", "tags"));
+```
+
+| Cerbos expression | Elasticsearch query |
+|---|---|
+| `tagObjects.all(t, p)`, `!tagObjects.exists(t, p)` | `bool.must_not` of a `nested` query for an element where `p` does not hold (or is not false) |
+| `!("a" in tags)`, `!hasIntersection(tags, [...])`, `!tags.exists(t, t == "a")`, `tags.all(t, t != "a")` | `bool.must_not` + `terms` |
+| `!hasIntersection(tagObjects.map(t, t.name), [...])`, `!("a" in tagObjects.map(t, t.name))` | `bool.must_not` + `nested` + `terms`, and no element without the projected field |
+| `size(tagObjects) == 0`, `size(tagObjects) >= 0` | `bool.must_not` + `nested` + `match_all`; `match_all` |
+| `has(R.attr.tags)` | `match_all` (`match_none` negated) |
+
+A nested path is declared by its full Elasticsearch path, so `categories.subCategories` says every
+category carries its subcategories. Its elements must be objects: CEL errors on a `null` element,
+and Elasticsearch indexes none. Emptiness of a flat array stays refused, because an array holding
+only nulls has a size and no indexed value. A collection that is `null` or absent on some resource
+(a list below an optional object, a nullable column) must stay undeclared, or the negated shapes
+return its documents.
 
 ### Size checks
 
@@ -419,6 +449,7 @@ silently by returning documents the PDP denies.
 | `exists_one(t, t == field)` over a literal list | `terms` over the elements that occur once |
 | `size(L.filter(t, t == field)) > 0` over a literal list | the `exists` fold; `== 0` its negation |
 | `exists` / negated `all` over a nested collection | `nested` + inner query / `nested` + definitely-false inner query |
+| `all` / negated `exists`, negated `in` / `hasIntersection`, `has()` and `size() == 0` over a `presentCollections` field | see [Collections you always send](#collections-you-always-send) |
 | `hasIntersection` + `map` | `nested` + `terms` |
 | `exists` / `all` over a literal value list | `bool.should` / `bool.must` of the substituted body |
 | `exists` / `all` over a list built from scalar fields or map literals (`[R.attr.a, {"name": "x"}].exists(s, …)`) | the same fold, plus an `exists` on every field element |
@@ -504,12 +535,12 @@ would change the security and performance profile of every filter.
 - list concatenation (`R.attr.tagNames + ["x"]`), a list literal holding a computed element, and
   `timeSince()`, which is measured from the PDP's request time the plan does not carry
 - counts other than emptiness, and a string length other than zero; `size()` over an undeclared
-  field; collection-empty checks
+  field; collection-empty checks outside `presentCollections`
 - a collection or object field compared with a scalar (`R.attr.tagNames == "a"`): CEL compares the
   whole value, where a `term` matches any element
 - ordered array indexing (`R.attr.tagNames[0] == "public"`) — a `term` matches any position
-- positive `all` and negated `exists` over a document collection; negated membership in, or
-  negated `hasIntersection` over, a document collection
+- positive `all` and negated `exists` over a document collection, and negated membership in, or
+  negated `hasIntersection` over, one, unless it is in `presentCollections`
 - negated strict hierarchy relations; paths built from a field
 - list/map literals where a scalar is expected; non-finite numbers; unsupported regex syntax;
   sub-millisecond timestamps
@@ -528,10 +559,10 @@ the current PDP (0.58.0), where the total is every golden case in the tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 44 / 45 |
-| extended | 55 / 124 |
-| adversarial | 304 / 755 |
+| extended | 56 / 124 |
+| adversarial | 330 / 755 |
 
-The adapter refuses 507 of the 924 cases on 0.58.0, 55%, most of them shapes the Query DSL
+The adapter refuses 480 of the 924 cases on 0.58.0, 52%, most of them shapes the Query DSL
 cannot express without scripts (field-to-field comparison, arithmetic, string length). Every case
 that does not pass is either refused with `UnsupportedPlanShapeException`, never answered with a
 wrong filter, or skipped as a planner divergence. The refused shapes are those in

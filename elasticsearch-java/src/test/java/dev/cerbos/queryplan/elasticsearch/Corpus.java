@@ -245,6 +245,15 @@ final class Corpus {
     static final Set<String> EXPLICIT_NULL_ATTRIBUTES = Set.of(
             "request.resource.attr.owner", "request.resource.attr.coOwner");
 
+    /**
+     * The collections {@code resources.json} carries on every resource as a list, {@code []} when
+     * it has no element. {@code aNumberList} is null on j4, {@code aBoolList} is a column that
+     * could be, and {@code mainCategory} is absent where a seed has no subcategory, so its lists
+     * are not declared.
+     */
+    static final Set<String> PRESENT_COLLECTIONS = Set.of(
+            "tags", "tagNames", "categories", "categories.subCategories", "categories.subCategories.labels");
+
     /** The field paths the corpus index maps as Elasticsearch {@code nested} documents. */
     static final Set<String> NESTED_PATHS = Set.of(
             "tags", "mainCategory.subCategories",
@@ -315,7 +324,8 @@ final class Corpus {
                     .withNestedPaths(NESTED_PATHS)
                     .withScalarTypes(SCALAR_TYPES)
                     .withCollectionFields(COLLECTION_FIELDS)
-                    .withExplicitNullAttributes(EXPLICIT_NULL_ATTRIBUTES);
+                    .withExplicitNullAttributes(EXPLICIT_NULL_ATTRIBUTES)
+                    .withPresentCollections(PRESENT_COLLECTIONS);
 
     /** Translates one case's current-PDP plan through {@link #OPTIONS}. */
     static ElasticsearchQueryPlanAdapter.Result translate(String caseId) {

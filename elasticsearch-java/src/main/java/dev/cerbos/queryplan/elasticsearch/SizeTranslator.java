@@ -105,8 +105,16 @@ final class SizeTranslator {
             case NON_ZERO -> options.nestedPaths().contains(field)
                     ? Queries.nestedQuery(field, Queries.matchAll())
                     : Queries.exists(field);
-            case ZERO, EVERY -> throw unsupported("size(" + variable + ") emptiness cannot distinguish"
-                    + " a missing collection from an empty collection in Elasticsearch");
+            case ZERO, EVERY -> {
+                // A flat array of only nulls has a size and no indexed value, so only a nested
+                // path, whose elements are objects, is empty exactly when it has no element.
+                if (!options.presentCollections().contains(field) || !options.nestedPaths().contains(field)) {
+                    throw unsupported("size(" + variable + ") emptiness cannot distinguish"
+                            + " a missing collection from an empty collection in Elasticsearch");
+                }
+                yield accepted == Accepted.EVERY ? Queries.matchAll()
+                        : Queries.notQuery(Queries.nestedQuery(field, Queries.matchAll()));
+            }
             default -> throw unsupported("Unsupported size comparison: size(" + variable + ") "
                     + comparison.operator() + " " + comparison.value()
                     + ". Only emptiness checks (size > 0, size == 0) are supported.");

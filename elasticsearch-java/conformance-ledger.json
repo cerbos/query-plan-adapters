@@ -406,14 +406,6 @@
       "status": "unsupported",
       "reason": "Collection macros over flat scalar arrays cannot preserve per-element predicates without a nested mapping"
     },
-    "collection/all/conjunctive-body": {
-      "status": "unsupported",
-      "reason": "A positive all() cannot distinguish a missing nested collection from an empty one in Elasticsearch."
-    },
-    "collection/all/empty-collection": {
-      "status": "unsupported",
-      "reason": "Elasticsearch does not index empty nested arrays, so a positive all predicate cannot distinguish an empty collection (true) from a missing collection (CEL error)"
-    },
     "collection/all/membership-in-ternary-list-body": {
       "status": "unsupported",
       "reason": "Collection macros over flat scalar arrays cannot preserve per-element predicates without a nested mapping"
@@ -421,18 +413,6 @@
     "collection/all/negated-bare-boolean-element": {
       "status": "unsupported",
       "reason": "Collection macros over flat scalar arrays cannot preserve per-element predicates without a nested mapping: `aBoolList` is indexed as a flat boolean field, so a null element and a false one are not told apart per element."
-    },
-    "collection/all/negated-nested-exists-in-body": {
-      "status": "unsupported",
-      "reason": "Elasticsearch does not index empty nested arrays, so a positive all over categories cannot distinguish an empty collection (true) from a missing collection (CEL error)"
-    },
-    "collection/all/negated-nested-three-levels-middle": {
-      "status": "unsupported",
-      "reason": "The negated exists over categories is refused as collection/exists/negated is: a bool must_not over a nested collection matches a document with no nested array at all, which Elasticsearch cannot tell from one whose array holds no match"
-    },
-    "collection/all/negated-over-nested-exists": {
-      "status": "unsupported",
-      "reason": "The negated all() puts the nested exists over subCategories under a negation, refused as collection/exists/negated is: a bool must_not over a nested collection matches a document with no nested array at all, which Elasticsearch cannot tell from one whose array holds no match"
     },
     "collection/all/nested-all-over-literal-list": {
       "status": "unsupported",
@@ -444,19 +424,15 @@
     },
     "collection/all/nested-exists-over-same-collection": {
       "status": "unsupported",
-      "reason": "Elasticsearch does not index empty nested arrays, so a positive all predicate cannot distinguish an empty collection (true) from a missing collection (CEL error); the adapter refuses all() before it reaches the nested comparison collection/exists/nested-over-same-collection refuses"
+      "reason": "The inner exists() in the all() body ranges over a collection of the enclosing document: an Elasticsearch nested query is scoped to one nested document and sees no field outside it."
     },
     "collection/all/nested-negated-matches-on-element": {
       "status": "unsupported",
-      "reason": "all cannot distinguish a missing collection from an empty collection in Elasticsearch"
-    },
-    "collection/all/nested-three-levels-middle": {
-      "status": "unsupported",
-      "reason": "The second-level all() over c.subCategories is a positive all, refused as collection/all/empty-collection is: Elasticsearch does not index an empty nested array, so a positive all cannot distinguish an empty collection (true) from a missing collection (CEL error)"
+      "reason": "The body negates matches(\"a\"), an unanchored pattern: CEL searches for it, a Lucene regexp matches the whole field, and the adapter translates only a fully anchored pattern or a literal prefix."
     },
     "collection/all/outer-attribute-membership-in-literal-list": {
       "status": "unsupported",
-      "reason": "all cannot distinguish a missing collection from an empty collection in Elasticsearch"
+      "reason": "The all() body reads R.attr.aString, outside the element: a nested query sees only the fields of its own nested document."
     },
     "collection/concatenate/ternary-list-branches-equals-literal": {
       "status": "unsupported",
@@ -534,10 +510,6 @@
       "status": "unsupported",
       "reason": "CEL ranges a macro over a map's keys; parent is an object field in the index, and a query matches its sub-fields' values, never the set of keys the object holds."
     },
-    "collection/exists/negated": {
-      "status": "unsupported",
-      "reason": "Elasticsearch does not index empty nested arrays, so negated exists cannot distinguish an empty collection (true) from a missing collection (CEL error)"
-    },
     "collection/exists/negated-bare-boolean-element": {
       "status": "unsupported",
       "reason": "Same flat scalar array as collection/all/negated-bare-boolean-element, under exists() with a negated body."
@@ -546,29 +518,17 @@
       "status": "unsupported",
       "reason": "Collection macros over flat scalar arrays cannot preserve per-element predicates without a nested mapping"
     },
-    "collection/exists/negated-element-in-literal-list": {
-      "status": "unsupported",
-      "reason": "Collection macros over flat scalar arrays cannot preserve per-element predicates without a nested mapping"
-    },
-    "collection/exists/negated-empty-collection": {
-      "status": "unsupported",
-      "reason": "Elasticsearch does not index empty nested arrays, so negated exists cannot distinguish an empty collection (true) from a missing collection (CEL error)"
-    },
     "collection/exists/negated-map-keys": {
       "status": "unsupported",
       "reason": "Same limitation as collection/exists/map-keys, under negation: no query enumerates an object field's keys."
     },
     "collection/exists/negated-nested-body-reads-outer-element": {
       "status": "unsupported",
-      "reason": "Negated exists cannot distinguish a missing collection from an empty collection in Elasticsearch"
+      "reason": "The inner lambda reads c.name, the element of the enclosing macro: a nested query sees only the fields of its own nested document."
     },
     "collection/exists/negated-nested-over-same-collection": {
       "status": "unsupported",
-      "reason": "Elasticsearch does not index empty nested arrays, so negated exists cannot distinguish an empty collection (true) from a missing collection (CEL error); the adapter refuses the negation before it reaches the nested comparison collection/exists/nested-over-same-collection refuses"
-    },
-    "collection/exists/negated-nested-three-levels": {
-      "status": "unsupported",
-      "reason": "The negated exists is rejected before the nesting depth matters, for the same reason as collection/exists/negated: a bool must_not over a nested collection matches a document with no nested array at all, and Elasticsearch cannot tell that from one whose array holds no match. Three levels of nested scope are inexpressible underneath it either way"
+      "reason": "The inner exists() in the lambda body ranges over a collection of the enclosing document: an Elasticsearch nested query is scoped to one nested document and sees no field outside it."
     },
     "collection/exists/nested-body-reads-only-outer-size": {
       "status": "unsupported",
@@ -646,20 +606,6 @@
       "status": "unsupported",
       "reason": "Unsupported size() expression."
     },
-    "collection/has-all/empty-literal-list": {
-      "status": "unsupported",
-      "pdp": [
-        "0.58.0"
-      ],
-      "reason": "hasAll lowers to hasIntersection, and this shape negates it (hasAll([]) is the negation of hasIntersection with the empty list, and a negated hasAll is a negated hasIntersection): Elasticsearch does not index an empty array, so a negated hasIntersection cannot tell an empty list from a missing one, and the adapter refuses."
-    },
-    "collection/has-all/negated": {
-      "status": "unsupported",
-      "pdp": [
-        "0.58.0"
-      ],
-      "reason": "hasAll lowers to hasIntersection, and this shape negates it (hasAll([]) is the negation of hasIntersection with the empty list, and a negated hasAll is a negated hasIntersection): Elasticsearch does not index an empty array, so a negated hasIntersection cannot tell an empty list from a missing one, and the adapter refuses."
-    },
     "collection/has-all/principal-list-receiver": {
       "status": "unsupported",
       "pdp": [
@@ -681,13 +627,6 @@
       ],
       "reason": "A literal list receiver turns hasAll into isSubset of the stored list, which lowers to isSubset, a positive all() over the flat array: Elasticsearch does not index an empty array, so it cannot tell an empty list (a subset) from a missing one (CEL error), nor see the null elements that make CEL compare null against the literal list; the adapter refuses."
     },
-    "collection/has-any/negated-mapped-names": {
-      "status": "unsupported",
-      "pdp": [
-        "0.58.0"
-      ],
-      "reason": "hasAny lowers to hasIntersection, and Elasticsearch does not index an empty array, so a negated hasIntersection cannot tell an empty list from a missing one; the adapter refuses."
-    },
     "collection/has-exactly/duplicate-literals-value-first": {
       "status": "unsupported",
       "pdp": [
@@ -700,14 +639,14 @@
       "pdp": [
         "0.58.0"
       ],
-      "reason": "hasExactly lowers to hasIntersection beside isSubset; Elasticsearch does not index an empty array, so neither a negated hasIntersection nor isSubset can tell an empty list from a missing one, and the adapter refuses."
+      "reason": "hasExactly lowers to hasIntersection beside isSubset, a positive all() over the flat array: a terms query finds an element in the literal list, never an element outside it, so isSubset is refused."
     },
     "collection/has-exactly/negated": {
       "status": "unsupported",
       "pdp": [
         "0.58.0"
       ],
-      "reason": "hasExactly lowers to hasIntersection beside isSubset; Elasticsearch does not index an empty array, so neither a negated hasIntersection nor isSubset can tell an empty list from a missing one, and the adapter refuses."
+      "reason": "hasExactly lowers to hasIntersection beside isSubset, a positive all() over the flat array: a terms query finds an element in the literal list, never an element outside it, so isSubset is refused."
     },
     "collection/has-exactly/numbers-in-any-order": {
       "status": "unsupported",
@@ -726,18 +665,6 @@
     "collection/has-intersection/deprecated-snake-case": {
       "status": "unsupported",
       "reason": "The planner passes the deprecated has_intersection spelling through unchanged, and the adapter translates only hasIntersection."
-    },
-    "collection/has-intersection/negated-empty-literal-list": {
-      "status": "unsupported",
-      "reason": "A negated hasIntersection cannot distinguish a missing collection from an empty one in Elasticsearch."
-    },
-    "collection/has-intersection/negated-empty-literal-list-against-mapped-names": {
-      "status": "unsupported",
-      "reason": "Same refusal as collection/has-intersection/negated-mapped-names: a negated hasIntersection over the nested tags projection cannot tell a missing tag name (a CEL error) from a present one."
-    },
-    "collection/has-intersection/negated-mapped-names": {
-      "status": "unsupported",
-      "reason": "Negated hasIntersection over the map() projection of the nested tags path: a bool.must_not of the nested query matches a document whose tags are missing (CEL error), and Elasticsearch does not index an empty nested array, so the two cannot be told apart"
     },
     "collection/has-intersection/two-resource-lists": {
       "status": "unsupported",
@@ -884,17 +811,13 @@
       "status": "unsupported",
       "reason": "Unexpected map expression in leaf operand: a Query DSL leaf compares one document field against a literal, and computing map over a field needs a script"
     },
-    "collection/map/negated-literal-in-mapped-names": {
-      "status": "unsupported",
-      "reason": "Negated membership in a map() projection over the nested tags path: a bool.must_not of the nested query matches a document whose tags are missing (CEL error), since Elasticsearch does not index an empty nested array either"
-    },
     "collection/map/negated-membership-missing-parent-needle": {
       "status": "unsupported",
       "reason": "Unexpected map expression in leaf operand: a Query DSL leaf compares one document field against a literal, and computing map over a field needs a script"
     },
     "collection/map/negated-membership-projecting-absent-to-one-parent": {
       "status": "unsupported",
-      "reason": "Negated membership in a map() projection cannot distinguish a missing collection from an empty collection in Elasticsearch"
+      "reason": "The map() projects R.attr.parent.aString, a field outside the element: membership in a projection reduces to a nested query only when each element projects one of its own fields."
     },
     "column/equals/date": {
       "status": "unsupported",
@@ -1090,7 +1013,7 @@
     },
     "conditional/ternary/inside-all": {
       "status": "unsupported",
-      "reason": "The positive all() is rejected before its body is examined, for the same reason as collection/all/empty-collection: Elasticsearch does not index an empty nested array, so all cannot distinguish an empty collection (true) from a missing one (CEL error). The conditional inside it would need scripts too, but the outer macro fails closed first"
+      "reason": "The ternary in the all() body reads a field of the enclosing document: an Elasticsearch nested query is scoped to one nested document and sees no field outside it."
     },
     "conditional/ternary/inside-exists": {
       "status": "unsupported",
@@ -1099,10 +1022,6 @@
     "conditional/ternary/missing-attribute-in-untaken-branch": {
       "status": "unsupported",
       "reason": "A ternary translates as one query per branch, so the untaken branch is translated too, and its aString.contains(aOptionalString) compares two document fields, which the Query DSL cannot do without scripts"
-    },
-    "conditional/ternary/negated-collection-condition": {
-      "status": "unsupported",
-      "reason": "The ternary's condition is a positive all() over tags, refused as collection/all/empty-collection is: Elasticsearch does not index an empty nested array, so all cannot distinguish an empty collection (true) from a missing collection (CEL error)"
     },
     "conditional/ternary/negated-in-relation-list-absent-hop": {
       "status": "unsupported",
@@ -1236,10 +1155,6 @@
       "status": "unsupported",
       "reason": "A bool must_not over the collection would also match j4, whose aNumberList is null: Elasticsearch indexes no value for a null field or an empty array, so it cannot tell that document from one holding [], and negated membership in a document collection is refused."
     },
-    "membership/in/negated-literal-in-resource-list": {
-      "status": "unsupported",
-      "reason": "Negated membership in a document collection: bool.must_not of a term on tagNames matches a document whose tagNames is missing (CEL error), and Elasticsearch does not index an empty array, so the two cannot be told apart"
-    },
     "membership/in/negated-map-attribute-keys": {
       "status": "unsupported",
       "reason": "Same limitation as membership/in/map-attribute-keys, under negation: no query answers key membership in an object field."
@@ -1251,10 +1166,6 @@
     "membership/in/resource-list-plus-literal-list": {
       "status": "unsupported",
       "reason": "tagNames + [\"one\"] is a computed list; distributing it leaves aString in tagNames, a membership of one document field in another, which Elasticsearch Query DSL cannot test without scripts"
-    },
-    "null/all/null-element-with-true-sibling": {
-      "status": "unsupported",
-      "reason": "Positive all is unsafe because Elasticsearch cannot distinguish an empty nested collection from a missing collection, in addition to the nullable-element CEL error semantics this action exercises"
     },
     "null/equals/field-to-field-both-explicit-null": {
       "status": "unsupported",
@@ -1287,18 +1198,6 @@
     "null/has-intersection/literal-list-with-null-element-value-first": {
       "status": "unsupported",
       "reason": "hasIntersection with null requires an explicit null-value mapping"
-    },
-    "null/has/flat-list-empty": {
-      "status": "unsupported",
-      "reason": "has(request.resource.attr.tagNames) over the collection tagNames: Elasticsearch does not index an empty array, so a present empty list and a missing field are the same document"
-    },
-    "null/has/negated-flat-list-empty": {
-      "status": "unsupported",
-      "reason": "has(request.resource.attr.tagNames) over the collection tagNames: Elasticsearch does not index an empty array, so a present empty list and a missing field are the same document"
-    },
-    "null/has/negated-nested-collection": {
-      "status": "unsupported",
-      "reason": "has(request.resource.attr.tags) over the collection tags: Elasticsearch does not index an empty array, so a present empty list and a missing field are the same document"
     },
     "null/has/negated-through-missing-peer": {
       "status": "unsupported",
@@ -1363,10 +1262,6 @@
     "null/not-equals/to-one-relation-against-string": {
       "status": "unsupported",
       "reason": "ne compares the object 'stepParent' with a scalar: an object is not a term, and CEL's comparison of a map with a scalar is not a field query"
-    },
-    "principal/all/empty-list-in-lambda-body": {
-      "status": "unsupported",
-      "reason": "all cannot distinguish a missing collection from an empty collection in Elasticsearch, so the macro is refused before its folded body is read"
     },
     "principal/all/left-unresolved-in-ternary-branch": {
       "status": "unsupported",
@@ -1780,10 +1675,6 @@
       "status": "unsupported",
       "reason": "The Query DSL counts no array elements: a size() comparison translates only as an emptiness check (exists or its negation), and a threshold other than emptiness is refused."
     },
-    "size/greater-than/value-first-emptiness": {
-      "status": "unsupported",
-      "reason": "An emptiness check on a nested collection cannot distinguish a missing collection from an empty one in Elasticsearch."
-    },
     "size/less-or-equal/fractional-threshold-on-relation": {
       "status": "unsupported",
       "reason": "Same arbitrary-count-threshold limitation as size/greater-or-equal/fractional-threshold-on-relation under the opposite ordering: <= 1.5 rounds down to <= 1, still not an emptiness check"
@@ -1796,10 +1687,6 @@
       "status": "unsupported",
       "reason": "The Query DSL counts no array elements: a size() comparison translates only as an emptiness check (exists or its negation), and a threshold other than emptiness is refused."
     },
-    "size/less-than/fractional-threshold-below-one": {
-      "status": "unsupported",
-      "reason": "The comparison holds for an empty collection, and an Elasticsearch document holds an empty array and a missing field the same way (no indexed value), so the NOT(exists) it needs would admit a missing collection, which CEL denies; the shape is refused."
-    },
     "size/less-than/string-holding-nul": {
       "status": "unsupported",
       "reason": "size() of a string needs its length, which the Query DSL cannot compare without scripts; over a string field only emptiness, and thresholds every length or no length satisfies, translate."
@@ -1811,10 +1698,6 @@
     "size/not-equals/filtered-collection": {
       "status": "unsupported",
       "reason": "size() of a filter() needs an element count, which the Query DSL does not give."
-    },
-    "size/not-equals/fractional-threshold": {
-      "status": "unsupported",
-      "reason": "The comparison holds for an empty collection, and an Elasticsearch document holds an empty array and a missing field the same way (no indexed value), so the NOT(exists) it needs would admit a missing collection, which CEL denies; the shape is refused."
     },
     "size/not-equals/negated-collection-zero": {
       "status": "unsupported",
@@ -1986,19 +1869,19 @@
     },
     "type-mismatch/has-intersection/negated-against-map-value": {
       "status": "unsupported",
-      "reason": "A negated hasIntersection cannot distinguish a missing collection from an empty one in Elasticsearch."
+      "reason": "hasIntersection against a map literal: a Query DSL leaf compares a field against scalars, and the struct operand has no terms form."
     },
     "type-mismatch/has-intersection/negated-against-string-value": {
       "status": "unsupported",
-      "reason": "A negated hasIntersection cannot distinguish a missing collection from an empty one in Elasticsearch."
+      "reason": "hasIntersection against a scalar literal is a CEL error; a terms query would read the scalar as a one-element list, so the adapter refuses it."
     },
     "type-mismatch/has-intersection/negated-resource-list-against-map": {
       "status": "unsupported",
-      "reason": "Negated hasIntersection cannot distinguish a missing collection from an empty collection in Elasticsearch."
+      "reason": "hasIntersection against a map literal: a Query DSL leaf compares a field against scalars, and the struct operand has no terms form."
     },
     "type-mismatch/has-intersection/negated-resource-list-against-scalar": {
       "status": "unsupported",
-      "reason": "Negated hasIntersection cannot distinguish a missing collection from an empty collection in Elasticsearch."
+      "reason": "hasIntersection against a scalar literal is a CEL error; a terms query would read the scalar as a one-element list, so the adapter refuses it."
     },
     "type-mismatch/has-intersection/negated-scalar-field-against-literal-list": {
       "status": "unsupported",

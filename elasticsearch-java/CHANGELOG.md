@@ -21,6 +21,9 @@
 
 - Comparisons with `null` and over `explicitNullAttributes` now translate instead of throwing `UnsupportedPlanShapeException`. For an attribute left out when NULL (the default), `x == null` matches no document and a `null` in an `in` list is inert. For one declared in `explicitNullAttributes`, a document without the field is the null: `x == null` selects it, `x != "a"`, `!(x == "a")` and `!(x in [...])` include it, and `has(x)` holds for every document. Declare an attribute only if every resource carries it, `null` where the column is NULL. A declared attribute below another one, or compared under an `eq`, `ne` or `in` override, is still refused.
 
+- `Options.withPresentCollections` declares the `nestedPaths` and `collectionFields` every resource carries as a list, `[]` when empty. Over one, `all`, a negated `exists`, `in` or `hasIntersection` (flat or over a `map()` projection), `has()`, and `size() == 0` of a nested path translate, where they threw `UnsupportedPlanShapeException` because Elasticsearch cannot tell an empty array from a missing one. Leave a collection that can be `null` or absent undeclared. `Options` gains a seventh record component; the six-argument constructor remains.
+- `!R.attr.tags.exists(t, t == "a")` and `R.attr.tags.all(t, t != "a")` over a flat array in `presentCollections` translate to `bool.must_not` + `terms`.
+
 ### Fixed
 
 - `!has()` over a field in `nestedPaths` or `collectionFields` granted every row whose collection is empty, and every row at all for a nested path, where CEL denies them; `has()` over one denied them. Both are refused with `UnsupportedPlanShapeException`, since Elasticsearch does not index an empty array.

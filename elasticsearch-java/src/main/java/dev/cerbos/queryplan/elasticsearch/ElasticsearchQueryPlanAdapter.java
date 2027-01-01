@@ -66,6 +66,13 @@ public class ElasticsearchQueryPlanAdapter {
      *        (element type for a flat array, full path for a nested sub-field). Elasticsearch coerces
      *        a query term to the mapped type, unlike CEL, so comparing a field with no declared type
      *        throws {@link UnmappedAttributeException} unless an operator override handles it
+     * @param presentCollections the {@code nestedPaths} and {@code collectionFields} whose attribute
+     *        every resource carries as a list, {@code []} when it has no element, never null and
+     *        never left out; a nested path's elements are objects, never null. Elasticsearch
+     *        indexes nothing for an empty array, so only this declaration tells it from a missing
+     *        one, which CEL errors on: without it {@code all}, a negated {@code exists},
+     *        {@code in} or {@code hasIntersection}, {@code has()} and {@code size() == 0} over
+     *        the collection are refused
      */
     public record Options(
             Map<String, String> fieldMap,
@@ -73,9 +80,12 @@ public class ElasticsearchQueryPlanAdapter {
             Set<String> nestedPaths,
             Set<String> collectionFields,
             Set<String> explicitNullAttributes,
-            Map<String, ScalarType> scalarTypes) {
+            Map<String, ScalarType> scalarTypes,
+            Set<String> presentCollections) {
 
         public Options {
+            presentCollections = Set.copyOf(
+                    Objects.requireNonNull(presentCollections, "presentCollections"));
             scalarTypes = Map.copyOf(Objects.requireNonNull(scalarTypes, "scalarTypes"));
             fieldMap = Map.copyOf(Objects.requireNonNull(fieldMap, "fieldMap"));
             operatorOverrides = Map.copyOf(
@@ -85,6 +95,18 @@ public class ElasticsearchQueryPlanAdapter {
                     Objects.requireNonNull(collectionFields, "collectionFields"));
             explicitNullAttributes = Set.copyOf(
                     Objects.requireNonNull(explicitNullAttributes, "explicitNullAttributes"));
+        }
+
+        /** Options with no {@code presentCollections}. */
+        public Options(
+                Map<String, String> fieldMap,
+                Map<String, OperatorFunction> operatorOverrides,
+                Set<String> nestedPaths,
+                Set<String> collectionFields,
+                Set<String> explicitNullAttributes,
+                Map<String, ScalarType> scalarTypes) {
+            this(fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes,
+                    scalarTypes, Set.of());
         }
 
         /**
@@ -100,27 +122,32 @@ public class ElasticsearchQueryPlanAdapter {
 
         public Options withFieldMap(Map<String, String> fieldMap) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
 
         public Options withOperatorOverrides(Map<String, OperatorFunction> operatorOverrides) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
 
         public Options withNestedPaths(Set<String> nestedPaths) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
 
         public Options withCollectionFields(Set<String> collectionFields) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
 
         public Options withExplicitNullAttributes(Set<String> explicitNullAttributes) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
 
         /**
@@ -131,7 +158,21 @@ public class ElasticsearchQueryPlanAdapter {
          */
         public Options withScalarTypes(Map<String, ScalarType> scalarTypes) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
+        }
+
+        /**
+         * Declare the collections every resource carries as a list.
+         *
+         * @param presentCollections Elasticsearch fields from {@code nestedPaths} or
+         *        {@code collectionFields}
+         * @return new Options with the present collections replaced
+         */
+        public Options withPresentCollections(Set<String> presentCollections) {
+            return new Options(
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
     }
 
