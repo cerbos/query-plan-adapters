@@ -74,6 +74,10 @@
       "status": "unsupported",
       "reason": "mod is not supported in comparisons: CEL % is integer-only while attribute values are always doubles at check time, so a satisfiable policy must cast with int() first — and int() has no faithful SQL lowering, because CAST rounds where CEL truncates toward zero."
     },
+    "arithmetic/modulo/double-expression-operand": {
+      "status": "unsupported",
+      "reason": "mod is not supported in comparisons: CEL % is integer-only while attribute values are always doubles at check time, so the sum on its left is a no-overload error."
+    },
     "arithmetic/modulo/literal-zero-divisor-negated": {
       "status": "unsupported",
       "reason": "CEL % is integer-only while attribute values are doubles at check time, so the policy needs int(), and int() has no faithful SQL lowering: CAST rounds where CEL truncates toward zero."
@@ -90,9 +94,21 @@
       "status": "unsupported",
       "reason": "Cannot translate double(): SQL CAST reads the numeric prefix of a string where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero, so the cast would admit rows the PDP denies."
     },
+    "cast/double/negated-double-attribute": {
+      "status": "unsupported",
+      "reason": "double() is not lowered over any operand: a SQL CAST reads the numeric prefix of a string where CEL requires the whole string and raises otherwise, and the adapter does not single out a numeric column, where the conversion is the identity."
+    },
     "cast/double/negated-malformed-string": {
       "status": "unsupported",
       "reason": "int() and double() over a string have no faithful SQL cast: CAST reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates, so the negated cast would admit rows the PDP denies. Refused by the cast's own name"
+    },
+    "cast/double/negated-number-through-to-one": {
+      "status": "unsupported",
+      "reason": "double() is not lowered over any operand: a SQL CAST reads the numeric prefix of a string where CEL requires the whole string and raises otherwise, and the adapter does not single out a numeric column, where the conversion is the identity."
+    },
+    "cast/double/number-attribute": {
+      "status": "unsupported",
+      "reason": "double() is not lowered over any operand: a SQL CAST reads the numeric prefix of a string where CEL requires the whole string and raises otherwise, and the adapter does not single out a numeric column, where the conversion is the identity."
     },
     "cast/int/literal-past-double-precision": {
       "status": "unsupported",
@@ -170,13 +186,49 @@
       "status": "unsupported",
       "reason": "Size() is applied to a collection this adapter cannot reach as a table: its argument must be a mapped attribute or filter(collection, lambda)."
     },
+    "collection/has-all/list-holding-attribute": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAll is translated only against a constant list; a list built from an attribute is read per row."
+    },
+    "collection/has-any/bool-list-against-number-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAny is translated only against a constant list, not between two collection attributes."
+    },
+    "collection/has-exactly/mapped-names-against-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasExactly is translated only against a constant list, not between a map() projection and a collection attribute."
+    },
     "collection/has-intersection/empty-literal-list": {
       "status": "unsupported",
       "reason": "The harness maps tags as a relation with no element column, so a bare hasIntersection over it is unmapped, even against an empty list."
     },
+    "collection/has-intersection/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only between one mapped operand and a constant list; a list built from an attribute is read per row."
+    },
+    "collection/has-intersection/negated-two-resource-lists-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only between one mapped operand and a constant list, not between two collection attributes."
+    },
     "collection/has-intersection/two-resource-lists": {
       "status": "unsupported",
       "reason": "hasIntersection is translated only against a literal list, not between a stored collection and a map() projection."
+    },
+    "collection/has-only/attribute-list-receiver": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasOnly is translated only against a constant list; a list built from an attribute is read per row."
     },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
@@ -192,6 +244,10 @@
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "Cerbos's intersect() keeps duplicates from whichever list is shorter, so size(intersect(a, b)) depends on the two lists' lengths, which no SQL set operation or correlated count reproduces. intersect() is translated only compared with an empty list, where it is hasIntersection()"
+    },
+    "collection/is-subset/two-resource-lists": {
+      "status": "unsupported",
+      "reason": "isSubset is translated only against a constant list, not against a map() projection."
     },
     "collection/map/list-inequality-missing-field": {
       "status": "unsupported",
@@ -393,6 +449,10 @@
       "status": "unsupported",
       "reason": "Same refusal as membership/in/map-attribute-keys, under negation: `in` over the to-one `parent` tests its attribute names, which SQL has no row to read"
     },
+    "null/equals/arithmetic-result-against-null": {
+      "status": "unsupported",
+      "reason": "An arithmetic result is compared only with a number: compared with null it is never equal in CEL, and IS NULL over the SQL sum would be true exactly where CEL raises."
+    },
     "null/equals/to-one-relation-against-null": {
       "status": "unsupported",
       "reason": "request.resource.attr.parent denotes the elements of adversarial_parents themselves, but the relation declares no element column; map it with element = <column>."
@@ -444,6 +504,10 @@
     "regex/matches/field-to-field": {
       "status": "unsupported",
       "reason": "matches() is compiled into LIKE at translation, so it is translated only against a constant pattern; a pattern read from a row is refused."
+    },
+    "regex/matches/lazy-repetition": {
+      "status": "unsupported",
+      "reason": "matches() is translated only where LIKE can spell the pattern exactly, and this one has an unbounded repetition. CEL matches with RE2, which no SQL engine implements."
     },
     "regex/matches/negated-class": {
       "status": "unsupported",
@@ -513,6 +577,18 @@
       "status": "unsupported",
       "reason": "A string constant holding a NUL character is not supported: PostgreSQL text cannot hold one."
     },
+    "string/lower-ascii/equals-mixed-case-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not lowered: SQL LOWER folds by the database's rules, non-ASCII letters included, which is not CEL's ASCII-only fold."
+    },
+    "string/lower-ascii/negated-unreachable-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not lowered: SQL LOWER folds by the database's rules, non-ASCII letters included, which is not CEL's ASCII-only fold."
+    },
+    "string/lower-ascii/non-ascii-untouched": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not lowered: SQL LOWER folds by the database's rules, non-ASCII letters included, which is not CEL's ASCII-only fold."
+    },
     "timestamp/equals/bare-attribute-against-another-spelling": {
       "status": "unsupported",
       "reason": "eq compares 'request.resource.attr.createdAt' against a String constant, but it maps to a JavaInstantColumnType column. CEL decides a comparison between those from the values alone — equality is false and an ordering raises a no-overload error — while SQL coerces one side, and MySQL coerces the column, so the filter returns rows the PDP denies. Compare it against a value of the column's own type, or map the attribute onto one of the kinds this adapter compares: text, integer, floating-point, decimal or boolean. A temporal column is compared by wrapping both sides in timestamp()."
@@ -521,6 +597,18 @@
       "status": "unsupported",
       "reason": "Two instant columns compared WITHOUT timestamp(): CEL compares their RFC 3339 STRINGS, so one instant written two ways is unequal, while SQL compares instants. The operand-type guard refuses two temporal columns under a plain comparison"
     },
+    "timestamp/get-full-year/equals-year-boundary-instant": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered: the year of an instant is read per dialect and depends on the session time zone on PostgreSQL and MySQL."
+    },
+    "timestamp/get-full-year/negated-greater-than": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered: the year of an instant is read per dialect and depends on the session time zone on PostgreSQL and MySQL."
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered, and createdBy is a text column: timestamp() over it would need CEL's RFC 3339 parse in SQL."
+    },
     "timestamp/greater-than/shifted-past-year-9999": {
       "status": "unsupported",
       "reason": "timestamp() + duration() compared with a timestamp whose solved bound leaves CEL's timestamp range (years 1 to 9999)."
@@ -528,6 +616,10 @@
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
       "reason": "lt compares 'request.resource.attr.createdAt' against a String constant, but it maps to a JavaInstantColumnType column. CEL decides a comparison between those from the values alone — equality is false and an ordering raises a no-overload error — while SQL coerces one side, and MySQL coerces the column, so the filter returns rows the PDP denies. Compare it against a value of the column's own type, or map the attribute onto one of the kinds this adapter compares: text, integer, floating-point, decimal or boolean. A temporal column is compared by wrapping both sides in timestamp()."
+    },
+    "type-mismatch/equals/size-against-string": {
+      "status": "unsupported",
+      "reason": "size() compared with a string is a type mismatch the adapter does not fold: a count is compared only with a number."
     },
     "type-mismatch/subtract/negated-string-minus-number": {
       "status": "unsupported",

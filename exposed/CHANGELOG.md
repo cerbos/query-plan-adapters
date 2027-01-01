@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed an over-grant: a list read through a to-one relation, negated under `in` against a list
+  of scalars (`!(R.attr.mainCategory.subNames in ["x", "y"])`), matched the rows that have no
+  such relation. The membership is false only where the relation exists; an absent one is CEL's
+  missing-attribute error, which now stays denied.
 - These shapes now translate instead of throwing `UnsupportedPlanShapeException` or
   `UnmappedAttributeException`:
   - int arithmetic over one `size()` of a text column and constants (`size(R.attr.aString) / 2 > 1`),
