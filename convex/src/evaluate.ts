@@ -90,23 +90,9 @@ export const evaluate = (
 
   if (isVariable(operand)) return lookUp(operand.name, scope);
 
-  if (!isExpression(operand)) {
-    throw new UnsupportedQueryPlanError("Invalid Cerbos expression structure");
-  }
+  const { operator, operands } = expressionOf(operand);
 
-  const operator = operatorFor(operand.operator);
-
-  if (!operator) {
-    throw new UnsupportedQueryPlanError(
-      `Unsupported operator: ${operand.operator}`,
-    );
-  }
-
-  return operator.evaluate({
-    operator: operand.operator,
-    operands: operand.operands,
-    scope,
-  });
+  return operatorOf(operator).evaluate({ operator, operands, scope });
 };
 
 /**
@@ -1317,8 +1303,22 @@ const OPERATORS = {
   overlaps: { evaluate: hierarchyRelation },
 } satisfies Record<string, Operator>;
 
-/** The operator's entry, or undefined for one the adapter does not know. */
-export const operatorFor = (name: string): Operator | undefined =>
-  Object.prototype.hasOwnProperty.call(OPERATORS, name)
-    ? lookup(OPERATORS, name)
-    : undefined;
+/** The operand as an operator node; any other shape is a malformed plan. */
+export const expressionOf = (operand: PlanExpressionOperand): PlanExpression => {
+  if (!isExpression(operand)) {
+    throw new UnsupportedQueryPlanError("Invalid Cerbos expression structure");
+  }
+
+  return operand;
+};
+
+/** The operator's entry in the roster; one the adapter does not know throws. */
+export const operatorOf = (name: string): Operator => {
+  const operator: Operator | undefined = lookup(OPERATORS, name);
+
+  if (!operator) {
+    throw new UnsupportedQueryPlanError(`Unsupported operator: ${name}`);
+  }
+
+  return operator;
+};
