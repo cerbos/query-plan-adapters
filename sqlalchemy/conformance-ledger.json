@@ -113,6 +113,10 @@
       "status": "unsupported",
       "reason": "int() is what gives `%` an integer operand, and it has no faithful SQL lowering (CAST rounds where CEL truncates toward zero), so the cast is refused before the modulo is reached."
     },
+    "arithmetic/modulo/double-expression-operand": {
+      "status": "unsupported",
+      "reason": "'%' cannot be lowered: CEL defines it only over integers, attribute numbers are doubles (a no-such-overload error that must stay denied under negation), and int() has no faithful SQL CAST."
+    },
     "arithmetic/modulo/literal-zero-divisor-negated": {
       "status": "unsupported",
       "reason": "int() has no faithful SQL CAST: CAST reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero."
@@ -341,12 +345,41 @@
       "status": "unsupported",
       "reason": "size() over a ternary is not lowered: its branches are folded only by list concatenation and equality with a literal."
     },
+    "collection/has-all/list-holding-attribute": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAll against a list built from an attribute: the list is read per row, and SQL has no list value to test the stored list against."
+    },
     "collection/has-all/scalar-receiver": {
       "status": "unsupported",
       "pdp": [
         "0.58.0"
       ],
       "reason": "hasAll lowers to hasIntersection, which is translated only over a Relation or its map() projection; over a scalar column it is a CEL no-overload error."
+    },
+    "collection/has-any/bool-list-against-number-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAny is translated only against a literal list, not between two stored lists."
+    },
+    "collection/has-exactly/mapped-names-against-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasExactly is translated only against a literal list, not between a map() projection and a stored list."
+    },
+    "collection/has-intersection/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "A list constructed from attributes is lowered only as the range of exists()/all() or the right operand of in: SQL has no list value."
+    },
+    "collection/has-intersection/negated-two-resource-lists-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only against a literal list."
     },
     "collection/has-intersection/scalar-field-against-empty-literal-list": {
       "status": "unsupported",
@@ -355,6 +388,13 @@
     "collection/has-intersection/two-resource-lists": {
       "status": "unsupported",
       "reason": "hasIntersection is translated only against a literal list."
+    },
+    "collection/has-only/attribute-list-receiver": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasOnly with a list built from an attribute as the receiver: the list is read per row, and SQL has no list value to test against the stored list."
     },
     "collection/index/first-element-of-object-list": {
       "status": "unsupported",
@@ -387,6 +427,10 @@
     "collection/intersect/equals-empty-list": {
       "status": "unsupported",
       "reason": "Two-list intersect has no SQL lowering, and the relation-mapped tagNames reaches it outside any operator override."
+    },
+    "collection/is-subset/two-resource-lists": {
+      "status": "unsupported",
+      "reason": "isSubset is translated only against a literal list."
     },
     "collection/map/as-whole-condition": {
       "status": "unsupported",
@@ -576,9 +620,25 @@
       "status": "unsupported",
       "reason": "Same key-membership refusal as `membership/in/map-attribute-keys`, under negation."
     },
+    "membership/in/negated-projected-list-in-scalar-list": {
+      "status": "unsupported",
+      "reason": "Membership with a structured element has no scalar SQL lowering: the needle is a whole list."
+    },
     "membership/in/number-list-in-scalar-list": {
       "status": "unsupported",
       "reason": "Membership in a declared collection supports only scalar literal elements."
+    },
+    "null/equals/ternary-arm-explicit-null-attribute-against-null": {
+      "status": "unsupported",
+      "reason": "A ternary that can select null, compared with null: its SQL NULL is also what a missing condition or a missing branch yields, which CEL raises on."
+    },
+    "null/equals/ternary-arm-omitted-attribute-against-null": {
+      "status": "unsupported",
+      "reason": "A ternary that can select null, compared with null: its SQL NULL is also what a missing condition or a missing branch yields, which CEL raises on."
+    },
+    "null/equals/ternary-with-unknown-condition-against-null": {
+      "status": "unsupported",
+      "reason": "dyn() is not an operator the adapter lowers."
     },
     "null/equals/to-one-relation-against-null": {
       "status": "unsupported",
@@ -636,6 +696,10 @@
       "status": "unsupported",
       "reason": "Once dyn() is unwrapped, filter() over a principal list is folded only under exists(), all() and exists_one(); as a whole condition it is a CEL no-overload error."
     },
+    "principal/filter/negated-as-whole-condition-over-non-null-attribute": {
+      "status": "unsupported",
+      "reason": "filter() over a literal collection is a list, which has no SQL value: only exists(), all() and exists_one() fold into a flat filter."
+    },
     "principal/map/as-whole-condition": {
       "status": "unsupported",
       "reason": "Once dyn() is unwrapped, map() over a principal list is folded only under exists(), all() and exists_one(); as a whole condition it is a CEL no-overload error."
@@ -663,6 +727,10 @@
     "regex/matches/field-to-field": {
       "status": "unsupported",
       "reason": "matches() is lowered only for a constant pattern, which is parsed as RE2 before translation; a pattern read from a row would reach the database's own regex dialect, which is not RE2."
+    },
+    "regex/matches/lazy-repetition": {
+      "status": "unsupported",
+      "reason": "A lazy repetition of a group matches an unbounded set of strings. The adapter lowers only patterns whose matches are a finite set of literals under anchors, every character from a small set, or a prefix and suffix around non-newline characters, because no store's regex dialect is RE2."
     },
     "regex/matches/negated-case-fold-perl-word-class": {
       "status": "unsupported",
@@ -776,6 +844,10 @@
       "status": "unsupported",
       "reason": "Bare temporal attributes compare RFC 3339 strings in CEL; a stored timestamp loses the original spelling, so both operands need timestamp()."
     },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "timestamp() requires an RFC 3339 literal or a SQLAlchemy DateTime column, and createdBy is a String column."
+    },
     "timestamp/greater-or-equal/nanosecond-literal-past-stored-microsecond": {
       "status": "unsupported",
       "reason": "A timestamp literal finer than a microsecond is refused: SQL stores and binds instants to the microsecond, so the literal would be rounded to a different instant than the policy names."
@@ -820,6 +892,10 @@
       "status": "unsupported",
       "reason": "string() over a number cannot be lowered to SQL CAST: CEL prints an attribute double in Go's shortest %g form (\"1e+06\", \"2\", \"-0\") where CAST prints 1000000 or 2.0, and SQL compares -0.0 equal to 0.0 (SQLite stores it as 0.0), so the sign CEL prints is unreadable."
     },
+    "type-mismatch/equals/size-against-string": {
+      "status": "unsupported",
+      "reason": "dyn() is not an operator the adapter lowers."
+    },
     "type-mismatch/has-intersection/against-string-value": {
       "status": "unsupported",
       "reason": "hasIntersection against a string is a CEL no-overload error, and the adapter translates hasIntersection only against a literal list."
@@ -844,9 +920,17 @@
       "status": "unsupported",
       "reason": "hasIntersection is translated only over a relation or its map() projection; over a scalar column it is a CEL no-overload error."
     },
+    "type-mismatch/has-intersection/negated-to-one-scalar": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only over a Relation or its map() projection, and parent.aString is a scalar column."
+    },
     "type-mismatch/has-intersection/resource-string-list-against-map-element": {
       "status": "unsupported",
       "reason": "The planner emits a list/struct constructor expression here, and the translator has no SQL lowering for a constructed value."
+    },
+    "type-mismatch/has-intersection/to-one-scalar": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only over a Relation or its map() projection, and parent.aString is a scalar column."
     },
     "type-mismatch/in/list-literal-in-resource-string-list": {
       "status": "unsupported",

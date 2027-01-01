@@ -11,6 +11,11 @@
 - `int()` of an attribute mapped to an `Integer` or `Float` column, compared with a whole literal, and `timestamp(x).getFullYear()` compared with a year, translate to a range of the bare column, which keeps its index.
 - `%` with an attribute operand is UNKNOWN, which denies the row under either polarity as CEL's no-such-overload error does, where it raised `UnsupportedPlanError`.
 
+### Fixed
+
+- Fixed an over-grant: a computed value CEL never holds as null, compared with null (`R.attr.aNumber + R.attr.aNumber == null`), matched the rows where an operand is missing, because `IS NULL` is true exactly where CEL raises. `==` is now false and `!=` true where the value exists, and the row stays denied where it does not.
+- **Breaking:** a ternary that can select null, compared with null (`(R.attr.aBool ? R.attr.aString : "x") == null`), now raises `UnsupportedPlanError`. Its SQL `CASE` is NULL for a null arm and for a missing condition or attribute alike, so the filter returned rows Cerbos denies.
+
 ## v0.9.0
 
 ### Fixed

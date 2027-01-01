@@ -143,6 +143,37 @@ def _never_null(operand: Operand | None) -> bool:
     return operand.operator in _NULL_FREE_OPERATORS
 
 
+def _expression_against_null(
+    operator: str, operands: tuple[Operand, ...], resolved: tuple[Any, Any]
+) -> Any:
+    """``==``/``!=`` between an expression and the null literal.
+
+    An expression CEL never evaluates to null differs from null wherever it has a value, and
+    its SQL NULL is an error, so IS NULL would return exactly the rows CEL denies. A ternary
+    that can select null holds a NULL for an error too, and the two cannot be told apart.
+    """
+    if operator not in ("eq", "ne"):
+        return None
+    for side in (0, 1):
+        expression, literal = operands[side], operands[1 - side]
+        if not (
+            isinstance(expression, Expr)
+            and isinstance(literal, Value)
+            and literal.value is None
+        ):
+            continue
+        if _never_null(expression):
+            return case(
+                (is_not_null(resolved[side]), true() if operator == "ne" else false())
+            )
+        if expression.operator == "if":
+            raise UnsupportedPlanError(
+                "a ternary that can select null, compared with null: its SQL NULL is also "
+                "what a missing condition or a missing branch yields, which CEL raises on"
+            )
+    return None
+
+
 _ORDERING_AND_EQUALITY = frozenset({"eq", "ne", "lt", "le", "gt", "ge"})
 
 _BARE_TEMPORAL_REFUSAL = (
@@ -963,6 +994,9 @@ class Translator:
 
         left = self._resolve(operands[0])
         right = self._resolve(operands[1])
+        against_null = _expression_against_null(operator, operands, (left, right))
+        if against_null is not None:
+            return against_null
         plain = self._apply(operator, left, right)
         explicit_null = self._explicit_null_beside_expression(
             operator, operands, (left, right), plain
