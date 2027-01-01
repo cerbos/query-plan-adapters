@@ -9,6 +9,8 @@ module Cerbos
         private
 
         def string_match(operator, receiver, needle)
+          return cel_type_error if composite?(receiver) || composite?(needle)
+
           reject_collection(operator, receiver)
           reject_collection(operator, needle)
           return cel_type_error if known_non_string?(receiver) || known_non_string?(needle)
@@ -18,14 +20,21 @@ module Cerbos
           matcher.match(receiver, needle, **STRING_MATCHES.fetch(operator))
         end
 
-        # CEL's `upperAscii()` folds only `a`-`z`. SQL `UPPER` follows the database's locale
+        # CEL's `upperAscii()` folds only `a`-`z`, and `lowerAscii()` only `A`-`Z`. SQL `UPPER` follows the database's locale
         # and folds `é` to `É` too, so each ASCII letter is replaced on its own; `REPLACE`
         # matches exactly, whatever the column's collation.
-        def upper_ascii(value)
-          require_string_operand("upperAscii", value)
-          return value.tr("a-z", "A-Z") if value.is_a?(::String)
+        def upper_ascii(value) = fold_ascii("upperAscii", value, :upcase)
 
-          folded = ("a".."z").reduce(value) { |text, letter| SqlSupport.function(:REPLACE, [text, letter, letter.upcase]) }
+        def lower_ascii(value) = fold_ascii("lowerAscii", value, :downcase)
+
+        def fold_ascii(operator, value, fold)
+          require_string_operand(operator, value)
+          from, to = ["a-z", "A-Z"].then { |ranges| (fold == :upcase) ? ranges : ranges.reverse }
+          return value.tr(from, to) if value.is_a?(::String)
+
+          folded = ("a".."z").reduce(value) { |text, letter|
+            SqlSupport.function(:REPLACE, [text, letter.public_send(fold).swapcase, letter.public_send(fold)])
+          }
           record_cel_type(folded, :string)
         end
 
@@ -36,7 +45,7 @@ module Cerbos
         # is NULL for it, even where the pattern matches every string.
         def regex_match(receiver, pattern)
           reject_collection("matches", receiver)
-          return cel_type_error if known_non_string?(receiver)
+          return cel_type_error if known_non_string?(receiver) || composite?(receiver) || composite?(pattern)
           unless pattern.is_a?(::String)
             raise UnsupportedOperatorError,
               "matches is translated only with a constant pattern, got #{describe(pattern)}"

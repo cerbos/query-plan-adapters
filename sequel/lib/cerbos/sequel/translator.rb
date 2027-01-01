@@ -70,7 +70,7 @@ module Cerbos
       # `"true"`/`"false"` rather than whatever the database renders a predicate as. `if` is
       # boolean only when an arm is: see {#ternary}.
       BOOLEAN_OPERATORS = (
-        %w[and or not exists all exists_one has in hasIntersection isSubset ancestorOf descendentOf overlaps] +
+        %w[and or not exists all exists_one has in hasIntersection has_intersection isSubset ancestorOf descendentOf overlaps] +
         COMPARISONS + STRING_MATCHES.keys + %w[matches]
       ).freeze
 
@@ -134,12 +134,14 @@ module Cerbos
         "matches" => Operator.new(2, ->(receiver, pattern) { regex_match(receiver, pattern) }),
         "in" => Operator.new(2, ->(needle, haystack) { membership(needle, haystack) }),
         "hasIntersection" => Operator.new(2, ->(left, right) { has_intersection(left, right) }),
+        "has_intersection" => Operator.new(2, ->(left, right) { has_intersection(left, right) }),
         "except" => Operator.new(2, ->(left, right) { except(left, right) }),
         "size" => Operator.new(1, ->(target) { size(target) }),
         "timestamp" => Operator.new(1, ->(value) { timestamp(value) }),
         "string" => Operator.new(1, ->(value) { cast_to_string(value) }),
         "double" => Operator.new(1, ->(value) { cast_to_double(value) }),
         "int" => Operator.new(1, ->(value) { cast_to_int(value) }),
+        "index" => Operator.new(2, ->(container, key) { list_element(container, key) }),
         "list" => Operator.new(nil, ->(*values) { values }),
         "set-field" => Operator.new(2, ->(key, value) { map_entry(key, value) }),
         "struct" => Operator.new(nil, ->(*entries) { map_literal(entries) }),
@@ -150,8 +152,10 @@ module Cerbos
         "intersect" => Operator.new(2, ->(left, right) { set_operation("intersect", left, right) }),
         "isSubset" => Operator.new(2, ->(left, right) { is_subset(left, right) }),
         "upperAscii" => Operator.new(1, ->(value) { upper_ascii(value) }),
+        "lowerAscii" => Operator.new(1, ->(value) { lower_ascii(value) }),
         "duration" => Operator.new(1, ->(value) { duration(value) }),
-        "timeSince" => Operator.new(1, ->(value) { time_since(value) })
+        "timeSince" => Operator.new(1, ->(value) { time_since(value) }),
+        "getFullYear" => Operator.new(1..2, ->(value, zone = nil) { full_year(value, zone) })
       }.freeze
 
       # Operand counts, derived from OPERATORS. Kept because the constant was reachable before
@@ -207,6 +211,7 @@ module Cerbos
         # expression, and that same object goes through the translation without a change. Thus
         # identity is the correct comparison here.
         @column_types = {}.compare_by_identity
+        @db_types = {}.compare_by_identity
         @not_null_columns = {}.compare_by_identity
         @timestamp_operands = {}.compare_by_identity
         @cel_types = {}.compare_by_identity
@@ -214,6 +219,7 @@ module Cerbos
         @omitted_attributes = {}.compare_by_identity
         @now = nil
         @cel_errors = {}.compare_by_identity
+        @position_guards = {}.compare_by_identity
         environment = Environment.new(translator: self, bindings: {})
         # A computed string (upperAscii(), a concatenation) collates like a string column.
         string_typed = ->(node) { column_type(node) || ((cel_type(node) == :string) ? :string : nil) }
@@ -251,6 +257,7 @@ module Cerbos
         column = owner_model&.db_schema&.[](column_name.to_sym)
         type = ColumnTypes.type(owner_model, column_name)
         @column_types[node] = type if type
+        @db_types[node] = column[:db_type].to_s.downcase if column
         # A column read through a to-one hop is NULL where the hop is absent.
         plain = [::Sequel::SQL::QualifiedIdentifier, ::Sequel::SQL::Identifier, ColumnTypes::TextForm].any? { |kind| node.is_a?(kind) }
         @not_null_columns[node] = true if plain && column && column[:allow_null] == false
@@ -370,6 +377,7 @@ module Cerbos
         when "if" then ternary(operands, environment)
         when "exists", "all", "exists_one", "filter", "map" then macro(operator, operands, environment)
         when "index" then index_access(operands, environment)
+        when "get-field" then field_access(operands, environment)
         when "has" then presence(operands, environment)
         when "lambda"
           raise InvalidPlanError, "lambda outside a collection macro"
@@ -383,6 +391,11 @@ module Cerbos
       end
 
       def as_predicate(value)
+        if value.is_a?(Values::ConditionalValue)
+          return branches(value.condition, as_predicate(value.then_value), as_predicate(value.else_value))
+        end
+        return cel_type_error if value.is_a?(Values::IEEEConstant)
+
         # A constant list, map or scalar where a boolean belongs is a CEL error on every row, and
         # none of them may reach `where`, which reads a Hash or an Array as conditions of its own.
         return cel_type_error if value.is_a?(Hash) || value.is_a?(Array) || value.is_a?(Numeric) ||
@@ -405,9 +418,8 @@ module Cerbos
         # as an integer, and a CASE or a NOT over a bare column then reads a number and not a
         # truth value. A comparison with TRUE has the same result, and this is also true for
         # NULL.
-        return SqlSupport.comparison("eq", value, true) if column_type(value) == :boolean
-
-        SqlSupport.to_predicate(value)
+        predicate = (column_type(value) == :boolean) ? SqlSupport.comparison("eq", value, true) : SqlSupport.to_predicate(value)
+        guard_positions([value], predicate)
       end
 
       # --- structural operators -------------------------------------------------------
@@ -445,8 +457,8 @@ module Cerbos
         end
 
         condition = predicate(operands[0], environment)
-        then_value = evaluate(operands[1], environment)
-        else_value = evaluate(operands[2], environment)
+        then_value = positioned_arm(evaluate(operands[1], environment))
+        else_value = positioned_arm(evaluate(operands[2], environment))
 
         reject_double_text("if", then_value)
         reject_double_text("if", else_value)
@@ -455,12 +467,12 @@ module Cerbos
         if [then_value, else_value].any? { |value| value.is_a?(Hash) || collection?(value) }
           raise UnsupportedOperatorError, "A ternary with a map or collection arm is not translated"
         end
+        return cel_type_error if cel_error?(condition)
         # The CASE would hide the error from {#apply}: `(c ? size(aNumber) : 1) in [2, null]`
-        # would test the CASE with IS NULL, TRUE wherever `c` picks the error arm.
-        if [condition, then_value, else_value].any? { |value| cel_error?(value) }
-          raise UnsupportedOperatorError,
-            "A ternary over a CEL type error (a string function or size() over a number or a " \
-            "boolean) cannot keep the error once its branches are folded into a CASE"
+        # would test the CASE with IS NULL, TRUE wherever `c` picks the error arm. So the
+        # ternary is held for each consumer to take arm by arm, where the error arm is UNKNOWN.
+        if [then_value, else_value].any? { |value| cel_error?(value) }
+          return Values::ConditionalValue.new(condition: condition, then_value: then_value, else_value: else_value)
         end
 
         # An arm with a value that is not finite must not go to the database. Thus the
@@ -560,7 +572,43 @@ module Cerbos
         values.each { |value| reject_double_text(operator, value) } if override || !%w[eq ne].include?(operator)
         plain = override ? override.call(*values) : dispatch(operator, values)
 
-        with_null_conventions(operator, values, plain, overridden: !override.nil?)
+        guard_positions(values, with_null_conventions(operator, values, plain, overridden: !override.nil?))
+      end
+
+      # A list element read by position carries a guard: the position is in range, and the hops
+      # to the list exist. Out of range is a CEL error, so every operator over the element is
+      # UNKNOWN there, as `CASE WHEN <in range> THEN <result> END`, with no ELSE. The guard is
+      # applied around the operator, not to the element: a NULL element is a null value that
+      # `== null` and `!=` answer definitely, which an unguarded NULL past the end would mimic.
+      def guard_positions(values, result)
+        guards = values.filter_map { |value| @position_guards[value] if SqlSupport.sql_node?(value) }
+        return result if guards.empty? || result.nil? || cel_error?(result)
+
+        unless SqlSupport.sql_node?(result) || result == true || result == false
+          raise UnsupportedOperatorError,
+            "A list element read by position can only reach an operator with a scalar " \
+            "result, got #{describe(result)}"
+        end
+
+        carry_types(result, SqlSupport.case_node([[SqlSupport.and_node(guards), result]]))
+      end
+
+      # A ternary arm read by position takes its guard here: the branches CASE would hide it.
+      # The arm loses the element's null convention, so a NULL element is UNKNOWN there, which
+      # denies as the error would, where CEL compares the null value.
+      def positioned_arm(value)
+        return value unless SqlSupport.sql_node?(value) && @position_guards.key?(value)
+
+        guard_positions([value], value)
+      end
+
+      # The types recorded for one node, carried to the node that replaces it. Never a null
+      # convention: the replacement is NULL where the original errors.
+      def carry_types(from, to)
+        @column_types[to] = @column_types[from] if @column_types.key?(from)
+        @cel_types[to] = @cel_types[from] if @cel_types.key?(from)
+        @timestamp_operands[to] = true if @timestamp_operands.key?(from)
+        to
       end
 
       def dispatch(operator, values)
@@ -667,7 +715,8 @@ module Cerbos
           value.is_a?(Values::ConcatenatedList) ||
           value.is_a?(Values::SetOperation) ||
           value.is_a?(Values::ConstantList) ||
-          value.is_a?(Values::ConstantProjection)
+          value.is_a?(Values::ConstantProjection) ||
+          value.is_a?(Values::IndexedElement)
       end
 
       # A value that may be NaN or an Infinity. It stays out of SQL until a comparison
@@ -719,6 +768,7 @@ module Cerbos
         when Values::TimeSince then "timeSince()"
         when Values::ShiftedTimestamp then "a timestamp shifted by a duration"
         when Values::ConditionalValue then "a ternary"
+        when Values::IndexedElement then "an element of an association of structs"
         else "#{value.inspect} (#{value.class})"
         end
       end

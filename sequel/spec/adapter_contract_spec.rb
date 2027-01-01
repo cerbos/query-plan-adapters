@@ -225,20 +225,6 @@ RSpec.describe Cerbos::Sequel do
   end
 
   describe "casts that SQL cannot make the way CEL does" do
-    it "raises for int() over a string column" do
-      # CEL reads a whole string or makes an error, and Cerbos then denies the row. SQLite
-      # reads the digits at the front, so CAST('1junk' AS INTEGER) is 1 and the filter would
-      # keep a row that the PDP denies.
-      expect {
-        described_class.query_plan_to_dataset(
-          plan: conditional(expression("gt",
-            expression("int", variable("s")), value(0))),
-          model: EdgeDocument, attributes: {"s" => field("title")}
-        )
-      }.to raise_error(Cerbos::Sequel::UnsupportedOperatorError,
-        /int\(\) applied to a :string column/)
-    end
-
     # Kind 2: the column type is the caller's schema, and the corpus maps its numbers to
     # integer and double columns only. int() over a double column is translated (the corpus
     # proves it); over an exact decimal the attribute is a rounded double, so it stays refused.
@@ -445,6 +431,28 @@ RSpec.describe Cerbos::Sequel do
         null_attribute_representation: :explicit
       )
       expect(dataset.sql).to match(/`title` IS NULL/)
+    end
+  end
+
+  # Kind 2: `order_field` is the caller's mapping argument, and the harness declares it on every
+  # list it indexes, so no case reads a list through a mapping without one or with a wrong one.
+  describe "the element order of an association" do
+    def first_tag_name(mapping)
+      described_class.query_plan_to_dataset(
+        plan: conditional(expression("eq",
+          expression("index", variable("request.resource.attr.tagNames"), value(0)), value("public"))),
+        model: AdvResource, attributes: {"request.resource.attr.tagNames" => mapping}
+      )
+    end
+
+    it "refuses a position in an association that declares no order_field" do
+      expect { first_tag_name(association(:tags, member_field: "name")) }
+        .to raise_error(Cerbos::Sequel::UnsupportedOperatorError, /has no element order/)
+    end
+
+    it "refuses an order_field that is not a column of the member table" do
+      expect { first_tag_name(association(:tags, member_field: "name", order_field: "rank")) }
+        .to raise_error(Cerbos::Sequel::UnmappedAttributeError, /no column "rank"/)
     end
   end
 

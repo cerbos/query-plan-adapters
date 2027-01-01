@@ -69,8 +69,13 @@ module Cerbos
       # +fields+ can be an association. This is how the adapter resolves a chain with more
       # than one hop, for example
       # <tt>R.attr.categories.exists(c, c.subCategories.exists(s, ...))</tt>.
-      Association = Struct.new(:association, :member_field, :fields) do
-        def initialize(association:, member_field: nil, fields: {})
+      #
+      # +order_field+ is the column whose ascending order is the order of the elements. With
+      # it, <tt>R.attr.tags[0]</tt>, <tt>R.attr.tags == [...]</tt> and the macros with two
+      # variables have a translation. Without it an association has no element order, and the
+      # adapter refuses those shapes.
+      Association = Struct.new(:association, :member_field, :fields, :order_field) do
+        def initialize(association:, member_field: nil, fields: {}, order_field: nil)
           raise ArgumentError, "association is required" if association.nil?
 
           fields.each do |name, mapping|
@@ -82,7 +87,8 @@ module Cerbos
           super(
             association: association.to_sym,
             member_field: member_field&.to_s,
-            fields: fields.transform_keys(&:to_s).freeze
+            fields: fields.transform_keys(&:to_s).freeze,
+            order_field: order_field&.to_s
           )
         end
       end
@@ -109,10 +115,13 @@ module Cerbos
     #   element value
     # @param fields [Hash{String => AttributeMapping::Field, AttributeMapping::Association}]
     #   the member names that the bodies of lambdas use
+    # @param order_field [String, Symbol, nil] the member column whose ascending order is the
+    #   order of the elements, with one value for each row of an owner. It is necessary for
+    #   <tt>tags[0]</tt>, for the equality of a whole list and for the macros with two variables.
     # @return [AttributeMapping::Association]
-    def self.association(association, member_field: nil, fields: {})
+    def self.association(association, member_field: nil, fields: {}, order_field: nil)
       AttributeMapping::Association.new(
-        association: association, member_field: member_field, fields: fields
+        association: association, member_field: member_field, fields: fields, order_field: order_field
       )
     end
   end

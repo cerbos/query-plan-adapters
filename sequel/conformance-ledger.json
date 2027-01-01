@@ -6,10 +6,6 @@
     "nul-in-string": {"reason": "PostgreSQL text cannot hold a NUL character, so a row whose string holds one cannot be stored.", "stores": ["postgres"]}
   },
   "cases": {
-    "arithmetic/add/int-of-string-plus-constant": {
-      "status": "unsupported",
-      "reason": "int() applied to a :string column: CEL reads the WHOLE string or makes an error, and Cerbos then denies the row, but SQL reads the digits at the front and gives a number, so the filter would keep the row. Compare the column directly, or give an operator override."
-    },
     "arithmetic/add/size-plus-int-past-2-53": {
       "status": "unsupported",
       "reason": "An int beside a whole number of 2^53 or more: the plan carries numbers as doubles, so the int the policy wrote is not known and the adapter refuses."
@@ -70,25 +66,9 @@
       "status": "unsupported",
       "reason": "An int beside a whole number of 2^53 or more: the plan carries numbers as doubles, so the int the policy wrote is not known and the adapter refuses."
     },
-    "cast/int/malformed-string": {
-      "status": "unsupported",
-      "reason": "SQL CAST reads a string's leading digits where CEL int() rejects the whole string; int() over a string column is refused."
-    },
-    "cast/int/negated-malformed-string": {
-      "status": "unsupported",
-      "reason": "SQL numeric casts accept malformed string prefixes or coerce them to zero, unlike CEL errors; negation cannot make the conversion safe."
-    },
-    "cast/int/signed-string-before-nul": {
-      "status": "unsupported",
-      "reason": "SQL CAST reads a string's leading digits where CEL int() rejects the whole string; int() over a string column is refused."
-    },
     "cast/int/string-beyond-double-precision": {
       "status": "unsupported",
       "reason": "SQL CAST reads a string's leading digits where CEL int() rejects the whole string; int() over a string column is refused."
-    },
-    "cast/string/from-int-beyond-double-precision": {
-      "status": "unsupported",
-      "reason": "string() wraps int() over a string column, which is refused: CEL reads the whole string or errors, but a SQL CAST reads the leading digits and gives a number."
     },
     "cast/string/from-integral-ternary": {
       "status": "unsupported",
@@ -130,14 +110,6 @@
       "status": "unsupported",
       "reason": "except() is translated only over a list of constants, not over a relation's map() projection."
     },
-    "collection/except/equals-list-literal": {
-      "status": "unsupported",
-      "reason": "The SQL translator has no two-list difference value; the walk refuses except in each arrival position."
-    },
-    "collection/except/negated-as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
     "collection/except/variable-list-over-empty-list": {
       "status": "unsupported",
       "reason": "except() over a projected association is not translated."
@@ -154,14 +126,6 @@
       "status": "unsupported",
       "reason": "Same to-one parent read as a map as collection/exists/map-keys, under negation."
     },
-    "collection/exists/relative-window-in-body": {
-      "status": "unsupported",
-      "reason": "The same sub-microsecond now() literal as `timestamp/less-than/relative-window`, reached inside an exists() body. The comparison puts it into SQL against the temporal column, where Sequel would truncate it to microseconds, so the refusal is the same one"
-    },
-    "collection/exists/two-variable-index-and-element": {
-      "status": "unsupported",
-      "reason": "A two-variable exists() over a list binds each element's position. tagNames is a one_to_many association, and its rows have no position for SQL to bind, so the adapter refuses every two-variable comprehension"
-    },
     "collection/exists/two-variable-map-key-and-value": {
       "status": "unsupported",
       "reason": "A two-variable exists() over a map binds each key beside its value. obj is not a stored map but columns of the resource row, and SQL cannot enumerate a row's columns as keys, so the adapter refuses every two-variable comprehension"
@@ -169,25 +133,6 @@
     "collection/filter/size-of-ternary-over-filtered-literals": {
       "status": "unsupported",
       "reason": "size() requires a string operand, got a ternary."
-    },
-    "collection/has-all/scalar-receiver": {
-      "status": "unsupported",
-      "pdp": [
-        "0.58.0"
-      ],
-      "reason": "hasAll([]) lowers to the negation of hasIntersection with the empty list; over a scalar column that is a CEL no-overload error, and the adapter refuses a non-collection operand."
-    },
-    "collection/has-intersection/deprecated-snake-case": {
-      "status": "unsupported",
-      "reason": "The planner passes the deprecated has_intersection spelling through unchanged, and the adapter translates only hasIntersection."
-    },
-    "collection/has-intersection/empty-literal-list": {
-      "status": "unsupported",
-      "reason": "The harness maps tags as a relation of structs with no member field, so a bare hasIntersection over it has no column to compare, even against an empty list."
-    },
-    "collection/has-intersection/scalar-field-against-empty-literal-list": {
-      "status": "unsupported",
-      "reason": "hasIntersection over a scalar column is a CEL no-overload error; the adapter refuses a non-collection operand rather than answer the empty list's false."
     },
     "collection/has-intersection/two-resource-lists": {
       "status": "unsupported",
@@ -200,81 +145,9 @@
       ],
       "reason": "hasOnly lowers to isSubset, which translates only a stored list or relation against a literal list, not a map() projection."
     },
-    "collection/index/first-element-of-boolean-list": {
-      "status": "unsupported",
-      "reason": "Positional access into a list of booleans, the same refusal as `collection/index/first-element-of-string-list`: `index` has no case in the translator's operator dispatch, so the walk falls through to the generic unsupported-operator refusal before the comparison around it is built. `aBoolList` is a one_to_many association mapped by member field, and an association mapping carries no element order, so `aBoolList[0]` names whichever row the engine returns first without an ORDER BY the plan does not carry. A caller whose element table has a position column, as the harness table does, can supply the override the message offers"
-    },
-    "collection/index/first-element-of-number-list": {
-      "status": "unsupported",
-      "reason": "Positional access into a list of numbers, the same refusal as `collection/index/first-element-of-string-list`: `index` has no case in the translator's operator dispatch, so the walk falls through to the generic unsupported-operator refusal before the comparison around it is built. `aNumberList` is a one_to_many association mapped by member field, and an association mapping carries no element order, so `aNumberList[0]` names whichever row the engine returns first without an ORDER BY the plan does not carry. A caller whose element table has a position column, as the harness table does, can supply the override the message offers"
-    },
-    "collection/index/first-element-of-object-list": {
-      "status": "unsupported",
-      "reason": "A one_to_many association has no element order, so list indexing is refused."
-    },
-    "collection/index/first-element-of-string-list": {
-      "status": "unsupported",
-      "reason": "Positional access into a scalar list. `index` has no case in the translator's operator dispatch at all, so the walk falls through to the generic unsupported-operator refusal rather than to a leaf-operand guard — which is why the message names the operator and offers an override. No case was written because row order in a SQL table is not defined without an ORDER BY the plan does not carry: `tagNames` is a one_to_many association, and `tagNames[0]` names whichever row the engine happens to return first. A caller whose table has a deterministic ordering column can express it faithfully, and the override the message offers is that escape hatch"
-    },
-    "collection/index/first-element-of-string-list-equals-null": {
-      "status": "unsupported",
-      "reason": "Positional access into a scalar list. `index` has no case in the translator's operator dispatch at all, so the walk falls through to the generic unsupported-operator refusal rather than to a leaf-operand guard — which is why the message names the operator and offers an override. No case was written because row order in a SQL table is not defined without an ORDER BY the plan does not carry: `tagNames` is a one_to_many association, and `tagNames[0]` names whichever row the engine happens to return first. A caller whose table has a deterministic ordering column can express it faithfully, and the override the message offers is that escape hatch"
-    },
-    "collection/index/fractional-position": {
-      "status": "unsupported",
-      "reason": "Relational associations do not expose CEL positional scalar-list indexing; the adapter refuses index before building a query."
-    },
-    "collection/index/integral-double-position": {
-      "status": "unsupported",
-      "reason": "Relational associations do not expose CEL positional scalar-list indexing; the adapter refuses index before building a query."
-    },
-    "collection/index/negated-first-element-of-boolean-list": {
-      "status": "unsupported",
-      "reason": "Positional access into a list of booleans, the same refusal as `collection/index/first-element-of-string-list`: `index` has no case in the translator's operator dispatch, so the walk falls through to the generic unsupported-operator refusal before the comparison around it is built. `aBoolList` is a one_to_many association mapped by member field, and an association mapping carries no element order, so `aBoolList[0]` names whichever row the engine returns first without an ORDER BY the plan does not carry. A caller whose element table has a position column, as the harness table does, can supply the override the message offers"
-    },
-    "collection/index/negated-first-element-of-number-list": {
-      "status": "unsupported",
-      "reason": "Positional access into a list of numbers, the same refusal as `collection/index/first-element-of-string-list`: `index` has no case in the translator's operator dispatch, so the walk falls through to the generic unsupported-operator refusal before the comparison around it is built. `aNumberList` is a one_to_many association mapped by member field, and an association mapping carries no element order, so `aNumberList[0]` names whichever row the engine returns first without an ORDER BY the plan does not carry. A caller whose element table has a position column, as the harness table does, can supply the override the message offers"
-    },
-    "collection/index/negated-first-element-of-object-list": {
-      "status": "unsupported",
-      "reason": "A one_to_many association has no element order, so list indexing is refused, as in collection/index/first-element-of-object-list."
-    },
-    "collection/index/negated-first-element-of-string-list": {
-      "status": "unsupported",
-      "reason": "Positional access into a scalar list. `index` has no case in the translator's operator dispatch at all, so the walk falls through to the generic unsupported-operator refusal rather than to a leaf-operand guard — which is why the message names the operator and offers an override. No case was written because row order in a SQL table is not defined without an ORDER BY the plan does not carry: `tagNames` is a one_to_many association, and `tagNames[0]` names whichever row the engine happens to return first. A caller whose table has a deterministic ordering column can express it faithfully, and the override the message offers is that escape hatch"
-    },
-    "collection/index/negated-out-of-bounds": {
-      "status": "unsupported",
-      "reason": "Relational associations do not expose CEL positional scalar-list indexing; the adapter refuses index before building a query."
-    },
-    "collection/index/negative-position": {
-      "status": "unsupported",
-      "reason": "Relational associations do not expose CEL positional scalar-list indexing; the adapter refuses index before building a query."
-    },
-    "collection/index/position-past-int32": {
-      "status": "unsupported",
-      "reason": "An association has no order, so indexing a list mapped to one is refused at `index`."
-    },
     "collection/index/positional-read-of-joined-list-inside-list-index": {
       "status": "unsupported",
       "reason": "An association has no order, so indexing a list mapped to one is refused at `index`."
-    },
-    "collection/map/equals-list-literal": {
-      "status": "unsupported",
-      "reason": "map() is held as a projected association until size() or hasIntersection() gives it a scalar meaning as an aggregate or an EXISTS subquery. Comparing the ordered projection itself to a literal list gives it neither, and a correlated subquery has no ordering to compare element-wise against, so the held projection reaches a plain value position and is refused there"
-    },
-    "collection/map/list-inequality-missing-field": {
-      "status": "unsupported",
-      "reason": "Equality between a map() projection and a list literal is refused: SQL has no list value to compare."
-    },
-    "collection/map/negated-list-equality-missing-field": {
-      "status": "unsupported",
-      "reason": "Equality between a map() projection and a list literal is refused: SQL has no list value to compare."
-    },
-    "collection/map/negated-membership-missing-parent-needle": {
-      "status": "unsupported",
-      "reason": "`in` between columns under mixed null conventions (an :omitted needle, :explicit members) cannot keep both NULL meanings, so the adapter refuses."
     },
     "column/equals/float-exact": {
       "status": "unsupported",
@@ -316,10 +189,6 @@
       "status": "unsupported",
       "reason": "`==` between lists holding a computed element (`aDouble / 0.0`, NaN where aDouble is 0) is refused: the comparison would fold in Ruby, whose equality calls NaN equal to itself where CEL's does not."
     },
-    "comparison/equals/number-list-against-negative-zero-list": {
-      "status": "unsupported",
-      "reason": "A whole list attribute compared with a list literal: the list is an association, which SQL cannot compare as one value."
-    },
     "comparison/equals/number-list-against-scalar": {
       "status": "unsupported",
       "reason": "A whole list attribute compared with a scalar: the list is an association, which a comparison cannot take."
@@ -327,14 +196,6 @@
     "comparison/equals/projected-list-against-scalar": {
       "status": "unsupported",
       "reason": "A whole list attribute compared with a scalar: the list is an association, which a comparison cannot take."
-    },
-    "comparison/equals/whole-list-literal": {
-      "status": "unsupported",
-      "reason": "An association collection is not a scalar SQL comparison operand; the adapter refuses whole-list equality rather than compare a member."
-    },
-    "comparison/equals/whole-list-literal-order-and-multiplicity": {
-      "status": "unsupported",
-      "reason": "An association collection is not a scalar SQL comparison operand; the adapter refuses whole-list equality rather than compare a member."
     },
     "comparison/equals/whole-list-literal-through-to-one-chain": {
       "status": "unsupported",
@@ -348,33 +209,13 @@
       "status": "unsupported",
       "reason": "A whole list attribute compared with a scalar: the list is an association, which a comparison cannot take."
     },
-    "comparison/not-equals/number-list-against-zero-list": {
-      "status": "unsupported",
-      "reason": "A whole list attribute compared with a list literal: the list is an association, which SQL cannot compare as one value."
-    },
-    "comparison/not-equals/whole-list-literal": {
-      "status": "unsupported",
-      "reason": "An association collection is not a scalar SQL comparison operand; the adapter refuses whole-list equality rather than compare a member."
-    },
     "comparison/not-equals/whole-list-literal-through-to-one-chain": {
       "status": "unsupported",
       "reason": "A whole list attribute compared with a list literal: the list is an association, which SQL cannot compare as one value."
     },
-    "conditional/ternary/index-in-untaken-branch": {
-      "status": "unsupported",
-      "reason": "The then branch reads aBoolList[0], the same index refusal as collection/index/first-element-of-boolean-list. The translator walks both branches, so the refusal comes even when the condition never takes that branch."
-    },
     "conditional/ternary/nested-over-parent-fields": {
       "status": "unsupported",
       "reason": "Same to-one parent read as a map as membership/in/map-attribute-keys, under negation."
-    },
-    "conditional/ternary/non-boolean-condition": {
-      "status": "unsupported",
-      "reason": "A ternary over a CEL type error (a number as the condition) cannot keep the error once its branches are folded into a CASE, so the adapter refuses it."
-    },
-    "conditional/ternary/non-boolean-condition-boolean-branches": {
-      "status": "unsupported",
-      "reason": "A ternary over a CEL type error (a number as the condition) cannot keep the error once its branches are folded into a CASE, so the adapter refuses it."
     },
     "hierarchy/ancestor-of/delimiter-from-field": {
       "status": "unsupported",
@@ -420,10 +261,6 @@
       "status": "unsupported",
       "reason": "A whole to-one association used as a value (compared, or tested with has()): the adapter maps a to-one association only through its fields and refuses it as a value."
     },
-    "null/in/ternary-with-error-branch-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "A ternary over a CEL type error (a string function or size() over a number or a boolean) cannot keep the error once its branches are folded into a CASE."
-    },
     "null/not-equals/to-one-relation-against-string": {
       "status": "unsupported",
       "reason": "A whole to-one association used as a value (compared, or tested with has()): the adapter maps a to-one association only through its fields and refuses it as a value."
@@ -435,14 +272,6 @@
     "principal/equals/left-unresolved-beside-field-in-ternary-branch": {
       "status": "unsupported",
       "reason": "The planner leaves P.attr.context unresolved in this ternary branch, so the plan compares owner with the variable request.principal.attr.context, which no store holds. The adapter refuses it."
-    },
-    "principal/filter/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped filter() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "principal/map/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped map() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
     "regex/matches/anchors-inside-group": {
       "status": "unsupported",
@@ -544,53 +373,13 @@
       "status": "unsupported",
       "reason": "SQL temporal columns preserve instants but discard the RFC-3339 spelling compared by bare CEL attributes; timestamp wrappers are required."
     },
-    "timestamp/greater-or-equal/nanosecond-literal-past-stored-microsecond": {
-      "status": "unsupported",
-      "reason": "A timestamp literal finer than a microsecond is refused: Sequel truncates sub-microsecond digits when literalizing a Time into SQL, so the filter would compare against a different instant."
-    },
-    "timestamp/greater-than/relative-window-value-first": {
-      "status": "unsupported",
-      "reason": "The same sub-microsecond now() literal as `timestamp/less-than/relative-window`, reached with the operands the other way round. Operand order does not change what a Time binds as, so the refusal is the same one"
-    },
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
       "reason": "A temporal column not wrapped in timestamp() compared with a string literal: CEL compares the request's RFC-3339 text, whose spelling the column does not keep."
     },
-    "timestamp/less-than/nanosecond-literal-past-stored-microsecond": {
-      "status": "unsupported",
-      "reason": "A timestamp literal finer than a microsecond is refused: Sequel truncates sub-microsecond digits when literalizing a Time into SQL, so the filter would compare against a different instant."
-    },
-    "timestamp/less-than/relative-window": {
-      "status": "unsupported",
-      "reason": "The planner folds `now() - duration(\"24h\")` to a literal with nanosecond precision, and Sequel literalizes a Time into SQL at microsecond precision at best — SQLite stores a formatted string and MySQL DATETIME(6) truncates. Rounding the literal compares against a different instant than the policy names, in the direction that admits rows just outside the window, so the adapter refuses rather than move the boundary"
-    },
-    "type-mismatch/contains/list-literal-needle": {
-      "status": "unsupported",
-      "reason": "contains with a list needle is a CEL no-overload error; the adapter requires a string operand and refuses."
-    },
-    "type-mismatch/equals/boolean-list-element-against-number-literal": {
-      "status": "unsupported",
-      "reason": "The cross-type probe `aBoolList[0] == 1 || aNumber == 5`, refused at the `index` in its first disjunct for the same missing element order as `collection/index/first-element-of-boolean-list`, so nothing is emitted for either disjunct. The refusal is also what keeps the cross-type hazard shut on this store: SQLite holds a boolean column as the integer 1, so a positional lowering that compared the stored `aBoolList` element with the literal would return b4 and c1, whose first element is true, where CEL's heterogeneous equality is false for every row"
-    },
-    "type-mismatch/equals/number-list-element-against-boolean-literal": {
-      "status": "unsupported",
-      "reason": "The cross-type probe `aNumberList[0] == true || aNumber == 5`, refused at the `index` in its first disjunct for the same missing element order as `collection/index/first-element-of-number-list`, so nothing is emitted for either disjunct. The refusal is also what keeps the cross-type hazard shut on this store: SQLite reads the literal TRUE as the integer 1, so a positional lowering that compared the stored `aNumberList` element with the literal would return b4, whose first element is 1, where CEL's heterogeneous equality is false for every row"
-    },
-    "type-mismatch/has-intersection/negated-scalar-field-against-literal-list": {
-      "status": "unsupported",
-      "reason": "hasIntersection over a scalar column is a CEL no-overload error that denies under both polarities; the adapter refuses an operand that is not a collection."
-    },
     "type-mismatch/less-than/string-field-against-list-literal": {
       "status": "unsupported",
       "reason": "Ordering against a list literal is a CEL no-overload error; only eq and ne against list literals are translated."
-    },
-    "type-mismatch/matches/list-literal-pattern": {
-      "status": "unsupported",
-      "reason": "matches() is translated only with a constant string pattern; a list pattern is a CEL no-overload error."
-    },
-    "type-mismatch/starts-with/list-literal-needle": {
-      "status": "unsupported",
-      "reason": "startsWith with a list needle is a CEL no-overload error; the adapter requires a string operand and refuses."
     },
     "type-mismatch/string/number-list-attribute": {
       "status": "unsupported",

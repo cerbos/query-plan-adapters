@@ -8,6 +8,7 @@ module Cerbos
         private
 
         def compare(operator, left, right)
+          return cel_type_error if cel_error?(left) || cel_error?(right)
           if left.is_a?(Values::DoubleText) || right.is_a?(Values::DoubleText)
             return compare_double_text(operator, left, right)
           end
@@ -37,10 +38,20 @@ module Cerbos
             return compare(operator, size(filtered_list?(left) ? left : right), 0)
           end
 
+          if %w[eq ne].include?(operator) && [left, right].any? { |value| ordered_list?(value) } &&
+              [left, right].any?(Array)
+            ordered, literal = ordered_list?(left) ? [left, right] : [right, left]
+            return ordered_list_equality(operator, ordered, literal)
+          end
+
           reject_collection(operator, left)
           reject_collection(operator, right)
           assert_timestamp_wrapped(left, right)
           assert_no_bare_temporal_string(left, right)
+          if [left, right].any? { |value| value.is_a?(::Time) && !Timestamps.on_grid?(value) } &&
+              [left, right].any? { |value| timestamp_operand?(value) }
+            return compare_sub_microsecond(operator, left, right)
+          end
           if [left, right].any? { |side| cel_type(side) == :int }
             [left, right].each { |side| int_operand(side) if side.is_a?(Numeric) && side.finite? }
           end
@@ -81,6 +92,26 @@ module Cerbos
           end
 
           SqlSupport.comparison(operator, left, right)
+        end
+
+        # A timestamp literal finer than a microsecond, which the planner folds `now()` to,
+        # against a temporal column. Every supported store keeps at most six fractional digits,
+        # so the column's instant is on the microsecond grid, and an ordering against the
+        # literal is the same ordering against the grid point on the right side of it: `< t` is
+        # `< ceil(t)` and `<= t` is `<= floor(t)`. Equality with an instant off the grid is
+        # false on every row that holds a value, and a missing one stays the error.
+        def compare_sub_microsecond(operator, left, right)
+          time_first = left.is_a?(::Time)
+          time, other = time_first ? [left, right] : [right, left]
+          floor = time.floor(Timestamps::MAX_SUBSECOND_DIGITS)
+          ceil = floor + Rational(1, 10**Timestamps::MAX_SUBSECOND_DIGITS)
+          rounded =
+            case time_first ? Durations::MIRRORED.fetch(operator) : operator
+            when "lt", "ge" then ceil
+            when "le", "gt" then floor
+            else return unknown_if_any([SqlSupport.is_null(other)], operator == "ne")
+            end
+          time_first ? compare(operator, rounded, other) : compare(operator, other, rounded)
         end
 
         # A list or map literal. CEL compares lists element by element, in order, and maps key

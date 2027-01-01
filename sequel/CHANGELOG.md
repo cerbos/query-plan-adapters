@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- `Cerbos::Sequel.association(..., order_field:)` names the member column that orders a list's
+  elements. With it `R.attr.tags[0]`, `R.attr.tags[0].name`, a whole list compared with `==` or
+  `!=` against a list of constants, and the two-variable macros (`tags.exists(i, t, ...)`) are
+  translated instead of refused; a position past the end is UNKNOWN, as CEL's error denies the
+  row.
+- `int()` over a string column is translated: a string spelled as CEL reads one (an optional
+  sign and ASCII digits, within int64) is cast, and any other is UNKNOWN. It was refused.
+- A `timestamp()` literal finer than a microsecond, as the planner folds `now()` into, is
+  compared at the microsecond next to it on the side the comparison needs. It was refused.
+- `lowerAscii()`, and `timestamp(x).getFullYear()` over a datetime column that holds UTC.
+- Shapes that are a CEL error on every row are UNKNOWN instead of refused: a string function or
+  `matches()` with a list operand, `hasIntersection` over a scalar, a ternary whose condition is
+  not a boolean or with such an error in one arm, and a list where a condition belongs behind
+  `dyn()`. `hasIntersection` against an empty list and the deprecated `has_intersection`
+  spelling are translated.
+
 ### Fixed
 
 - **Breaking:** a column under the `enum` or `serialization` plugin (and so `column_encryption`)

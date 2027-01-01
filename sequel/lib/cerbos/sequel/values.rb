@@ -48,6 +48,10 @@ module Cerbos
       # +filter(collection, lambda)+. The translator keeps it until +size()+ uses it.
       FilteredCollection = Struct.new(:scope, :body)
 
+      # `association[position]` over an ordered association of structs, held until `get-field`
+      # reads a member of the element.
+      IndexedElement = Struct.new(:scope, :position)
+
       # +map(collection, lambda)+. The translator keeps it until +hasIntersection()+ or +in+
       # uses it.
       MappedCollection = Struct.new(:scope, :projection)

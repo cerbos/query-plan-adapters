@@ -9,6 +9,7 @@ module Cerbos
         private
 
         def membership(needle, haystack)
+          return cel_type_error if cel_error?(needle) || cel_error?(haystack)
           # `x in map` tests the map's keys in CEL. The planner folds a literal map to `==`, but a
           # map can still arrive as a value; answering FALSE would grant its negation.
           haystack = haystack.keys if haystack.is_a?(Hash)
@@ -253,6 +254,11 @@ module Cerbos
           kind_of_column_type(ColumnTypes.type(scope.model, field))
         end
 
+        def scalar_column?(value)
+          SqlSupport.sql_node?(value) &&
+            (!scalar_kind(value).nil? || TEMPORAL_COLUMN_TYPES.include?(column_type(value)))
+        end
+
         # A constant whose CEL kind differs from the elements' can never equal one of them.
         def cross_type_literal?(value, kind)
           return false if kind.nil? || !constant?(value)
@@ -277,6 +283,9 @@ module Cerbos
 
           case left
           when Values::Collection
+            # Nothing intersects an empty list, whatever the association's members are.
+            return left.scope.guarded(false) if values.empty?
+
             # As with membership: a bare EXISTS is FALSE for an absent parent, so
             # `!hasIntersection(chain, [...])` would be TRUE for it (#315). Literals of another
             # type never intersect.
@@ -300,6 +309,9 @@ module Cerbos
               )
             )
           else
+            # A scalar is CEL's no-overload error, whatever the list holds.
+            return cel_type_error if constant?(left) || scalar_column?(left)
+
             raise UnmappedAttributeError,
               "hasIntersection needs a collection, got #{describe(left)}"
           end

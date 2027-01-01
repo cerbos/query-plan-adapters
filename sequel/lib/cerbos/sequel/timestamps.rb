@@ -35,6 +35,11 @@ module Cerbos
         end
       end
 
+      # True for an instant on the microsecond grid, the finest any supported store keeps.
+      def on_grid?(time)
+        (time.subsec * 10**MAX_SUBSECOND_DIGITS).denominator == 1
+      end
+
       DIGITS_KEY = :cerbos_sequel_bindable_subsecond_digits
 
       # Sequel's MySQL adapter drops every fractional digit of a Time it literalizes unless the
