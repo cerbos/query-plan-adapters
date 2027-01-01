@@ -394,19 +394,7 @@ function rewriteCastComparison(
   const value = literal.value;
 
   if (cast.operator === "string" && isString(value) && !isNamedOperand(column)) {
-    if (isBooleanValued(column, context)) {
-      return renderedBooleanComparison(column, value, operator);
-    }
-
-    // string(int(x)) renders the int in plain decimal, so the comparison is int(x) == k for the
-    // one k that renders as the literal, solved below on the next pass. A literal no int renders
-    // as, or one past 2^53, is left alone: the int's overflow error has no bound an Int column
-    // accepts.
-    const rendered = isOperatorOperand(column) && column.operator === "int" ? Number(value) : NaN;
-
-    return /^(0|-?[1-9][0-9]*)$/.test(value) && Number.isSafeInteger(rendered)
-      ? { operator, operands: [column, { value: rendered }] }
-      : undefined;
+    return renderedExpressionComparison(column, value, operator, context);
   }
 
   if (!isNamedOperand(column)) return undefined;
@@ -421,64 +409,108 @@ function rewriteCastComparison(
     return undefined;
   }
 
+  if (cast.operator === "string" && isString(value)) {
+    return renderedColumnComparison(column, type, value, operator);
+  }
+
+  if (cast.operator === "int" && type === "number" && isNumber(value)) {
+    return truncatedColumnComparison(column, value, operator, positive);
+  }
+
+  return undefined;
+}
+
+/** `column <operator> {}`: no value of the column satisfies it, so its type alone settles it. */
+function unmatchedComparison(column: NamedOperand, operator: string): PlanExpressionOperand {
+  return { operator, operands: [column, { operator: "struct", operands: [] }] };
+}
+
+/** `string(e) == "lit"` over an expression `e` that is not a column. */
+function renderedExpressionComparison(
+  expression: Exclude<PlanExpressionOperand, NamedOperand>,
+  value: string,
+  operator: string,
+  context: TranslationContext
+): PlanExpressionOperand | undefined {
+  if (isBooleanValued(expression, context)) {
+    return renderedBooleanComparison(expression, value, operator);
+  }
+
+  // string(int(x)) renders the int in plain decimal, so the comparison is int(x) == k for the
+  // one k that renders as the literal, solved below on the next pass. A literal no int renders
+  // as, or one past 2^53, is left alone: the int's overflow error has no bound an Int column
+  // accepts.
+  const rendered =
+    isOperatorOperand(expression) && expression.operator === "int" ? Number(value) : NaN;
+
+  return /^(0|-?[1-9][0-9]*)$/.test(value) && Number.isSafeInteger(rendered)
+    ? { operator, operands: [expression, { value: rendered }] }
+    : undefined;
+}
+
+/** `string(column) == "lit"`: the one column value CEL renders as the literal, if there is one. */
+function renderedColumnComparison(
+  column: NamedOperand,
+  type: string | undefined,
+  value: string,
+  operator: string
+): PlanExpressionOperand | undefined {
+  const equality = (v: Value): PlanExpressionOperand => ({
+    operator,
+    operands: [column, { value: v }],
+  });
+
+  if (type === "boolean") {
+    return value === "true" || value === "false"
+      ? equality(value === "true")
+      : unmatchedComparison(column, operator);
+  }
+
+  if (type !== "number") return undefined;
+  const parsed = Number(value);
+
+  // No store tells -0 from 0 in a comparison, and CEL renders them apart.
+  if (parsed === 0 && value.trim() !== "") return undefined;
+
+  return value.trim() !== "" && formatCelDouble(parsed) === value
+    ? equality(parsed)
+    : unmatchedComparison(column, operator);
+}
+
+/** `int(column) == k`: the range of doubles that truncate to `k`. */
+function truncatedColumnComparison(
+  column: NamedOperand,
+  value: number,
+  operator: string,
+  positive: boolean
+): PlanExpressionOperand | undefined {
+  if (Math.abs(value) >= 2 ** 53) {
+    throw new UnsupportedQueryPlanError(
+      `int() compared with ${value}: the plan carries every number as a double, which cannot ` +
+        "hold the int literal exactly from 2^53"
+    );
+  }
+
+  if ((operator === "eq") !== positive) return undefined;
+
+  if (!Number.isInteger(value)) return unmatchedComparison(column, operator);
+
   const compare = (op: string, v: Value): PlanExpressionOperand => ({
     operator: op,
     operands: [column, { value: v }],
   });
 
-  const equality = (v: Value): PlanExpressionOperand => compare(operator, v);
+  const bounds = (): PlanExpressionOperand[] => {
+    if (value > 0) return [compare("ge", value), compare("lt", value + 1)];
 
-  // No value of the column prints as the literal: the comparison is settled by its type alone.
-  const unmatched: PlanExpressionOperand = {
-    operator,
-    operands: [column, { operator: "struct", operands: [] }],
+    if (value < 0) return [compare("gt", value - 1), compare("le", value)];
+
+    return [compare("gt", -1), compare("lt", 1)];
   };
 
-  if (cast.operator === "string" && isString(value)) {
-    if (type === "boolean") {
-      return value === "true" || value === "false" ? equality(value === "true") : unmatched;
-    }
+  const range: PlanExpressionOperand = { operator: "and", operands: bounds() };
 
-    if (type === "number") {
-      const parsed = Number(value);
-
-      // No store tells -0 from 0 in a comparison, and CEL renders them apart.
-      if (parsed === 0 && value.trim() !== "") return undefined;
-
-      return value.trim() !== "" && formatCelDouble(parsed) === value
-        ? equality(parsed)
-        : unmatched;
-    }
-
-    return undefined;
-  }
-
-  if (cast.operator === "int" && type === "number" && isNumber(value)) {
-    if (Math.abs(value) >= 2 ** 53) {
-      throw new UnsupportedQueryPlanError(
-        `int() compared with ${value}: the plan carries every number as a double, which cannot ` +
-          "hold the int literal exactly from 2^53"
-      );
-    }
-
-    if ((operator === "eq") !== positive) return undefined;
-
-    if (!Number.isInteger(value)) return unmatched;
-
-    const range: PlanExpressionOperand = {
-      operator: "and",
-      operands:
-        value > 0
-          ? [compare("ge", value), compare("lt", value + 1)]
-          : value < 0
-            ? [compare("gt", value - 1), compare("le", value)]
-            : [compare("gt", -1), compare("lt", 1)],
-    };
-
-    return operator === "eq" ? range : { operator: "not", operands: [range] };
-  }
-
-  return undefined;
+  return operator === "eq" ? range : { operator: "not", operands: [range] };
 }
 
 /**
