@@ -24,17 +24,7 @@ func scalarKind(v value) string {
 	case positionalElement:
 		return scalarKind(typed.element)
 	case Column:
-		if typed.Type.IsString() {
-			return "string"
-		}
-		switch typed.Type {
-		case ValueBool:
-			return "bool"
-		case ValueNumber, ValueFloat:
-			return "number"
-		default:
-			return ""
-		}
+		return typed.Type.kind()
 	case Lit:
 		return scalarKind(typed.V)
 	case Concat:
@@ -60,6 +50,19 @@ func scalarKind(v value) string {
 				return kind
 			}
 		}
+	}
+	return ""
+}
+
+// kind is the scalar kind a column declared t holds, "" when it declares none.
+func (t ValueType) kind() string {
+	switch {
+	case t.IsString():
+		return "string"
+	case t == ValueBool:
+		return "bool"
+	case t == ValueNumber || t == ValueFloat:
+		return "number"
 	}
 	return ""
 }

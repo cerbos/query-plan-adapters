@@ -438,6 +438,26 @@ func distribute(op CmpOp, cv condValue, other value, condOnLeft bool) (Expr, err
 	}}, nil
 }
 
+// compareNaN lowers a comparison of NaN with other, nil when both operands are NaN. Cerbos 0.55
+// follows IEEE: NaN is unequal to everything and ordered comparisons are false, so negation is
+// true. A missing attribute still propagates UNKNOWN.
+func compareNaN(op CmpOp, other value) (Expr, error) {
+	result := BoolConst{V: op == OpNe}
+	if _, ok := asFloat(other); ok || other == nil {
+		return result, nil
+	}
+	otherExpr, ok := other.(Expr)
+	if !ok {
+		return nil, fmt.Errorf("NaN can only be compared with numeric constants or column expressions")
+	}
+	// Preserve a CEL missing-attribute error as SQL UNKNOWN while folding every present numeric
+	// value dialect-independently.
+	return Case{Whens: []When{
+		{Cond: IsNull{X: otherExpr}, Then: Lit{V: nil}},
+		{Cond: IsNull{X: otherExpr, Negate: true}, Then: result},
+	}}, nil
+}
+
 func compareLeaf(op CmpOp, l, r value) (Expr, error) {
 	lIEEE, lIsIEEE := l.(ieeeConst)
 	rIEEE, rIsIEEE := r.(ieeeConst)
@@ -457,23 +477,7 @@ func compareLeaf(op CmpOp, l, r value) (Expr, error) {
 		if lNaN && rNaN {
 			other = nil
 		}
-
-		// Cerbos 0.55 follows IEEE: NaN is unequal to everything; ordered comparisons
-		// are false, so negation is true. Missing attributes still propagate UNKNOWN below.
-		result := BoolConst{V: op == OpNe}
-
-		if _, ok := asFloat(other); ok || other == nil {
-			return result, nil
-		}
-		if otherExpr, ok := other.(Expr); ok {
-			// Preserve a CEL missing-attribute error as SQL UNKNOWN while folding every
-			// present numeric value dialect-independently.
-			return Case{Whens: []When{
-				{Cond: IsNull{X: otherExpr}, Then: Lit{V: nil}},
-				{Cond: IsNull{X: otherExpr, Negate: true}, Then: result},
-			}}, nil
-		}
-		return nil, fmt.Errorf("NaN can only be compared with numeric constants or column expressions")
+		return compareNaN(op, other)
 	}
 
 	lv, lok := asFloat(l)
@@ -770,6 +774,30 @@ func explicitNullColumn(e Expr) (Expr, bool) {
 // `x in [null, "a"]` must match the rows where x IS NULL as well as those equal to "a", because
 // the corpus's explicit-null convention sends a NULL column as a real null attribute. SQL's
 // `IN (NULL, 'a')` never matches a NULL row, so the null members become an explicit IS NULL arm.
+// comparableMembers is the members that can equal a value of xKind, and whether one is null.
+//
+// CEL's equality is heterogeneous: a member whose type differs from x's declared type is unequal
+// to it, where SQL would coerce ('2' onto a numeric column, 'true' onto a boolean one) and match.
+// Such a member can never witness the membership, so it is dropped. A list or map member never
+// equals a scalar x whatever its declared type, and has no parameter to bind anyway.
+func comparableMembers(xKind string, members []any) (nonNull []Expr, hasNull bool) {
+	nonNull = make([]Expr, 0, len(members))
+	for _, m := range members {
+		switch m.(type) {
+		case nil:
+			hasNull = true
+			continue
+		case []any, map[string]any:
+			continue
+		}
+		if kind := scalarKind(m); xKind != "" && kind != "" && kind != xKind {
+			continue
+		}
+		nonNull = append(nonNull, Lit{V: m})
+	}
+	return nonNull, hasNull
+}
+
 func membership(x, values value) (Expr, error) {
 	if _, list := x.([]any); list {
 		return nil, fmt.Errorf("membership with a list-valued element cannot be represented by scalar SQL IN")
@@ -794,28 +822,7 @@ func membership(x, values value) (Expr, error) {
 		return nil, err
 	}
 
-	// CEL's equality is heterogeneous: a member whose type differs from x's declared type is
-	// unequal to it, where SQL would coerce ('2' onto a numeric column, 'true' onto a boolean
-	// one) and match. Such a member can never witness the membership, so it is dropped. A list
-	// or map member never equals a scalar x whatever its declared type, and has no parameter to
-	// bind anyway.
-	xKind := scalarKind(x)
-	nonNull := make([]Expr, 0, len(members))
-	hasNull := false
-	for _, m := range members {
-		if m == nil {
-			hasNull = true
-			continue
-		}
-		switch m.(type) {
-		case []any, map[string]any:
-			continue
-		}
-		if kind := scalarKind(m); xKind != "" && kind != "" && kind != xKind {
-			continue
-		}
-		nonNull = append(nonNull, Lit{V: m})
-	}
+	nonNull, hasNull := comparableMembers(scalarKind(x), members)
 
 	var predicates []Expr
 	if len(nonNull) > 0 {

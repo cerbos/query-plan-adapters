@@ -3,7 +3,10 @@
 
 package queryplan
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // neverNullExpr reports whether a predicate is proven never to be SQL NULL: comparisons and IN
 // over NOT NULL columns and non-null literals, IS [NOT] NULL, and AND / OR / NOT of those. A
@@ -17,15 +20,8 @@ func neverNullExpr(e Expr, known []Column) bool {
 	case Cmp:
 		return neverNullOperand(x.L, known) && neverNullOperand(x.R, known)
 	case InList:
-		if len(x.Vs) == 0 || !neverNullOperand(x.X, known) {
-			return false
-		}
-		for _, v := range x.Vs {
-			if !neverNullOperand(v, known) {
-				return false
-			}
-		}
-		return true
+		return len(x.Vs) > 0 && neverNullOperand(x.X, known) &&
+			!slices.ContainsFunc(x.Vs, func(v Expr) bool { return !neverNullOperand(v, known) })
 	case Logic:
 		for _, operand := range x.Xs {
 			if !neverNullExpr(operand, known) {

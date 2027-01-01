@@ -161,12 +161,7 @@ func (b *builder) isSubset(n *node, m Mapper, negated bool) (Expr, error) {
 	if rel.Field == nil {
 		return nil, fmt.Errorf("isSubset against a relation requires the relation to map its element column")
 	}
-	alias := b.newAlias()
-	body, err := membership(elementColumn(alias, rel.Field), list)
-	if err != nil {
-		return nil, err
-	}
-	return b.triStateExists(rel, alias, parent, body, allSemantics, negated), nil
+	return b.membersOf(rel, parent, list, allSemantics, negated)
 }
 
 // membershipInDeferred lowers `needle in <filter()/map() result>` for a constant needle.

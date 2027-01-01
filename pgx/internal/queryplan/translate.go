@@ -285,76 +285,100 @@ func (b *builder) binaryPredicate(n *node, m Mapper, negated bool) (Expr, error)
 	}
 
 	left, right := n.operands[0], n.operands[1]
-	operator := n.operator
-	cmpOp, comparison := comparisonOps[operator]
-	if comparison && bareTemporalPair(left, right, m) {
+	if cmpOp, comparison := comparisonOps[n.operator]; comparison {
+		return b.comparison(cmpOp, left, right, m, negated)
+	}
+	if n.operator == "in" {
+		return b.membershipPredicate(left, right, m, negated)
+	}
+
+	// Every other operator keeps its wire (source) order: a receiver-style string match would
+	// otherwise swap haystack and needle.
+	lv, rv, err := b.values(left, right, m)
+	if err != nil {
+		return nil, err
+	}
+	out, err := binaryOperators[n.operator](lv, rv)
+	if err != nil {
+		return nil, err
+	}
+	return negate(out, negated), nil
+}
+
+// values lowers two operands in value position, left first.
+func (b *builder) values(left, right *node, m Mapper) (lv, rv value, err error) {
+	if lv, err = b.value(left, m); err != nil {
+		return nil, nil, err
+	}
+	rv, err = b.value(right, m)
+	return lv, rv, err
+}
+
+// comparison lowers eq, ne and the four orderings.
+//
+// The planner preserves policy source order, so `1 < R.attr.x` arrives value-first and must
+// translate as `x > 1`, not `x < 1` (cerbos/query-plan-adapters#257). A comparison normalises to
+// column-first by mirroring (eq/ne mirror to themselves).
+func (b *builder) comparison(op CmpOp, left, right *node, m Mapper, negated bool) (Expr, error) {
+	if bareTemporalPair(left, right, m) {
 		return nil, fmt.Errorf("bare temporal attributes compare RFC 3339 strings in CEL; stored timestamps lose the original spelling; use timestamp() on both operands")
 	}
-
-	if operator == "in" {
-		if out, ok, err := b.membershipOverStored(left, right, m, negated); err != nil || ok {
-			return out, err
-		}
-	}
-
-	// The planner preserves policy source order, so `1 < R.attr.x` arrives value-first and must
-	// translate as `x > 1`, not `x < 1` (cerbos/query-plan-adapters#257). A comparison normalises
-	// to column-first by mirroring (eq/ne mirror to themselves), and value-first `in`
-	// (`value in R.attr.list`) still means membership against the collection. Every OTHER operator
-	// keeps its wire (source) order — a receiver-style string match would otherwise swap haystack
-	// and needle.
-	if left.isValue() && right.isVariable() && (comparison || operator == "in") {
+	if left.isValue() && right.isVariable() {
 		left, right = right, left
-		cmpOp = cmpOp.Mirror()
+		op = op.Mirror()
 	}
-
-	if comparison {
-		if out, ok, err := b.bareTemporalAgainstTimestamp(cmpOp, left, right, m); err != nil || ok {
-			return negate(out, negated && err == nil), err
-		}
+	if out, ok, err := b.bareTemporalAgainstTimestamp(op, left, right, m); err != nil || ok {
+		return negate(out, negated && err == nil), err
 	}
-
-	if comparison && omittedNullOperand(cmpOp, left, right, m) {
+	if omittedNullOperand(op, left, right, m) {
 		x, err := b.valueExpr(left, m)
 		if err != nil {
 			return nil, err
 		}
-		return negate(omittedNullComparison(cmpOp, x), negated), nil
+		return negate(omittedNullComparison(op, x), negated), nil
 	}
+	lv, rv, err := b.values(left, right, m)
+	if err != nil {
+		return nil, err
+	}
+	out, err := compare(op, lv, rv)
+	if err != nil {
+		return nil, err
+	}
+	return negate(out, negated), nil
+}
 
-	if operator == "in" && neverNull(left) {
+// membershipPredicate lowers `in`. Value-first `in` (`value in R.attr.list`) still means
+// membership against the collection, so it is normalised to column-first as a comparison is.
+func (b *builder) membershipPredicate(left, right *node, m Mapper, negated bool) (Expr, error) {
+	if out, ok, err := b.membershipOverStored(left, right, m, negated); err != nil || ok {
+		return out, err
+	}
+	if left.isValue() && right.isVariable() {
+		left, right = right, left
+	}
+	if neverNull(left) {
 		var emptied bool
 		if right, emptied = withoutNullMembers(right); emptied {
 			return b.inNoMembers(left, m, negated)
 		}
 	}
-
-	lv, err := b.value(left, m)
+	lv, rv, err := b.values(left, right, m)
 	if err != nil {
 		return nil, err
 	}
-	rv, err := b.value(right, m)
-	if err != nil {
-		return nil, err
-	}
-
 	var out Expr
-	deferred, inDeferred := rv.(deferredCollection)
-	list, inList := rv.(listValue)
-	switch {
-	case comparison:
-		out, err = compare(cmpOp, lv, rv)
-	case operator == "in" && inDeferred:
-		out, err = b.membershipInDeferred(lv, deferred)
-	case operator == "in" && inList:
-		out, err = membershipInList(lv, list)
+	switch haystack := rv.(type) {
+	case deferredCollection:
+		out, err = b.membershipInDeferred(lv, haystack)
+	case listValue:
+		out, err = membershipInList(lv, haystack)
 	default:
-		out, err = binaryOperators[operator](lv, rv)
+		out, err = membership(lv, rv)
 	}
 	if err != nil {
 		return nil, err
 	}
-
 	return negate(out, negated), nil
 }
 
@@ -748,6 +772,24 @@ func (b *builder) triStateExists(rel *Relation, alias, parent string, body Expr,
 	return negate(b.requireHops(rel, parent, triState), negated)
 }
 
+// exactlyOne is exists_one over a relation: it never absorbs an erroring element, so the UNKNOWN
+// witness is checked first and only then is the exact-one count decided. The caller keeps an
+// absent to-one parent UNKNOWN, or `!exists_one(chain, ...)` reads the empty tail as a determined
+// false and inverts into an allow (#309).
+func exactlyOne(s scope, body Expr) Expr {
+	count := s.count(TruthTest{X: body, Want: TruthTrue})
+	if neverNullExpr(body, nil) {
+		return Cmp{Op: OpEq, L: s.count(body), R: Lit{V: float64(1)}}
+	}
+	return Case{
+		Whens: []When{
+			{Cond: s.exists(TruthTest{X: body, Want: TruthUnknown}), Then: Lit{V: nil}},
+			{Cond: Cmp{Op: OpEq, L: count, R: Lit{V: float64(1)}}, Then: BoolConst{V: true}},
+		},
+		Else: BoolConst{V: false},
+	}
+}
+
 // collectionMacro lowers exists/all/exists_one (and rejects filter/map).
 func (b *builder) collectionMacro(n *node, m Mapper, negated bool) (Expr, error) {
 	if len(n.operands) != binaryOperands {
@@ -811,23 +853,7 @@ func (b *builder) collectionMacro(n *node, m Mapper, negated bool) (Expr, error)
 		return b.triStateExists(rel, alias, entry.Qualifier, bodyExpr, allSemantics, negated), nil
 
 	case "exists_one":
-		// exists_one never absorbs an erroring element, so the UNKNOWN witness is checked first
-		// and only then is the exact-one count decided.
-		count := s.count(TruthTest{X: bodyExpr, Want: TruthTrue})
-		if neverNullExpr(bodyExpr, nil) {
-			one := Cmp{Op: OpEq, L: s.count(bodyExpr), R: Lit{V: float64(1)}}
-			return negate(b.requireHops(rel, entry.Qualifier, one), negated), nil
-		}
-		triState := Case{
-			Whens: []When{
-				{Cond: s.exists(TruthTest{X: bodyExpr, Want: TruthUnknown}), Then: Lit{V: nil}},
-				{Cond: Cmp{Op: OpEq, L: count, R: Lit{V: float64(1)}}, Then: BoolConst{V: true}},
-			},
-			Else: BoolConst{V: false},
-		}
-		// An absent to-one parent must stay UNKNOWN here too, or `!exists_one(chain, ...)` reads
-		// the empty tail as a determined false and inverts into an allow (#309).
-		return negate(b.requireHops(rel, entry.Qualifier, triState), negated), nil
+		return negate(b.requireHops(rel, entry.Qualifier, exactlyOne(s, bodyExpr)), negated), nil
 
 	case "filter", "map":
 		return nil, fmt.Errorf(
@@ -895,24 +921,13 @@ func (b *builder) hasIntersection(n *node, m Mapper, negated bool) (Expr, error)
 		return nil, fmt.Errorf("'hasIntersection' requires exactly two operands")
 	}
 
-	left, right := n.operands[0], n.operands[1]
-
-	// A list() of constant elements — a map literal reaches the plan that way — is a literal.
-	for i, side := range []*node{left, right} {
-		if !side.isExpr() || side.operator != "list" {
-			continue
-		}
-		v, err := b.listConstructor(side, m)
-		if err != nil {
-			return nil, err
-		}
-		if constant, ok := v.([]any); ok {
-			if i == 0 {
-				left = valueNode(constant)
-			} else {
-				right = valueNode(constant)
-			}
-		}
+	left, err := b.foldConstantList(n.operands[0], m)
+	if err != nil {
+		return nil, err
+	}
+	right, err := b.foldConstantList(n.operands[1], m)
+	if err != nil {
+		return nil, err
 	}
 
 	// One side must be a literal list for this to become a flat filter; the other may be a
@@ -949,12 +964,7 @@ func (b *builder) hasIntersection(n *node, m Mapper, negated bool) (Expr, error)
 				"hasIntersection against a relation requires the relation to map its element column",
 			)
 		}
-		alias := b.newAlias()
-		body, err := membership(elementColumn(alias, rel.Field), list)
-		if err != nil {
-			return nil, err
-		}
-		return b.triStateExists(rel, alias, parent, body, existsSemantics, negated), nil
+		return b.membersOf(rel, parent, list, existsSemantics, negated)
 	}
 
 	// hasIntersection over a scalar is a CEL error, which the enclosing && and || absorb as UNKNOWN does.
@@ -971,20 +981,7 @@ func (b *builder) hasIntersection(n *node, m Mapper, negated bool) (Expr, error)
 		if !deferred.isMap {
 			return nil, fmt.Errorf("hasIntersection() over filter() is not supported; project with map() instead")
 		}
-		member, err := membership(deferred.body, list)
-		if err != nil {
-			return nil, err
-		}
-		// map() errors on any erroring element without absorbing it, so the UNKNOWN guard is
-		// checked before the intersection witness.
-		triState := Case{
-			Whens: []When{
-				{Cond: deferred.exists(IsNull{X: deferred.body}), Then: Lit{V: nil}},
-				{Cond: deferred.exists(TruthTest{X: member, Want: TruthTrue}), Then: BoolConst{V: true}},
-			},
-			Else: BoolConst{V: false},
-		}
-		return negate(triState, negated), nil
+		return deferred.intersects(list, negated)
 	}
 
 	out, err := membership(otherValue, list)
@@ -992,6 +989,50 @@ func (b *builder) hasIntersection(n *node, m Mapper, negated bool) (Expr, error)
 		return nil, err
 	}
 	return negate(out, negated), nil
+}
+
+// foldConstantList reads a list() of constant elements as the literal it is: a map literal reaches
+// the plan that way.
+func (b *builder) foldConstantList(n *node, m Mapper) (*node, error) {
+	if !n.isExpr() || n.operator != "list" {
+		return n, nil
+	}
+	v, err := b.listConstructor(n, m)
+	if err != nil {
+		return nil, err
+	}
+	if constant, ok := v.([]any); ok {
+		return valueNode(constant), nil
+	}
+	return n, nil
+}
+
+// membersOf lowers a macro over rel whose body is each element's membership in list: `exists` is
+// hasIntersection and `all` is isSubset.
+func (b *builder) membersOf(rel *Relation, parent string, list []any, sem macroSemantics, negated bool) (Expr, error) {
+	alias := b.newAlias()
+	body, err := membership(elementColumn(alias, rel.Field), list)
+	if err != nil {
+		return nil, err
+	}
+	return b.triStateExists(rel, alias, parent, body, sem, negated), nil
+}
+
+// intersects is hasIntersection of a map() with a literal list. map() errors on any erroring
+// element without absorbing it, so the UNKNOWN guard is checked before the intersection witness.
+func (d deferredCollection) intersects(list []any, negated bool) (Expr, error) {
+	member, err := membership(d.body, list)
+	if err != nil {
+		return nil, err
+	}
+	triState := Case{
+		Whens: []When{
+			{Cond: d.exists(IsNull{X: d.body}), Then: Lit{V: nil}},
+			{Cond: d.exists(TruthTest{X: member, Want: TruthTrue}), Then: BoolConst{V: true}},
+		},
+		Else: BoolConst{V: false},
+	}
+	return negate(triState, negated), nil
 }
 
 // isScalarColumn reports whether n reads one column on its row rather than a collection.
@@ -1308,20 +1349,8 @@ func (b *builder) size(n *node, m Mapper) (value, error) {
 		// whole count, so the error guard comes before the count rather than after it.
 		return b.requireHops(deferred.rel, deferred.parent, deferred.strictCount(deferred.body, TruthTrue)), nil
 	}
-	if s, ok := v.(string); ok {
-		// Fold a constant so the count is exact rather than dialect-dependent. CEL's size() over
-		// a string counts unicode code points, which is not what every dialect's length() does.
-		return float64(len([]rune(s))), nil
-	}
-	if list, ok := v.([]any); ok {
-		return float64(len(list)), nil
-	}
-	if counted, ok := v.(countedList); ok {
-		return counted.size, nil
-	}
-	if l, ok := v.(listValue); ok {
-		// Building the list evaluates every element, so the size is UNKNOWN unless all do.
-		return l.whenDefined(Lit{V: float64(len(l.elements))}), nil
+	if folded, ok := foldedSize(v); ok {
+		return folded, nil
 	}
 	if col, ok := scalarColumn(v); ok && col.Type == ValueTimestamp {
 		return nil, errors.New("size() over a timestamp attribute counts CEL's RFC 3339 string, which the stored instant does not keep")
@@ -1334,6 +1363,25 @@ func (b *builder) size(n *node, m Mapper) (value, error) {
 		return Lit{V: nil}, nil
 	}
 	return Call{Name: FuncCharLength, Args: []Expr{e}}, nil
+}
+
+// foldedSize is the size of a constant or a list built at translation, which needs no length
+// function of the store's.
+func foldedSize(v value) (value, bool) {
+	switch t := v.(type) {
+	case string:
+		// Fold a constant so the count is exact rather than dialect-dependent. CEL's size() over
+		// a string counts unicode code points, which is not what every dialect's length() does.
+		return float64(len([]rune(t))), true
+	case []any:
+		return float64(len(t)), true
+	case countedList:
+		return t.size, true
+	case listValue:
+		// Building the list evaluates every element, so the size is UNKNOWN unless all do.
+		return t.whenDefined(Lit{V: float64(len(t.elements))}), true
+	}
+	return nil, false
 }
 
 func (b *builder) arithmetic(n *node, m Mapper) (value, error) {
@@ -1355,16 +1403,8 @@ func (b *builder) arithmetic(n *node, m Mapper) (value, error) {
 		return nil, errSingleArithmetic
 	}
 
-	if castsInt(n.operands[0]) || castsInt(n.operands[1]) {
-		return nil, errors.New("arithmetic over int() is refused: CEL's int arithmetic raises past int64 and divides by truncation, where SQL computes over doubles")
-	}
-	if intTyped(n.operands[0]) || intTyped(n.operands[1]) {
-		if !intOrConstant(n.operands[0]) || !intOrConstant(n.operands[1]) {
-			return nil, errors.New("arithmetic between an int and an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double")
-		}
-		if err := intArithmetic(n.operator, lv, rv); err != nil {
-			return nil, err
-		}
+	if err := intArithmetic(n, lv, rv); err != nil {
+		return nil, err
 	}
 
 	if op != OpAdd && (nonNumericOperand(lv) || nonNumericOperand(rv)) {
@@ -1460,14 +1500,23 @@ func intOrConstant(n *node) bool {
 
 // intArithmetic refuses the int arithmetic a double cannot stand in for. CEL's int `/` truncates,
 // and an int result past int64 is an error, where SQL over doubles rounds on. A size() stays
-// below 2^31, so a product with a smaller constant, or a sum with one below 2^53, cannot overflow.
-func intArithmetic(operator string, lv, rv value) error {
+// below 2^31, so a product with a smaller constant, or a sum with one below 2^53, cannot overflow;
+// an int() ranges over all of int64, so no arithmetic over it is safe.
+func intArithmetic(n *node, lv, rv value) error {
 	const exactSum, exactProduct = 1 << 53, 1 << 31
-	if operator == "div" {
+	left, right := n.operands[0], n.operands[1]
+	switch {
+	case castsInt(left) || castsInt(right):
+		return errors.New("arithmetic over int() is refused: CEL's int arithmetic raises past int64 and divides by truncation, where SQL computes over doubles")
+	case !intTyped(left) && !intTyped(right):
+		return nil
+	case !intOrConstant(left) || !intOrConstant(right):
+		return errors.New("arithmetic between an int and an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double")
+	case n.operator == "div":
 		return errors.New("int division truncates in CEL and is lowered over doubles, which do not")
 	}
 	limit := float64(exactSum)
-	if operator == "mult" {
+	if n.operator == "mult" {
 		limit = exactProduct
 	}
 	for _, v := range []value{lv, rv} {
