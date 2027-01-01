@@ -81,60 +81,55 @@ export class CelDuration {
 const isNumeric = (value: CelValue): value is number | bigint =>
   typeof value === "number" || typeof value === "bigint";
 
+/** A timestamp or a duration: each equals, and orders against, only its own kind. */
+const isTemporal = (value: CelValue): value is CelTimestamp | CelDuration =>
+  value instanceof CelTimestamp || value instanceof CelDuration;
+
+/** The nanoseconds of two timestamps or of two durations; undefined for any other pair. */
+const temporalPair = (left: CelValue, right: CelValue): [bigint, bigint] | undefined =>
+  isTemporal(left) && isTemporal(right) && left.constructor === right.constructor
+    ? [left.nanos, right.nanos]
+    : undefined;
+
+const listsEqual = (left: CelValue[], right: CelValue[]): boolean =>
+  left.length === right.length && left.every((value, index) => valuesEqual(value, right[index]));
+
+const mapsEqual = (left: CelMap, right: CelMap): boolean => {
+  const keys = Object.keys(left);
+
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every(
+      (key) =>
+        Object.prototype.propertyIsEnumerable.call(right, key) &&
+        valuesEqual(left[key], right[key]),
+    )
+  );
+};
+
 /** CEL's heterogeneous equality: numbers compare by value across int and double, anything else by type. */
 export const valuesEqual = (left: CelValue, right: CelValue): boolean => {
   if (isNumeric(left) && isNumeric(right)) {
-    // JavaScript compares a bigint with a number exactly, so 2^53 + 1 never equals 2^53.
-    return (
-      !Number.isNaN(left) &&
-      !Number.isNaN(right) &&
-      !(left < right || left > right)
-    );
+    // JavaScript compares a bigint with a number exactly, so 2^53 + 1 never equals 2^53. A NaN
+    // is neither below, above nor equal.
+    return left <= right && left >= right;
   }
 
-  if (left instanceof CelTimestamp || right instanceof CelTimestamp) {
-    return (
-      left instanceof CelTimestamp &&
-      right instanceof CelTimestamp &&
-      left.nanos === right.nanos
-    );
-  }
+  if (isTemporal(left) || isTemporal(right)) {
+    const nanos = temporalPair(left, right);
 
-  if (left instanceof CelDuration || right instanceof CelDuration) {
-    return (
-      left instanceof CelDuration &&
-      right instanceof CelDuration &&
-      left.nanos === right.nanos
-    );
+    return nanos !== undefined && nanos[0] === nanos[1];
   }
 
   if (left instanceof CelHierarchy && right instanceof CelHierarchy) {
-    return valuesEqual([...left.segments], [...right.segments]);
+    return listsEqual([...left.segments], [...right.segments]);
   }
 
   if (Object.is(left, right)) return true;
 
-  if (Array.isArray(left) && Array.isArray(right)) {
-    return (
-      left.length === right.length &&
-      left.every((value, index) => valuesEqual(value, right[index]))
-    );
-  }
+  if (Array.isArray(left) && Array.isArray(right)) return listsEqual(left, right);
 
-  if (isRecord(left) && isRecord(right)) {
-    const keys = Object.keys(left);
-
-    return (
-      keys.length === Object.keys(right).length &&
-      keys.every(
-        (key) =>
-          Object.prototype.propertyIsEnumerable.call(right, key) &&
-          valuesEqual(left[key], right[key]),
-      )
-    );
-  }
-
-  return false;
+  return isRecord(left) && isRecord(right) && mapsEqual(left, right);
 };
 
 /** Build an index only after scans have cost at least one full pass over the list. */
@@ -165,6 +160,35 @@ export const listMembership = (list: CelValue[]) => {
 
 export type ComparisonOperator = "eq" | "ne" | "lt" | "le" | "gt" | "ge";
 
+/**
+ * How `left` orders against `right`: negative, zero or positive; NaN where neither orders before
+ * the other (a NaN operand), so every ordered comparison is false; an error across types.
+ */
+const order = (left: CelValue, right: CelValue): number | EvaluationError => {
+  // cel-go orders strings by their UTF-8 bytes, which is code point order. JavaScript's `<`
+  // compares UTF-16 code units, which puts an astral character (a surrogate pair, 0xD800…)
+  // before U+E000–U+FFFF.
+  if (isString(left) && isString(right)) return compareCodePoints(left, right);
+
+  // CEL orders bools: false < true.
+  if (isBoolean(left) && isBoolean(right)) return Number(left) - Number(right);
+
+  const [x, y]: [CelValue, CelValue] = temporalPair(left, right) ?? [left, right];
+
+  if (Number.isNaN(x) || Number.isNaN(y)) return NaN;
+
+  if (!isNumeric(x) || !isNumeric(y)) return EVALUATION_ERROR;
+
+  return Number(x > y) - Number(x < y);
+};
+
+const ORDERED: Readonly<Record<Exclude<ComparisonOperator, "eq" | "ne">, (order: number) => boolean>> = {
+  lt: (c) => c < 0,
+  le: (c) => c <= 0,
+  gt: (c) => c > 0,
+  ge: (c) => c >= 0,
+};
+
 export const compareValues = (
   operator: ComparisonOperator,
   left: CelValue,
@@ -180,49 +204,12 @@ export const compareValues = (
       return EVALUATION_ERROR;
     }
 
-    const equal = valuesEqual(left, right);
-
-    return operator === "eq" ? equal : !equal;
+    return valuesEqual(left, right) === (operator === "eq");
   }
 
-  let x: number | bigint;
-  let y: number | bigint;
+  const ordered = order(left, right);
 
-  if (isString(left) && isString(right)) {
-    // cel-go orders strings by their UTF-8 bytes, which is code point order. JavaScript's `<`
-    // compares UTF-16 code units, which puts an astral character (a surrogate pair, 0xD800…)
-    // before U+E000–U+FFFF.
-    x = compareCodePoints(left, right);
-    y = 0;
-  } else if (isBoolean(left) && isBoolean(right)) {
-    // CEL orders bools: false < true.
-    x = Number(left);
-    y = Number(right);
-  } else if (
-    (left instanceof CelTimestamp && right instanceof CelTimestamp) ||
-    (left instanceof CelDuration && right instanceof CelDuration)
-  ) {
-    x = left.nanos;
-    y = right.nanos;
-  } else if (Number.isNaN(left) || Number.isNaN(right)) {
-    return false;
-  } else if (isNumeric(left) && isNumeric(right)) {
-    x = left;
-    y = right;
-  } else {
-    return EVALUATION_ERROR;
-  }
-
-  switch (operator) {
-    case "lt":
-      return x < y;
-    case "le":
-      return x <= y;
-    case "gt":
-      return x > y;
-    case "ge":
-      return x >= y;
-  }
+  return isEvaluationError(ordered) ? ordered : ORDERED[operator](ordered);
 };
 
 /** -1, 0 or 1 as `a` orders before, with or after `b` by Unicode code point. */
@@ -364,24 +351,14 @@ const MAX_TIMESTAMP_NANOS = 253402300799999999999n;
 const isLeapYear = (year: number): boolean =>
   year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 
-const daysInMonth = (year: number, month: number): number => {
-  const days = [
-    31,
-    isLeapYear(year) ? 29 : 28,
-    31,
-    30,
-    31,
-    30,
-    31,
-    31,
-    30,
-    31,
-    30,
-    31,
-  ];
+const daysInMonth = (year: number, month: number): number =>
+  [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0;
 
-  return days[month - 1] ?? 0;
-};
+const inCalendar = (year: number, month: number, day: number): boolean =>
+  year >= 1 && month >= 1 && day >= 1 && day <= daysInMonth(year, month);
+
+const inClock = (hour: number, minute: number, second = 0): boolean =>
+  hour <= 23 && minute <= 59 && second <= 59;
 
 export const parseRfc3339Timestamp = (
   value: string,
@@ -390,69 +367,15 @@ export const parseRfc3339Timestamp = (
 
   if (!match) return EVALUATION_ERROR;
 
-  const [
-    ,
-    yearPart,
-    monthPart,
-    dayPart,
-    hourPart,
-    minutePart,
-    secondPart,
-    fractionPart,
-    zonePart,
-    offsetSign,
-    offsetHourPart,
-    offsetMinutePart,
-  ] = match;
+  const part = (group: number): number => Number(match[group] ?? 0);
+  const [year, month, day, hour, minute, second] = [part(1), part(2), part(3), part(4), part(5), part(6)];
+  const [offsetHour, offsetMinute] = [part(10), part(11)];
 
-  if (
-    !yearPart ||
-    !monthPart ||
-    !dayPart ||
-    !hourPart ||
-    !minutePart ||
-    !secondPart ||
-    !zonePart
-  ) {
+  if (!inCalendar(year, month, day) || !inClock(hour, minute, second) || !inClock(offsetHour, offsetMinute)) {
     return EVALUATION_ERROR;
   }
 
-  const year = Number(yearPart);
-  const month = Number(monthPart);
-  const day = Number(dayPart);
-  const hour = Number(hourPart);
-  const minute = Number(minutePart);
-  const second = Number(secondPart);
-
-  if (
-    year < 1 ||
-    year > 9999 ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > daysInMonth(year, month) ||
-    hour > 23 ||
-    minute > 59 ||
-    second > 59
-  ) {
-    return EVALUATION_ERROR;
-  }
-
-  let offsetMinutes = 0;
-
-  if (zonePart !== "Z") {
-    if (!offsetSign || !offsetHourPart || !offsetMinutePart) {
-      return EVALUATION_ERROR;
-    }
-
-    const offsetHour = Number(offsetHourPart);
-    const offsetMinute = Number(offsetMinutePart);
-
-    if (offsetHour > 23 || offsetMinute > 59) return EVALUATION_ERROR;
-    offsetMinutes =
-      (offsetHour * 60 + offsetMinute) * (offsetSign === "+" ? 1 : -1);
-  }
-
+  const offsetMinutes = (offsetHour * 60 + offsetMinute) * (match[9] === "-" ? -1 : 1);
   const instant = new Date(0);
   instant.setUTCFullYear(year, month - 1, day);
   instant.setUTCHours(hour, minute, second, 0);
@@ -460,10 +383,9 @@ export const parseRfc3339Timestamp = (
 
   if (!Number.isFinite(epochMillis)) return EVALUATION_ERROR;
 
-  const fractionNanos = BigInt((fractionPart ?? "").padEnd(9, "0") || "0");
-  const timestampNanos = BigInt(epochMillis) * 1_000_000n + fractionNanos;
+  const fractionNanos = BigInt((match[7] ?? "").padEnd(9, "0"));
 
-  return checkedTimestamp(timestampNanos);
+  return checkedTimestamp(BigInt(epochMillis) * 1_000_000n + fractionNanos);
 };
 
 /** The UTC calendar year, as cel-go's `getFullYear()` without a time zone reads it. */
@@ -500,19 +422,49 @@ const DURATION_UNITS = {
 const isDigit = (c: string | undefined): boolean =>
   c !== undefined && c >= "0" && c <= "9";
 
+/** Go's `leadingInt`: the value of the leading digits and their count; undefined past 2^63. */
+const leadingInt = (s: string): { value: bigint; length: number } | undefined => {
+  let value = 0n;
+  let length = 0;
+
+  for (; isDigit(s[length]); length++) {
+    if (value > UINT_LIMIT / 10n) return undefined;
+    value = value * 10n + BigInt(s.charCodeAt(length) - 48);
+
+    if (value > UINT_LIMIT) return undefined;
+  }
+
+  return { value, length };
+};
+
+/** Go's `leadingFraction`: digits past int64 precision are dropped, not an error. */
+const leadingFraction = (s: string) => {
+  let value = 0n;
+  let scale = 1;
+  let length = 0;
+  let overflow = false;
+
+  for (; isDigit(s[length]); length++) {
+    const next = value * 10n + BigInt(s.charCodeAt(length) - 48);
+
+    overflow ||= value > DURATION_MAX / 10n || next > UINT_LIMIT;
+
+    if (overflow) continue;
+    value = next;
+    scale *= 10;
+  }
+
+  return { value, scale, length };
+};
+
 /**
  * `duration()` of a string: Go's `time.ParseDuration`, which cel-go calls, ported step for step —
  * the overflow checks and the float64 arithmetic a fractional component goes through included, so
  * `"1.0000000001s"` rounds as Go rounds it.
  */
 export const parseGoDuration = (input: string): CelDuration | EvaluationError => {
-  let s = input;
-  let negative = false;
-
-  if (s[0] === "-" || s[0] === "+") {
-    negative = s[0] === "-";
-    s = s.slice(1);
-  }
+  const negative = input.startsWith("-");
+  let s = negative || input.startsWith("+") ? input.slice(1) : input;
 
   if (s === "0") return new CelDuration(0n);
 
@@ -520,81 +472,11 @@ export const parseGoDuration = (input: string): CelDuration | EvaluationError =>
   let total = 0n;
 
   while (s !== "") {
-    if (!(s[0] === "." || isDigit(s[0]))) return EVALUATION_ERROR;
-    // The integer part (Go's leadingInt).
-    let v = 0n;
-    let i = 0;
+    const component = durationComponent(s);
 
-    for (; isDigit(s[i]); i++) {
-      if (v > UINT_LIMIT / 10n) return EVALUATION_ERROR;
-      v = v * 10n + BigInt(s.charCodeAt(i) - 48);
-
-      if (v > UINT_LIMIT) return EVALUATION_ERROR;
-    }
-
-    const pre = i > 0;
-    s = s.slice(i);
-    // The fraction (Go's leadingFraction): digits past int64 precision are dropped, not an error.
-    let f = 0n;
-    let scale = 1;
-    let post = false;
-
-    if (s[0] === ".") {
-      s = s.slice(1);
-      let overflow = false;
-      let j = 0;
-
-      for (; isDigit(s[j]); j++) {
-        if (overflow) continue;
-
-        if (f > DURATION_MAX / 10n) {
-          overflow = true;
-          continue;
-        }
-
-        const next = f * 10n + BigInt(s.charCodeAt(j) - 48);
-
-        if (next > UINT_LIMIT) {
-          overflow = true;
-          continue;
-        }
-
-        f = next;
-        scale *= 10;
-      }
-
-      post = j > 0;
-      s = s.slice(j);
-    }
-
-    if (!pre && !post) return EVALUATION_ERROR;
-    let u = 0;
-
-    while (u < s.length && s[u] !== "." && !isDigit(s[u])) u++;
-
-    if (u === 0) return EVALUATION_ERROR;
-
-    const unit = Object.prototype.hasOwnProperty.call(
-      DURATION_UNITS,
-      s.slice(0, u),
-    )
-      ? lookup(DURATION_UNITS, s.slice(0, u))!
-      : undefined;
-
-    s = s.slice(u);
-
-    if (unit === undefined) return EVALUATION_ERROR;
-
-    if (v > UINT_LIMIT / unit) return EVALUATION_ERROR;
-    v *= unit;
-
-    if (f > 0n) {
-      v += BigInt(Math.trunc(Number(f) * (Number(unit) / scale)));
-
-      if (v > UINT_LIMIT) return EVALUATION_ERROR;
-    }
-
-    total += v;
+    if (component === undefined) return EVALUATION_ERROR;
+    total += component.nanos;
+    s = component.rest;
 
     if (total > UINT_LIMIT) return EVALUATION_ERROR;
   }
@@ -602,6 +484,27 @@ export const parseGoDuration = (input: string): CelDuration | EvaluationError =>
   if (negative) return new CelDuration(-total);
 
   return total > DURATION_MAX ? EVALUATION_ERROR : new CelDuration(total);
+};
+
+/** One `<number><unit>` component off the front of `s`, in nanoseconds, and what follows it. */
+const durationComponent = (s: string): { nanos: bigint; rest: string } | undefined => {
+  const whole = leadingInt(s);
+
+  if (whole === undefined) return undefined;
+  let rest = s.slice(whole.length);
+  const fraction = leadingFraction(rest.startsWith(".") ? rest.slice(1) : "");
+  rest = rest.slice(rest.startsWith(".") ? 1 + fraction.length : 0);
+
+  if (whole.length === 0 && fraction.length === 0) return undefined;
+  const unitLength = rest.search(/[.\d]|$/);
+  const unit = lookup(DURATION_UNITS, rest.slice(0, unitLength));
+
+  if (unit === undefined || whole.value > UINT_LIMIT / unit) return undefined;
+
+  return {
+    nanos: whole.value * unit + BigInt(Math.trunc(Number(fraction.value) * (Number(unit) / fraction.scale))),
+    rest: rest.slice(unitLength),
+  };
 };
 
 const checkedDuration = (nanos: bigint): CelDuration | EvaluationError =>
