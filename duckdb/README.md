@@ -219,9 +219,9 @@ in that tier:
 | --- | --- |
 | core | 45 / 45 |
 | extended | 116 / 124 |
-| adversarial | 659 / 755 |
+| adversarial | 662 / 755 |
 
-Every case that does not pass is either refused with `UnsupportedPlanError` (90 cases) or is skipped
+Every case that does not pass is either refused with `UnsupportedPlanError` (87 cases) or is skipped
 because its golden file records a planner divergence (3 extended and 11 adversarial cases), which no
 adapter can pass. [`conformance-ledger.json`](conformance-ledger.json) lists each refused case with
 the mechanism that rules it out. The largest groups are a `ValueType.FLOAT` column beside a

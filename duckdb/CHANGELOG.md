@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `hasIntersection`, `isSubset`, `hasAny`, `hasAll`, `hasOnly` and `hasExactly` are now translated
+  between two stored lists, a `list()` of attributes, and one `map()` projection, instead of only
+  a stored list against a literal list.
 - `int()` over a `NUMBER` or `STRING` value and `double()` over a `NUMBER` value are now translated
   instead of refused. Int arithmetic (`+`, `-`, `*`, `/`, `%` beside `int()` or `size()`) is exact
   in 64 bits and UNKNOWN where CEL raises: an overflow, a zero divisor, a malformed string.

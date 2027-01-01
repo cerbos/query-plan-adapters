@@ -121,10 +121,6 @@
       "status": "unsupported",
       "reason": "a list literal compares only against an operand with a declared scalar ValueType, which it never equals; SQL has no list operand to compare an undeclared column with."
     },
-    "collection/except/variable-list-over-empty-list": {
-      "status": "unsupported",
-      "reason": "IsSubset translates only a stored list against a literal list: SQL has no set containment between two stored collections or over a computed list."
-    },
     "collection/exists/body-reads-to-one-map-key": {
       "status": "unsupported",
       "reason": "Attribute \"request.resource.attr.stepParent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns, and SQL has no form for the set of a row's present columns."
@@ -148,14 +144,6 @@
     "collection/filter/size-of-ternary-over-filtered-literals": {
       "status": "unsupported",
       "reason": "a list or map literal has no SQL representation as a plain value."
-    },
-    "collection/has-intersection/two-resource-lists": {
-      "status": "unsupported",
-      "reason": "hasIntersection between two stored collections requires a set-valued join that SQL cannot express as a row filter; one side must be a literal list."
-    },
-    "collection/has-only/mapped-names-with-nameless-tag": {
-      "status": "unsupported",
-      "reason": "isSubset translates only a stored list against a literal list: SQL has no set containment between two stored collections or over a computed list."
     },
     "collection/map/negated-membership-missing-parent-needle": {
       "status": "unsupported",
@@ -331,7 +319,7 @@
     },
     "type-mismatch/has-intersection/negated-against-map-value": {
       "status": "unsupported",
-      "reason": "hasIntersection between two stored collections requires a set-valued join that SQL cannot express as a row filter; one side must be a literal list."
+      "reason": "HasIntersection translates between stored lists, list() values, literal lists and one map() projection: SQL has no list to read from two map() results, a filter() result or a value that is no list."
     },
     "type-mismatch/has-intersection/negated-against-string-value": {
       "status": "unsupported",
@@ -339,7 +327,7 @@
     },
     "type-mismatch/has-intersection/negated-resource-list-against-map": {
       "status": "unsupported",
-      "reason": "hasIntersection between two stored collections requires a set-valued join that SQL cannot express as a row filter; one side must be a literal list."
+      "reason": "HasIntersection translates between stored lists, list() values, literal lists and one map() projection: SQL has no list to read from two map() results, a filter() result or a value that is no list."
     },
     "type-mismatch/has-intersection/negated-resource-list-against-scalar": {
       "status": "unsupported",

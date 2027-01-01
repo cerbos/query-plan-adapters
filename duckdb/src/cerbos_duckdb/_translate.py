@@ -716,10 +716,16 @@ class Builder:
         left, right = sides
         list_node, other = (left, right) if left.is_value else (right, left)
         if not list_node.is_value:
-            raise Unsupported(
-                "hasIntersection between two stored collections requires a set-valued join that SQL "
-                "cannot express as a row filter; one side must be a literal list"
-            )
+            if right.is_expr and right.operator == "map":
+                left, right = right, left
+            out = self._set_macro("exists", left, right, m, negated)
+            if out is None:
+                raise Unsupported(
+                    "hasIntersection translates between stored lists, list() values, literal "
+                    "lists and one map() projection: SQL has no list to read from two map() "
+                    "results, a filter() result or a value that is no list"
+                )
+            return out
         values = list_node.value
         if not isinstance(values, list):
             raise Unsupported("hasIntersection requires a list value")
@@ -757,10 +763,14 @@ class Builder:
         sub, sup = n.operands
         coll = self.relation_for(m, sub)
         if coll is None or not sup.is_value:
-            raise Unsupported(
-                "isSubset translates only a stored list against a literal list: SQL has no set "
-                "containment between two stored collections or over a computed list"
-            )
+            out = self._set_macro("all", sub, sup, m, negated)
+            if out is None:
+                raise Unsupported(
+                    "isSubset translates a stored list, a list() value, a literal list or a map() "
+                    "projection within a stored list, a list() value or a literal list: SQL has "
+                    "no list to read from a map() or filter() result on the right"
+                )
+            return out
         if not isinstance(sup.value, list):
             raise Unsupported("isSubset requires a list value")
         if coll.of.element is None:
@@ -770,6 +780,38 @@ class Builder:
         alias = self.new_alias()
         body = membership(_element_col(alias, coll.of.element), sup.value)
         return self.tri_state_exists(coll, alias, body, False, negated)
+
+    def _set_macro(
+        self, macro: str, iterated: Node, haystack: Node, m: _Mapper, negated: bool
+    ) -> Expr | None:
+        """``hasIntersection`` as ``exists(e, e in haystack)`` and ``isSubset`` as ``all``."""
+        guards: list[Callable[[Expr], Expr]] = []
+        if haystack.is_expr and haystack.operator == "list":
+            v = self.list_constructor(haystack, m)
+            if isinstance(v, ListValue):
+                guards.append(v.when_defined)
+        elif not _is_list_node(haystack):
+            coll = self.relation_for(m, haystack)
+            if coll is None:
+                return None
+            # CEL reads the haystack even where no element is there to look for.
+            guards.append(functools.partial(self.require_list, coll))
+        element = needle = variable_node(_LIST_ELEMENT)
+        if iterated.is_expr and iterated.operator == "map":
+            d = self.deferred_collection(iterated, m)
+            needle, name = _lambda_parts(iterated.operands[1], "map")
+            element, iterated = variable_node(name), iterated.operands[0]
+            # map() raises where one element has no value, whatever the others match.
+            unread = d.exists(IsNull(d.body))
+            guards.append(lambda e: when(unread, Lit(None), else_=e))
+            guards.append(functools.partial(self.require_list, d.coll))
+        elif not _is_list_node(iterated) and self.relation_for(m, iterated) is None:
+            return None
+        body = expr_node("lambda", expr_node("in", needle, haystack), element)
+        out = self.predicate(expr_node(macro, iterated, body), m, negated)
+        for guard in guards:
+            out = guard(out)
+        return out
 
     def membership_in_deferred(self, needle: Any, d: DeferredCollection) -> Expr:
         if not isinstance(needle, (str, float, bool)):
@@ -1529,6 +1571,12 @@ def _check_pattern(pattern: str) -> None:
         i += 1
 
 
+def _is_list_node(n: Node) -> bool:
+    if n.is_value:
+        return isinstance(n.value, list)
+    return n.is_expr and n.operator == "list"
+
+
 def _is_scalar_column(m: _Mapper, n: Node) -> bool:
     if not n.is_variable:
         return False
@@ -1544,7 +1592,7 @@ def _is_scalar_column(m: _Mapper, n: Node) -> bool:
 def _element_matches(element: Col, needle: Any, null_safe: bool) -> Expr:
     if needle is None:
         return IsNull(element)
-    if not isinstance(needle, Col):
+    if not isinstance(needle, Col) or scalar_kind(needle) != scalar_kind(element):
         return compare(CmpOp.EQ, element, needle)
     if not null_safe:
         return Cmp(CmpOp.EQ, element, needle)
