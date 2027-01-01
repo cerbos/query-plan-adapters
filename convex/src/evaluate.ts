@@ -28,6 +28,7 @@ import {
   parseRfc3339Timestamp,
   splitHierarchy,
   timeSince,
+  utcYear,
   valuesEqual,
 } from "./cel";
 import type { ArithmeticOperator } from "./cel";
@@ -549,24 +550,26 @@ const temporalArithmetic = (call: Call): CelValue => {
     : checkedDuration(nanos);
 };
 
-/** Convex preserves the sign of a stored float64. Subtracting a nonzero offset from
- * a field can yield zero only by exact cancellation, which gives +0. A zero offset
- * could itself have lost its sign when the plan passed through JSON. */
+/**
+ * Whether a zero the divisor evaluates to carries the sign CEL computed. Convex preserves the sign
+ * of a stored float64 and JavaScript's arithmetic is the IEEE arithmetic CEL's doubles use, so the
+ * only zero whose sign is lost is a constant one: the plan passed through JSON, which has no -0.
+ */
 const hasKnownZeroSign = ({ operands, scope }: Call): boolean => {
+  const known = (operand: PlanExpressionOperand): boolean => {
+    if (isValue(operand)) return isNumber(operand.value) && operand.value !== 0;
+
+    if (isVariable(operand)) return isDocumentField(operand, scope);
+
+    return (
+      ["add", "sub", "mult", "div"].includes(operand.operator) &&
+      operand.operands.every(known)
+    );
+  };
+
   const divisor = operands[1];
 
-  if (!divisor) return false;
-
-  if (isDocumentField(divisor, scope)) return true;
-
-  if (!isExpression(divisor) || divisor.operator !== "sub") return false;
-
-  const [field, offset] = divisor.operands;
-
-  return (
-    field !== undefined && isDocumentField(field, scope) &&
-    offset !== undefined && isValue(offset) && isNumber(offset.value) && offset.value !== 0
-  );
+  return divisor !== undefined && known(divisor);
 };
 
 const isDocumentField = (
@@ -672,6 +675,7 @@ const isIntExpression = (operand: PlanExpressionOperand): boolean => {
   switch (operand.operator) {
     case "int":
     case "size":
+    case "getFullYear":
       return true;
     case "if":
       return (
@@ -846,35 +850,12 @@ const validateDivision = (expression: PlanExpression): void => {
 
   if (
     denominator !== undefined &&
-    isExpression(denominator) &&
-    denominator.operator === "div"
-  ) {
-    throw new UnsupportedQueryPlanError(
-      "division requires a constant denominator: the plan does not preserve numeric types needed to distinguish integer errors from floating-point infinity",
-    );
-  }
-
-  if (
-    denominator !== undefined &&
     isValue(denominator) &&
     denominator.value === 0 &&
     !(numerator !== undefined && isValue(numerator) && numerator.value === 0)
   ) {
     throw new UnsupportedQueryPlanError(INDETERMINATE_ZERO_DIVISOR_MESSAGE);
   }
-};
-
-// A pattern RE2 rejects passes: CEL raises on every row, which the evaluator reproduces.
-const validatePattern = ({ operands }: PlanExpression): void => {
-  const pattern = operands[1];
-
-  if (!pattern || !isValue(pattern) || !isString(pattern.value)) {
-    throw new UnsupportedQueryPlanError(
-      "matches requires a constant string pattern: the post-filter compiles it at translation",
-    );
-  }
-
-  compileRe2(pattern.value);
 };
 
 const hierarchyRelation = (call: Call): CelValue => {
@@ -906,6 +887,18 @@ const listOperation =
       ? operation(left, right)
       : EVALUATION_ERROR;
   };
+
+const asciiFold =
+  (letters: RegExp, fold: (letter: string) => string) =>
+  (call: Call): CelValue => {
+    const value = arg(call, 0, "operand");
+
+    return isString(value) ? value.replace(letters, fold) : EVALUATION_ERROR;
+  };
+
+const hasIntersection = listOperation((left, right) => left.some(listMembership(right)));
+
+const isSubset = (left: CelValue[], right: CelValue[]): boolean => left.every(listMembership(right));
 
 /** A struct literal's entries: `set-field` nodes, each a constant string key and a value. */
 const validateStruct = ({ operands }: PlanExpression): void => {
@@ -981,6 +974,7 @@ const OPERATORS = {
       receiver.endsWith(suffix),
     ),
   },
+  // A pattern RE2 rejects, or one that is not a string, is a CEL error on every row.
   matches: {
     evaluate: (call) => {
       const receiver = arg(call, 0, "receiver");
@@ -992,11 +986,17 @@ const OPERATORS = {
 
       return compileRe2(pattern)?.test(receiver) ?? EVALUATION_ERROR;
     },
-    validate: validatePattern,
   },
 
-  hasIntersection: {
-    evaluate: listOperation((left, right) => left.some(listMembership(right))),
+  hasIntersection: { evaluate: hasIntersection },
+  // The deprecated spelling, which the planner passes through unchanged.
+  has_intersection: { evaluate: hasIntersection },
+  // CEL's list extensions (Cerbos 0.58): set tests between two lists.
+  hasAny: { evaluate: hasIntersection },
+  hasAll: { evaluate: listOperation((left, right) => isSubset(right, left)) },
+  hasOnly: { evaluate: listOperation(isSubset) },
+  hasExactly: {
+    evaluate: listOperation((left, right) => isSubset(right, left) && isSubset(left, right)),
   },
   // Cerbos's `except`: the elements of the first list absent from the second, duplicates kept.
   except: {
@@ -1017,9 +1017,7 @@ const OPERATORS = {
     }),
   },
   // `isSubset(a, b)`: every element of `a` is in `b`. An empty `a` is a subset of anything.
-  isSubset: {
-    evaluate: listOperation((left, right) => left.every(listMembership(right))),
-  },
+  isSubset: { evaluate: listOperation(isSubset) },
   // A list literal holding an expression; any element's error is the list's.
   list: {
     evaluate: (call) => {
@@ -1213,16 +1211,9 @@ const OPERATORS = {
   },
   double: { evaluate: (call) => convertToDouble(arg(call, 0, "operand")) },
   int: { evaluate: (call) => convertToInt(arg(call, 0, "operand")) },
-  // CEL's strings-extension `upperAscii()`: only the ASCII letters a-z are folded.
-  upperAscii: {
-    evaluate: (call) => {
-      const value = arg(call, 0, "operand");
-
-      return isString(value)
-        ? value.replace(/[a-z]/g, (letter) => letter.toUpperCase())
-        : EVALUATION_ERROR;
-    },
-  },
+  // CEL's strings-extension `upperAscii()` and `lowerAscii()`: only the ASCII letters are folded.
+  upperAscii: { evaluate: asciiFold(/[a-z]/g, (letter) => letter.toUpperCase()) },
+  lowerAscii: { evaluate: asciiFold(/[A-Z]/g, (letter) => letter.toLowerCase()) },
   duration: {
     evaluate: (call) => {
       const value = arg(call, 0, "operand");
@@ -1255,6 +1246,28 @@ const OPERATORS = {
       if (!isString(value)) return EVALUATION_ERROR;
 
       return parseRfc3339Timestamp(value);
+    },
+  },
+  // The timestamp's year in UTC, an int. The overload taking a time zone is refused.
+  getFullYear: {
+    evaluate: (call) => {
+      const value = arg(call, 0, "operand");
+
+      if (
+        temporalKindOf(operandAt(call.operands, 0, "getFullYear operand")) !== "timestamp" ||
+        !isBigint(value)
+      ) {
+        return EVALUATION_ERROR;
+      }
+
+      return utcYear(value);
+    },
+    validate: ({ operands }) => {
+      if (operands.length !== 1) {
+        throw new UnsupportedQueryPlanError(
+          "getFullYear in a named time zone: the post-filter reads a timestamp in UTC only",
+        );
+      }
     },
   },
 

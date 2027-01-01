@@ -523,6 +523,13 @@ export const timeSince = (nowNanos: bigint, timestamp: bigint): CelDuration => {
   );
 };
 
+/** `getFullYear()`: the UTC year of a timestamp held as nanoseconds since the epoch. */
+export const utcYear = (timestamp: bigint): number => {
+  const millis = timestamp / 1_000_000n - (timestamp % 1_000_000n < 0n ? 1n : 0n);
+
+  return new Date(Number(millis)).getUTCFullYear();
+};
+
 // -- type conversions: string(), double(), int() --------------------------------------------------
 
 const GO_DECIMAL_FLOAT = /^[+-]?(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:[eE][+-]?[\d_]+)?$/;

@@ -13,7 +13,7 @@ import type {
 import { UnsupportedQueryPlanError } from "./errors";
 import { evaluate } from "./evaluate";
 import { isBoolean } from "./narrowing";
-import { isExpression, withOmittedNullDefault } from "./operands";
+import { isExpression, withoutDyn, withOmittedNullDefault } from "./operands";
 import { canPushToDb, translateExpression } from "./pushdown";
 import {
   assertEveryReferenceMapped,
@@ -21,7 +21,6 @@ import {
   assertNoNullComparisonOperands,
   validateStructure,
 } from "./validate";
-import { rewriteSetFunctions } from "./set-functions";
 
 export { PlanKind, UnsupportedQueryPlanError };
 
@@ -202,7 +201,7 @@ export function queryPlanToConvex({
     case PlanKind.ALWAYS_DENIED:
       return { kind: PlanKind.ALWAYS_DENIED };
     case PlanKind.CONDITIONAL: {
-      const condition = rewriteSetFunctions(queryPlan.condition);
+      const condition = withoutDyn(queryPlan.condition);
       const omitted = nullAttributeRepresentation === "omitted";
       assertNoListValuedCondition(condition);
 

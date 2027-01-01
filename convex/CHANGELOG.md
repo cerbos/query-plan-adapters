@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `postFilter` now evaluates shapes that used to throw `UnsupportedQueryPlanError`: `lowerAscii`,
+  `getFullYear` (UTC; the time-zone overload still throws), the deprecated `has_intersection`
+  spelling, `hasAny`, `hasAll`, `hasOnly` and `hasExactly` between any two lists (they needed
+  exactly one literal list), a `matches` pattern that is not a constant string, a `dyn()` wrapper
+  the planner kept, and a division whose denominator is itself a division, such as
+  `R.attr.a / (R.attr.b / R.attr.c)`.
+
 ## v0.6.0
 
 - Fixed a post-filter error when division by a field minus a nonzero constant reached zero.
