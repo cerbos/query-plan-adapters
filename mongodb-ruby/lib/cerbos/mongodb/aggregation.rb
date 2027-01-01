@@ -45,8 +45,6 @@ module Cerbos
 
       module_function
 
-      def composite?(value) = value.is_a?(Array) || value.is_a?(Hash)
-
       # A plan operand as an aggregation expression: a variable becomes a +$field.path+, a
       # value becomes a constant (see #constant), an expression recurses.
       def build(operand, mapper)
@@ -144,68 +142,69 @@ module Cerbos
         value.is_a?(Float) && value.finite? && value == value.floor && !Plan::INT64_RANGE.cover?(value.to_i)
       end
 
+      # Each operator built from its operands alone.
+      BUILDERS = {
+        "add" => :build_add, "mod" => :build_mod, "not" => :build_not, "string" => :build_string,
+        "int" => :build_int, "in" => :build_in, "except" => :build_except, "intersect" => :build_intersect,
+        "isSubset" => :build_is_subset, "hasIntersection" => :build_has_intersection,
+        "getFullYear" => :build_full_year, "duration" => :build_duration, "timeSince" => :build_time_since,
+        "hierarchy" => :build_hierarchy, "list" => :build_list, "double" => :build_double, "if" => :build_if,
+        "index" => :build_index, "get-field" => :build_get_field, "size" => :build_size,
+        "matches" => :build_matches, "timestamp" => :build_timestamp
+      }.freeze
+
       def build_expression(expression, mapper)
         operator = expression.operator
         operands = expression.operands
         assert_exact_int_literals(operator, operands)
         return {VARIADIC.fetch(operator) => operands.map { |op| build(op, mapper) }} if VARIADIC.key?(operator)
-        if COMPARISONS.key?(operator)
-          # A timestamp or duration against a value of another CEL type: an ordering is an error
-          # (null), and `==` is decided without reading either side.
-          if temporal_mismatch?(*operands, mapper)
-            return ORDERINGS.include?(operator) ? nil : operator == "ne"
-          end
-
-          return compare(operator, *operands.map { |op| build(op, mapper) })
-        end
+        return build_comparison(operator, operands, mapper) if COMPARISONS.key?(operator)
+        return send(BUILDERS.fetch(operator), operands, mapper) if BUILDERS.key?(operator)
 
         case operator
-        when "add" then build_add(operands, mapper)
         when "sub", "mult", "div" then build_arithmetic(operator, operands, mapper)
-        when "mod" then build_mod(operands, mapper)
-        when "not" then {"$not" => [build(operand_at(operands, 0, "not operator requires an operand"), mapper)]}
-        when "string" then build_string(operands, mapper)
-        when "int" then build_int(operands, mapper)
-        when "in" then build_in(operands, mapper)
         when "filter" then Logic.filter_value(expression, mapper)
-        when "except" then build_except(operands, mapper)
-        when "intersect" then build_intersect(operands, mapper)
-        when "isSubset" then build_is_subset(operands, mapper)
-        when "hasIntersection" then build_has_intersection(operands, mapper)
-        when "upperAscii", "lowerAscii" then build_ascii_case(operator, operands, mapper)
-        when "getFullYear" then build_full_year(operands, mapper)
-        when "duration" then build_duration(operands)
-        when "timeSince" then build_time_since(operands, mapper)
         when "map" then Logic.map_value(expression, mapper)
-        when "hierarchy" then build_hierarchy(operands, mapper)
+        when "upperAscii", "lowerAscii" then build_ascii_case(operator, operands, mapper)
         when "ancestorOf" then hierarchy_prefix(operands.map { |op| build(op, mapper) }, :ancestor)
         when "descendentOf" then hierarchy_prefix(operands.map { |op| build(op, mapper) }.reverse, :ancestor)
         when "overlaps" then hierarchy_prefix(operands.map { |op| build(op, mapper) }, :overlaps)
-        when "list" then operands.map { |op| build(op, mapper) }
-        when "double" then build_double(operands, mapper)
-        when "if" then build_if(operands, mapper)
-        when "index"
-          return build_map_lookup(operands, mapper) if map_literal_index?(operands)
-
-          collection, index = constant_index(operands)
-          # A negative or fractional position is an error on every document; its guard (below)
-          # keeps every document out, so the value the expression stands for is never read.
-          # $arrayElemAt would instead count a negative position from the end.
-          return nil if index.nil?
-
-          # $arrayElemAt keeps each element's BSON type, so `true` is never `1` here and a null
-          # element stays a null value, as it is to CEL.
-          {"$arrayElemAt" => [build(collection, mapper), index]}
-        when "get-field" then build_get_field(operands, mapper)
-        when "size" then build_size(operands, mapper)
-        when "matches" then build_matches(operands, mapper)
         when "contains" then build_string_predicate(expression, mapper) { |index, _, _| {"$gte" => [index, 0]} }
         when "startsWith" then build_string_predicate(expression, mapper) { |index, _, _| {"$eq" => [index, 0]} }
         when "endsWith" then build_string_predicate(expression, mapper) { |_, receiver, needle| ends_with(receiver, needle) }
-        when "timestamp" then build_timestamp(operands, mapper)
         else
           raise UnsupportedError, "Unsupported operator inside aggregation expression: #{operator}"
         end
+      end
+
+      def build_comparison(operator, operands, mapper)
+        # A timestamp or duration against a value of another CEL type: an ordering is an error
+        # (null), and `==` is decided without reading either side.
+        if temporal_mismatch?(*operands, mapper)
+          return ORDERINGS.include?(operator) ? nil : operator == "ne"
+        end
+
+        compare(operator, *operands.map { |op| build(op, mapper) })
+      end
+
+      def build_not(operands, mapper)
+        {"$not" => [build(operand_at(operands, 0, "not operator requires an operand"), mapper)]}
+      end
+
+      def build_list(operands, mapper) = operands.map { |op| build(op, mapper) }
+
+      def build_index(operands, mapper)
+        return build_map_lookup(operands, mapper) if map_literal_index?(operands)
+
+        collection, index = constant_index(operands)
+        # A negative or fractional position is an error on every document; its guard
+        # (index_guard) keeps every document out, so the value the expression stands for is never
+        # read. $arrayElemAt would instead count a negative position from the end.
+        return nil if index.nil?
+
+        # $arrayElemAt keeps each element's BSON type, so `true` is never `1` here and a null
+        # element stays a null value, as it is to CEL.
+        {"$arrayElemAt" => [build(collection, mapper), index]}
       end
 
       # The evaluation guards for every guarded expression below +operand+, outermost first.
@@ -273,21 +272,10 @@ module Cerbos
       def guard_for(expression, mapper)
         operator = expression.operator
         operands = expression.operands
-        if COMPARISONS.key?(operator) && temporal_mismatch?(*operands, mapper)
-          # No overload: an ordering raises on every document. `==` is false and needs no guard.
-          return ORDERINGS.include?(operator) ? {"$expr" => false} : nil
-        end
+        return comparison_guard(operator, operands, mapper) if COMPARISONS.key?(operator)
 
         case operator
         when *NOT_NULL_GUARDED then not_null_guard(expression, mapper)
-        when "lt", "le", "gt", "ge"
-          left, right = operands.map { |op| build(op, mapper) }
-          {"$expr" => orderable(left, right)}
-        when "eq", "ne"
-          left, right = operands
-          return nil if [left, right].any? { |op| op.nil? || (value?(op) && !composite?(op.value)) }
-
-          {"$expr" => equality_decidable(build(left, mapper), build(right, mapper))}
         when "and", "or", "not"
           # MongoDB reads any value as truthy or falsy, where CEL's logic has no overload for
           # anything but a boolean.
@@ -299,40 +287,66 @@ module Cerbos
         when "timestamp"
           # A literal is validated at translation time; only a field can fail per document.
           (operands[0] && !value?(operands[0])) ? not_null_guard(expression, mapper) : nil
-        when "index"
-          # A key the map literal does not hold is an error to CEL, and null here.
-          return not_null_guard(expression, mapper) if map_literal_index?(operands)
-
-          # An out-of-range index is an error to CEL, not a missing value.
-          collection_operand, index = constant_index(operands)
-          # CEL raises for a negative or fractional list position whatever the document holds.
-          return {"$expr" => false} if index.nil?
-
-          collection = build(collection_operand, mapper)
-          {"$expr" => {"$cond" => {
-            "if" => {"$isArray" => [collection]},
-            "then" => {"$gt" => [{"$size" => [collection]}, index]},
-            "else" => false
-          }}}
-        when "get-field"
-          # A field the element lacks is a missing-key error to CEL, and so is a stored null on a
-          # field the relation declares nullable; $getField yields missing or null, which a
-          # negated comparison would read as unequal.
-          input, field = operands
-          return nil unless input && field && variable?(field)
-
-          value = build_get_field(operands, mapper)
-          collection = (expression?(input) && input.operator == "index") ? input.operands[0] : nil
-          nullable = collection && variable?(collection) && mapper.nullable?("#{collection.name}.#{field.name}")
-          {"$expr" => nullable ? {"$ne" => [{"$ifNull" => [value, nil]}, nil]} : {"$ne" => [{"$type" => value}, "missing"]}}
-        when "matches"
-          input = operand_at(operands, 0, "matches operator requires an input operand")
-          pattern = operands[1]
-          # An invalid RE2 pattern raises whatever the document holds.
-          return {"$expr" => false} if value?(pattern) && string?(pattern.value) && Regex.translate_or_invalid(pattern.value).nil?
-
-          {"$expr" => {"$eq" => [{"$type" => build(input, mapper)}, "string"]}}
+        when "index" then index_guard(expression, mapper)
+        when "get-field" then get_field_guard(operands, mapper)
+        when "matches" then matches_guard(operands, mapper)
         end
+      end
+
+      def comparison_guard(operator, operands, mapper)
+        if temporal_mismatch?(*operands, mapper)
+          # No overload: an ordering raises on every document. `==` is false and needs no guard.
+          return ORDERINGS.include?(operator) ? {"$expr" => false} : nil
+        end
+        if ORDERINGS.include?(operator)
+          left, right = operands.map { |op| build(op, mapper) }
+          return {"$expr" => orderable(left, right)}
+        end
+
+        left, right = operands
+        return nil if [left, right].any? { |op| op.nil? || (value?(op) && !composite?(op.value)) }
+
+        {"$expr" => equality_decidable(build(left, mapper), build(right, mapper))}
+      end
+
+      def index_guard(expression, mapper)
+        operands = expression.operands
+        # A key the map literal does not hold is an error to CEL, and null here.
+        return not_null_guard(expression, mapper) if map_literal_index?(operands)
+
+        # An out-of-range index is an error to CEL, not a missing value.
+        collection_operand, index = constant_index(operands)
+        # CEL raises for a negative or fractional list position whatever the document holds.
+        return {"$expr" => false} if index.nil?
+
+        collection = build(collection_operand, mapper)
+        {"$expr" => {"$cond" => {
+          "if" => {"$isArray" => [collection]},
+          "then" => {"$gt" => [{"$size" => [collection]}, index]},
+          "else" => false
+        }}}
+      end
+
+      # A field the element lacks is a missing-key error to CEL, and so is a stored null on a
+      # field the relation declares nullable; $getField yields missing or null, which a negated
+      # comparison would read as unequal.
+      def get_field_guard(operands, mapper)
+        input, field = operands
+        return nil unless input && field && variable?(field)
+
+        value = build_get_field(operands, mapper)
+        collection = (expression?(input) && input.operator == "index") ? input.operands[0] : nil
+        nullable = collection && variable?(collection) && mapper.nullable?("#{collection.name}.#{field.name}")
+        {"$expr" => nullable ? {"$ne" => [{"$ifNull" => [value, nil]}, nil]} : {"$ne" => [{"$type" => value}, "missing"]}}
+      end
+
+      def matches_guard(operands, mapper)
+        input = operand_at(operands, 0, "matches operator requires an input operand")
+        pattern = operands[1]
+        # An invalid RE2 pattern raises whatever the document holds.
+        return {"$expr" => false} if value?(pattern) && string?(pattern.value) && Regex.translate_or_invalid(pattern.value).nil?
+
+        {"$expr" => {"$eq" => [{"$type" => build(input, mapper)}, "string"]}}
       end
 
       def not_null_guard(expression, mapper)
@@ -414,12 +428,19 @@ module Cerbos
 
       # hasIntersection(a, b): some element of +a+ that +b+ contains; null where either is not a
       # list of scalars (see scalar_lists). NaN is never contained in CEL.
-      def build_has_intersection(operands, mapper)
+      def build_has_intersection(operands, mapper) = contained_elements("hasIntersection", "$anyElementTrue", operands, mapper)
+
+      # Cerbos's `a.isSubset(b)`: every element of +a+ is one +b+ contains, which an empty +a+
+      # vacuously is and NaN never is. Null where either is not a list of scalars.
+      def build_is_subset(operands, mapper) = contained_elements("isSubset", "$allElementsTrue", operands, mapper)
+
+      # Whether +quantifier+ holds of "+right+ contains it" over the elements of +left+.
+      def contained_elements(operator, quantifier, operands, mapper)
         left, right = operands
-        raise InvalidPlanError, "hasIntersection requires two operands" unless left && right
+        raise InvalidPlanError, "#{operator} requires two operands" unless left && right
 
         scalar_lists(left, right, mapper) {
-          {"$anyElementTrue" => [{"$map" => {"input" => "$$cerbos_left", "as" => "cerbos_item", "in" => {"$and" => [
+          {quantifier => [{"$map" => {"input" => "$$cerbos_left", "as" => "cerbos_item", "in" => {"$and" => [
             {"$ne" => ["$$cerbos_item", Float::NAN]},
             {"$in" => ["$$cerbos_item", "$$cerbos_right"]}
           ]}}}]}
@@ -466,20 +487,6 @@ module Cerbos
         }
       end
 
-      # Cerbos's `a.isSubset(b)`: every element of +a+ is one +b+ contains, which an empty +a+
-      # vacuously is and NaN never is. Null where either is not a list of scalars.
-      def build_is_subset(operands, mapper)
-        left, right = operands
-        raise InvalidPlanError, "isSubset requires two operands" unless left && right
-
-        scalar_lists(left, right, mapper) {
-          {"$allElementsTrue" => [{"$map" => {"input" => "$$cerbos_left", "as" => "cerbos_item", "in" => {"$and" => [
-            {"$ne" => ["$$cerbos_item", Float::NAN]},
-            {"$in" => ["$$cerbos_item", "$$cerbos_right"]}
-          ]}}}]}
-        }
-      end
-
       # Binds +left+ and +right+ to $$cerbos_left and $$cerbos_right, and evaluates the block's
       # expression where both are lists of scalars; null (a CEL error) where either is not a list.
       # A list or map element makes the whole value null too, since MongoDB compares embedded
@@ -522,16 +529,21 @@ module Cerbos
           raise UnsupportedError, "getFullYear() is translated only over a timestamp, in UTC"
         end
 
+        of_instant(operands[0], mapper, {"$year" => "$$cerbos_instant"})
+      end
+
+      # +value+, which reads $$cerbos_instant, where +operand+ is a date; null where it is not.
+      def of_instant(operand, mapper, value)
         {"$let" => {
-          "vars" => {"cerbos_instant" => build(operands[0], mapper)},
-          "in" => {"$cond" => [{"$eq" => [{"$type" => "$$cerbos_instant"}, "date"]}, {"$year" => "$$cerbos_instant"}, nil]}
+          "vars" => {"cerbos_instant" => build(operand, mapper)},
+          "in" => {"$cond" => [{"$eq" => [{"$type" => "$$cerbos_instant"}, "date"]}, value, nil]}
         }}
       end
 
       # A duration is carried as its length in milliseconds, the unit $add and $subtract apply to a
       # date and the one the difference of two dates is in. A duration finer than a millisecond
       # has no exact spelling, and is refused as a sub-millisecond timestamp literal is.
-      def build_duration(operands)
+      def build_duration(operands, _mapper = nil)
         operand = operand_at(operands, 0, "duration requires an operand")
         raise UnsupportedError, "duration() is translated only over a constant string" unless value?(operand) && string?(operand.value)
 
@@ -548,14 +560,7 @@ module Cerbos
           raise UnsupportedError, "timeSince() is translated only over a timestamp"
         end
 
-        {"$let" => {
-          "vars" => {"cerbos_instant" => build(operand, mapper)},
-          "in" => {"$cond" => [
-            {"$eq" => [{"$type" => "$$cerbos_instant"}, "date"]},
-            {"$subtract" => ["$$NOW", "$$cerbos_instant"]},
-            nil
-          ]}
-        }}
+        of_instant(operand, mapper, {"$subtract" => ["$$NOW", "$$cerbos_instant"]})
       end
 
       # timestamp ± duration, timestamp - timestamp and duration ± duration, with a timestamp as a
@@ -624,6 +629,17 @@ module Cerbos
       end
 
       def temporal?(operand, mapper) = %i[timestamp duration].include?(cel_kind(operand, mapper))
+
+      # A date field compared bare, which is refused whatever form the filter takes. A null
+      # constant asks only whether the field is stored, which a Date still says.
+      def assert_no_bare_date(operands, mapper)
+        return unless operands.any? { |op| variable?(op) && mapper.value_type(op.name) == :date_time }
+        return if operands.any? { |op| value?(op) && op.value.nil? }
+
+        raise FinalUnsupportedError,
+          "Bare temporal field comparison cannot preserve CEL string comparison: stored Dates " \
+          "discard the original lexical spelling; compare timestamp(...) values instead"
+      end
 
       # Whether a comparison sets a timestamp or a duration against a value of another known CEL
       # type. An ordering between them has no overload, which raises; `==` between them is false.
@@ -974,22 +990,28 @@ module Cerbos
       # CEL receives. Anything else raises, and is null here, which the not-null guard keeps out.
       # $convert on its own would parse a numeric prefix and round.
       def build_int(operands, mapper)
-        input = build(operand_at(operands, 0, "int conversion requires an operand"), mapper)
+        truncated = {"$let" => {
+          "vars" => {"double" => {"$toDouble" => "$$input"}},
+          "in" => {"$cond" => [
+            {"$and" => [{"$gt" => ["$$double", {"$multiply" => [two_to_the_63, -1]}]}, {"$lt" => ["$$double", two_to_the_63]}]},
+            {"$toLong" => {"$trunc" => ["$$double"]}},
+            nil
+          ]}
+        }}
+        convert(operand_at(operands, 0, "int conversion requires an operand"), mapper, truncated, '^[+-]?[0-9]+\\z', "long")
+      end
+
+      # A conversion of a number (+number+, over $$input) or of a string matching +pattern+
+      # ($convert to +type+); null for anything else.
+      def convert(operand, mapper, number, pattern, type)
         {"$let" => {
-          "vars" => {"input" => input},
+          "vars" => {"input" => build(operand, mapper)},
           "in" => {"$switch" => {
             "branches" => [
-              {"case" => {"$isNumber" => "$$input"}, "then" => {"$let" => {
-                "vars" => {"double" => {"$toDouble" => "$$input"}},
-                "in" => {"$cond" => [
-                  {"$and" => [{"$gt" => ["$$double", {"$multiply" => [two_to_the_63, -1]}]}, {"$lt" => ["$$double", two_to_the_63]}]},
-                  {"$toLong" => {"$trunc" => ["$$double"]}},
-                  nil
-                ]}
-              }}},
+              {"case" => {"$isNumber" => "$$input"}, "then" => number},
               {"case" => {"$eq" => [{"$type" => "$$input"}, "string"]}, "then" => {"$cond" => [
-                {"$regexMatch" => {"input" => "$$input", "regex" => '^[+-]?[0-9]+\\z'}},
-                {"$convert" => {"input" => "$$input", "to" => "long", "onError" => nil, "onNull" => nil}},
+                {"$regexMatch" => {"input" => "$$input", "regex" => pattern}},
+                {"$convert" => {"input" => "$$input", "to" => type, "onError" => nil, "onNull" => nil}},
                 nil
               ]}}
             ],
@@ -1003,21 +1025,10 @@ module Cerbos
       # which this refuses to guess at: such a string is null here, and denied, where CEL might
       # allow. A literal beyond the double range raises in CEL and is null here too.
       def build_double(operands, mapper)
-        input = build(operand_at(operands, 0, "double conversion requires an operand"), mapper)
-        {"$let" => {
-          "vars" => {"input" => input},
-          "in" => {"$switch" => {
-            "branches" => [
-              {"case" => {"$isNumber" => "$$input"}, "then" => {"$toDouble" => "$$input"}},
-              {"case" => {"$eq" => [{"$type" => "$$input"}, "string"]}, "then" => {"$cond" => [
-                {"$regexMatch" => {"input" => "$$input", "regex" => '^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?\\z'}},
-                {"$convert" => {"input" => "$$input", "to" => "double", "onError" => nil, "onNull" => nil}},
-                nil
-              ]}}
-            ],
-            "default" => nil
-          }}
-        }}
+        convert(
+          operand_at(operands, 0, "double conversion requires an operand"), mapper,
+          {"$toDouble" => "$$input"}, '^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?\\z', "double"
+        )
       end
 
       # 2^63 as a double, built on the server: an integral Float literal beyond int64 would be

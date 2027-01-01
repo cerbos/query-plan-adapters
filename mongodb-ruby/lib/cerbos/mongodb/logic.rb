@@ -94,13 +94,7 @@ module Cerbos
 
           return guarded(evaluates(node, mapper, bound), node.operator == "ne")
         end
-        if Aggregation::COMPARISONS.key?(node.operator) &&
-            node.operands.any? { |op| variable?(op) && mapper.value_type(op.name) == :date_time } &&
-            node.operands.none? { |op| value?(op) && op.value.nil? }
-          raise FinalUnsupportedError,
-            "Bare temporal field comparison cannot preserve CEL string comparison: stored Dates " \
-            "discard the original lexical spelling; compare timestamp(...) values instead"
-        end
+        Aggregation.assert_no_bare_date(node.operands, mapper) if Aggregation::COMPARISONS.key?(node.operator)
 
         guarded(evaluates(node, mapper, bound), Aggregation.build(node, mapper))
       end
@@ -265,19 +259,14 @@ module Cerbos
 
       # The elements' truths, folded as CEL folds them for +operator+.
       def fold_macro(operator, values)
-        folded = case operator
-        when "exists"
-          {"$cond" => [{"$in" => [true, "$$cerbos_values"]}, true, {"$cond" => [{"$in" => [nil, "$$cerbos_values"]}, nil, false]}]}
-        when "all"
-          {"$cond" => [{"$in" => [false, "$$cerbos_values"]}, false, {"$cond" => [{"$in" => [nil, "$$cerbos_values"]}, nil, true]}]}
+        case operator
+        when "exists" then any_of(values)
+        when "all" then all_of(values)
         else
-          {"$cond" => [
-            {"$in" => [nil, "$$cerbos_values"]},
-            nil,
-            {"$eq" => [{"$size" => {"$filter" => {"input" => "$$cerbos_values", "cond" => {"$eq" => ["$$this", true]}}}}, 1]}
-          ]}
+          with_values(values) { |list|
+            {"$cond" => [{"$in" => [nil, list]}, nil, {"$eq" => [{"$size" => {"$filter" => {"input" => list, "cond" => {"$eq" => ["$$this", true]}}}}, 1]}]}
+          }
         end
-        {"$let" => {"vars" => {"cerbos_values" => values}, "in" => folded}}
       end
 
       # filter(): the elements whose condition is true, or null (a CEL error) where the list is
