@@ -1,5 +1,4 @@
 import {
-  PlanExpression,
   PlanExpressionOperand,
   PlanExpressionValue,
   PlanExpressionVariable,
@@ -13,7 +12,18 @@ import { containsInexactInteger } from "./cel";
 import { UnsupportedOperatorError } from "./errors";
 import { compilePostFilter } from "./postFilter";
 import type { PostFilter, PostFilterFields } from "./postFilter";
-import { isBoolean, isFunction, isNumber, isString, isTypeofObject, pair, typeofValue } from "./narrowing";
+import {
+  isBoolean,
+  isExpression,
+  isFunction,
+  isNumber,
+  isString,
+  isTypeofObject,
+  isValue,
+  isVariable,
+  pair,
+  typeofValue,
+} from "./narrowing";
 import { rewriteSetFunctions } from "./set-functions";
 
 export { UnsupportedOperatorError };
@@ -529,6 +539,35 @@ interface FieldResolver {
   throughJson: (key: string) => ResolvedField | undefined;
 }
 
+/** A mapper entry that contradicts itself is a misconfiguration: a plain `Error`, not a refusal. */
+function validateField(field: ResolvedField): void {
+  if (!field.name) {
+    throw Error("Field name is required");
+  }
+
+  if (field.valueType !== undefined && field.valueType !== "boolean" && field.valueType !== "json") {
+    throw Error(`Unknown valueType ${JSON.stringify(field.valueType)} for field ${field.name}`);
+  }
+
+  if (field.valueType !== undefined && field.numericType !== undefined) {
+    throw Error(`Field ${field.name} cannot declare both valueType and numericType`);
+  }
+
+  if (field.listElements === undefined) return;
+
+  const { field: key, type } = field.listElements;
+
+  if (field.valueType !== "json") {
+    throw Error(`Field ${field.name} declares listElements without valueType: "json"`);
+  }
+
+  if (!key) throw Error(`Field ${field.name} declares listElements without a field`);
+
+  if (type !== "string" && type !== "integer") {
+    throw Error(`Unknown listElements type ${JSON.stringify(type)} for field ${field.name}`);
+  }
+}
+
 // Fields default to optional: Chroma's $ne/$nin match records where the metadata key is absent,
 // while Cerbos denies on a missing attribute. Without an explicit `required: true` assertion from
 // the integrator the adapter cannot know the key is always present, so those operators are
@@ -558,46 +597,7 @@ function fieldResolver(fieldNameMapper: FieldMapper): FieldResolver {
             }
           : { name: key, required: false };
 
-    if (!field.name) {
-      throw Error("Field name is required");
-    }
-
-    if (
-      field.valueType !== undefined &&
-      field.valueType !== "boolean" &&
-      field.valueType !== "json"
-    ) {
-      throw Error(
-        `Unknown valueType ${JSON.stringify(field.valueType)} for field ${field.name}`,
-      );
-    }
-
-    if (field.valueType !== undefined && field.numericType !== undefined) {
-      throw Error(
-        `Field ${field.name} cannot declare both valueType and numericType`,
-      );
-    }
-
-    if (field.listElements !== undefined) {
-      const { field: key, type } = field.listElements;
-
-      if (field.valueType !== "json") {
-        throw Error(
-          `Field ${field.name} declares listElements without valueType: "json"`,
-        );
-      }
-
-      if (!key)
-        throw Error(
-          `Field ${field.name} declares listElements without a field`,
-        );
-
-      if (type !== "string" && type !== "integer") {
-        throw Error(
-          `Unknown listElements type ${JSON.stringify(type)} for field ${field.name}`,
-        );
-      }
-    }
+    validateField(field);
 
     if (field.valueType === "json") field.jsonPath = jsonPath ?? [];
 
@@ -679,23 +679,6 @@ function requirePresenceFor(field: ResolvedField, operator: string): void {
 }
 
 // -- the walk --------------------------------------------------------------------------------------
-
-// Operands are classified by shape, never with `instanceof`. `instanceof` is nominal, so it
-// answers "was this built by MY copy of @cerbos/core?" rather than "what kind of operand is
-// this?" — and a consumer whose Cerbos client resolves a different copy of core than this
-// adapter does is an ordinary npm outcome, not a misconfiguration. No dependency declaration
-// prevents it: npm resolves a peer to the highest version satisfying it, not the one that
-// dedupes with the rest of the tree, so every range leaves some consumer with two copies
-// (cerbos/query-plan-adapters#419). The three operand types have disjoint shapes, so matching
-// on them is exact and survives however many copies exist. Same trio as every other adapter.
-const isExpression = (e: PlanExpressionOperand): e is PlanExpression =>
-  "operator" in e;
-
-const isValue = (e: PlanExpressionOperand): e is PlanExpressionValue =>
-  "value" in e;
-
-const isVariable = (e: PlanExpressionOperand): e is PlanExpressionVariable =>
-  "name" in e;
 
 function mapOperand(
   operand: PlanExpressionOperand,
@@ -787,6 +770,28 @@ function isListElement(type: ListElements["type"], value: Value): value is strin
   }
 }
 
+/** The list key and the needles of `needle in key` or `hasIntersection(key, [needles])`, either way round. */
+function membershipOperands(
+  planOperator: string,
+  operands: PlanExpressionOperand[],
+): { variable: PlanExpressionVariable; needles: Value[] } | undefined {
+  if (operands.length !== 2) return undefined;
+
+  const [left, right] = pair(operands);
+
+  if (planOperator === "in") {
+    return isValue(left) && isVariable(right) ? { variable: right, needles: [left.value] } : undefined;
+  }
+
+  if (planOperator !== "hasIntersection") return undefined;
+
+  const [variable, literal] = isVariable(left) ? [left, right] : [right, left];
+
+  return isVariable(variable) && isValue(literal) && Array.isArray(literal.value) && literal.value.length > 0
+    ? { variable, needles: literal.value }
+    : undefined;
+}
+
 // `$not_contains` matches a record whose attribute is missing or null, where the PDP denies, so the
 // negated forms need `required`. Any other shape returns undefined and takes the refusals below.
 function mapListMembership(
@@ -795,46 +800,18 @@ function mapListMembership(
   resolveField: FieldResolver,
   negate: boolean,
 ): Where | undefined {
-  if (operands.length !== 2) return undefined;
+  const membership = membershipOperands(planOperator, operands);
 
-  const [left, right] = pair(operands);
+  if (membership === undefined) return undefined;
 
-  let variable: PlanExpressionVariable;
-  let needles: Value[];
-
-  if (planOperator === "in" && isValue(left) && isVariable(right)) {
-    variable = right;
-    needles = [left.value];
-  } else if (planOperator === "hasIntersection") {
-    const membership =
-      isVariable(left) && isValue(right)
-        ? { variable: left, value: right.value }
-        : isValue(left) && isVariable(right)
-          ? { variable: right, value: left.value }
-          : undefined;
-
-    if (
-      membership === undefined ||
-      !Array.isArray(membership.value) ||
-      membership.value.length === 0
-    ) {
-      return undefined;
-    }
-
-    variable = membership.variable;
-    needles = membership.value;
-  } else {
-    return undefined;
-  }
-
-  const field = resolveField(variable.name);
+  const field = resolveField(membership.variable.name);
   const list = field.listElements;
 
   if (list === undefined || field.jsonPath?.length !== 0) return undefined;
 
-  const elements = needles.filter((needle) => isListElement(list.type, needle));
+  const elements = membership.needles.filter((needle) => isListElement(list.type, needle));
 
-  if (elements.length !== needles.length) return undefined;
+  if (elements.length !== membership.needles.length) return undefined;
 
   if (negate && !field.required) {
     throw new UnsupportedOperatorError(
