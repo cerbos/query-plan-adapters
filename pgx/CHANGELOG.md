@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed an over-grant: a ternary compared with null (`(R.attr.aBool ? R.attr.aString : "x") ==
+  null`) matched the rows whose condition is missing, and the rows that select a missing attribute.
+  One `CASE` is NULL for a null arm and for an error alike, so the comparison is now made arm by
+  arm, each under its own null convention.
+
 - `hasIntersection()` and `isSubset()`, and the `hasAny()`, `hasAll()`, `hasOnly()` and
   `hasExactly()` that lower to them, are translated between two stored lists, a stored list and
   its `map()` to one field, and a stored list and a list of attributes (`[R.attr.owner, "x"]`), as

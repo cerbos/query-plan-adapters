@@ -393,12 +393,42 @@ func bareTemporalPair(left, right *node, m Mapper) bool {
 	return lok && rok && (l.ValueType == ValueTimestamp || r.ValueType == ValueTimestamp)
 }
 
+// liftTernaryAgainstNull rewrites `if(c, a, b) == null` (or `!=`, either order) as
+// `if(c, a == null, b == null)`. One CASE is NULL both where an arm is null and where the
+// condition or the chosen arm errors, so IS NULL over it returns rows CEL denies; compared arm by
+// arm, each branch keeps its own null convention and an erroring condition stays UNKNOWN.
+func liftTernaryAgainstNull(n *node) (*node, bool) {
+	if !n.isExpr() || (n.operator != "eq" && n.operator != "ne") || len(n.operands) != 2 {
+		return n, false
+	}
+	for i, operand := range n.operands {
+		other := n.operands[1-i]
+		if !operand.isExpr() || operand.operator != "if" || len(operand.operands) != ternaryOperands ||
+			!other.isValue() || other.value != nil {
+			continue
+		}
+		withArm := func(arm *node) *node {
+			operands := slices.Clone(n.operands)
+			operands[i] = arm
+			return &node{kind: nodeExpression, operator: n.operator, operands: operands}
+		}
+		return &node{kind: nodeExpression, operator: "if", operands: []*node{
+			operand.operands[0], withArm(operand.operands[1]), withArm(operand.operands[2]),
+		}}, true
+	}
+	return n, false
+}
+
 // rewrittenBinary lowers the binary shapes that translate as another node. SQL has no list
 // operand, so a ternary yielding a list is lifted above the comparison, an emptiness test of a set
 // function becomes the predicate it is equivalent to, and a whole-list equality or a map-literal
 // lookup becomes the tests it stands for.
 func (b *builder) rewrittenBinary(n *node, m Mapper, negated bool) (Expr, bool, error) {
-	if lifted, ok := liftListTernary(n); ok {
+	lifted, ok := liftListTernary(n)
+	if !ok {
+		lifted, ok = liftTernaryAgainstNull(n)
+	}
+	if ok {
 		out, err := b.ternaryPredicate(lifted, m, negated)
 		return out, true, err
 	}
