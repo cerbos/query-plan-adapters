@@ -7,7 +7,7 @@ import type { PlanExpressionOperand } from "@cerbos/core";
 import { resolveFieldReference } from "./mapping";
 import type { ResolvedFieldReference, TranslationContext } from "./mapping";
 import { isNamedOperand, isOperatorOperand, isValueOperand } from "./plan";
-import type { NamedOperand } from "./plan";
+import type { NamedOperand, OperatorOperand } from "./plan";
 import { isString } from "./narrowing";
 import { scopedContext } from "./types";
 import { UnsupportedQueryPlanError } from "./errors";
@@ -72,32 +72,9 @@ export function settleColumnDomains(
 
   const { operator, operands } = expr;
 
-  if ((operator === "eq" || operator === "ne") && operands.length === 2) {
-    const domains = operands.map((operand) => referenceDomain(operand, context));
-    const index = domains.findIndex((domain) => domain !== undefined);
-    const other = operands[1 - index];
-    const domain = domains[index];
+  const settled = settleDomainComparison(expr, context);
 
-    if (domain !== undefined && other !== undefined && isValueOperand(other)) {
-
-      if (!isString(other.value) || domain.holds(other.value)) return expr;
-
-      return { operator, operands: operands.map((operand, i) => (i === index ? operand : NO_ROW_HOLDS)) };
-    }
-  }
-
-  if (operator === "in" && operands.length === 2) {
-    const [element, list] = operands;
-    const domain = element && referenceDomain(element, context);
-
-    if (domain && list && isValueOperand(list) && Array.isArray(list.value)) {
-      const held = list.value.filter((value) => !isString(value) || domain.holds(value));
-
-      if (held.length === 0) return { operator: "eq", operands: [element, NO_ROW_HOLDS] };
-
-      return { operator, operands: [element, { value: held }] };
-    }
-  }
+  if (settled !== undefined) return settled;
 
   if (operator === "has") return expr;
 
@@ -130,6 +107,40 @@ export function settleColumnDomains(
   }
 
   return { operator, operands: operands.map((operand) => settleColumnDomains(operand, context)) };
+}
+
+/** `eq`, `ne` or `in` of a column with a closed domain against literals outside it. */
+function settleDomainComparison(
+  expr: OperatorOperand,
+  context: TranslationContext
+): PlanExpressionOperand | undefined {
+  const { operator, operands } = expr;
+
+  if (operands.length !== 2) return undefined;
+
+  if (operator === "eq" || operator === "ne") {
+    const domains = operands.map((operand) => referenceDomain(operand, context));
+    const index = domains.findIndex((domain) => domain !== undefined);
+    const other = operands[1 - index];
+    const domain = domains[index];
+
+    if (domain === undefined || other === undefined || !isValueOperand(other)) return undefined;
+
+    if (!isString(other.value) || domain.holds(other.value)) return expr;
+
+    return { operator, operands: operands.map((operand, i) => (i === index ? operand : NO_ROW_HOLDS)) };
+  }
+
+  if (operator !== "in") return undefined;
+  const [element, list] = operands;
+  const domain = element && referenceDomain(element, context);
+
+  if (!domain || !list || !isValueOperand(list) || !Array.isArray(list.value)) return undefined;
+  const held = list.value.filter((value) => !isString(value) || domain.holds(value));
+
+  if (held.length === 0) return { operator: "eq", operands: [element, NO_ROW_HOLDS] };
+
+  return { operator, operands: [element, { value: held }] };
 }
 
 /** The lambda body's context, or the enclosing one where the translator will refuse the scope. */
