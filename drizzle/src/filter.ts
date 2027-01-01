@@ -57,9 +57,9 @@ import { shiftRanges } from "./rewrite";
 import { relationAlias, wrapCombinedRelations, wrapRelationChain, wrapWithRelations } from "./relations";
 import type { BuildFilterOptions, ResolvedMapper } from "./types";
 import { ARITHMETIC_OPERATORS } from "./arithmetic";
+import type { LeafComparisonOperator } from "./arithmetic";
 import { isCelIntExpression, resolveScalarOperand } from "./values";
-import { isBoolean, isFunction, isNumber, isString, pair, typeofValue } from "./narrowing";
-
+import { isBoolean, isFunction, isNumber, isString, lookup, pair, typeofValue } from "./narrowing";
 /**
  * Operands in CONDITION position: the plan's boolean structure, and the dispatch from each
  * operator to the module that translates it. Adding an operator means adding its `case` here.
@@ -742,6 +742,142 @@ const buildTernaryFilter = (
 export const guardedCase = (cond: SQL, thenFilter: SQL, elseFilter: SQL): SQL =>
   sql`(case when ${cond} then ${thenFilter} when not (${cond}) then ${elseFilter} end)`;
 
+type ConditionBuilder = (
+  operands: PlanExpressionOperand[],
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+  negated: boolean,
+) => SQL;
+
+const connective = (operator: "and" | "or"): ConditionBuilder => (operands, mapper, options, negated) => {
+  if (operands.length === 0) {
+    throw new UnsupportedQueryPlanError(`'${operator}' operator requires at least one operand`);
+  }
+
+  const filters = operands.map((operand) => buildFilterFromExpression(operand, mapper, options, negated));
+
+  // De Morgan under negation: !(a AND b) = !a OR !b (and vice versa).
+  const combined = (operator === "and") !== negated ? and(...filters) : or(...filters);
+
+  if (!combined) {
+    throw new UnsupportedQueryPlanError(`'${operator}' operator produced an empty filter`);
+  }
+
+  return combined;
+};
+
+const negation: ConditionBuilder = (operands, mapper, options, negated) => {
+  if (operands.length !== 1) {
+    throw new UnsupportedQueryPlanError("'not' operator requires exactly one operand");
+  }
+
+  const [operand] = operands;
+
+  if (!operand) {
+    throw new UnsupportedQueryPlanError("'not' operator is missing operand");
+  }
+
+  return buildFilterFromExpression(operand, mapper, options, !negated);
+};
+
+const comparison = (operator: LeafComparisonOperator): ConditionBuilder => (operands, mapper, options, negated) => {
+  if (operands.length !== 2) {
+    throw new UnsupportedQueryPlanError(`'${operator}' operator requires exactly two operands`);
+  }
+
+  const [left, right] = operands;
+
+  if (!left || !right) {
+    throw new UnsupportedQueryPlanError("Comparison operator requires two operands");
+  }
+
+  const mapIndex =
+    operator === "eq" || operator === "ne"
+      ? buildConstantMapIndexComparison(operator, left, right, mapper, options, negated)
+      : undefined;
+
+  return mapIndex ?? buildComparisonFilter(operator, left, right, mapper, options, negated);
+};
+
+const stringMatch = (operator: "contains" | "startsWith" | "endsWith"): ConditionBuilder =>
+  (operands, mapper, options, negated) =>
+    withPolarity(buildStringMatchFilter(operator, operands, mapper, options), negated);
+
+const membership: ConditionBuilder = (operands, mapper, options, negated) => {
+  const [member, derived] = operands;
+
+  if (
+    operands.length === 2 && member !== undefined && isValueOperand(member) && derived !== undefined &&
+    (isOperatorCall(derived, "map") || isOperatorCall(derived, "filter"))
+  ) {
+    return buildDerivedListMembership(member, derived, mapper, options, negated);
+  }
+
+  return withPolarity(buildMembershipFilter(operands, mapper, options), negated);
+};
+
+/** What `rewrite.ts` leaves of `L.isSubset(K)` over a list held in one declared column. */
+const indexedSubset: ConditionBuilder = (operands, mapper, options, negated) => {
+  const [list, constants] = operands;
+  const values = constants && extractArrayValue(constants);
+
+  const indexed =
+    operands.length === 2 && list && isNameOperand(list) && values
+      ? resolveIndexedMembership(list.name, mapper, options)
+      : undefined;
+
+  if (!indexed || !values) throw new UnsupportedQueryPlanError("Unsupported operator: isSubset");
+
+  return withPolarity(indexedMembership({ ...indexed, values, every: true }), negated);
+};
+
+const hierarchy = (operator: "ancestorOf" | "descendentOf" | "overlaps"): ConditionBuilder =>
+  (operands, mapper, options, negated) =>
+    withPolarity(buildHierarchyFilter(operator, operands, mapper, options), negated);
+
+/** The operators read in condition position; macros are dispatched after these. */
+const CONDITION_BUILDERS: Record<string, ConditionBuilder> = {
+  and: connective("and"),
+  or: connective("or"),
+  not: negation,
+  if: (operands, mapper, options, negated) => buildTernaryFilter(operands, mapper, options, negated),
+  eq: comparison("eq"),
+  ne: comparison("ne"),
+  lt: comparison("lt"),
+  le: comparison("le"),
+  gt: comparison("gt"),
+  ge: comparison("ge"),
+  contains: stringMatch("contains"),
+  startsWith: stringMatch("startsWith"),
+  endsWith: stringMatch("endsWith"),
+  in: membership,
+  // map() returns a list, and a list where CEL needs a boolean is a no-overload error at
+  // evaluation, denied under both polarities — which UNKNOWN spells exactly. The same
+  // holds for filter() (see `collections.ts`) and the list-valued except().
+  map: (operands) => {
+    operands.forEach(assertPlannerOperators);
+
+    return UNKNOWN_CONDITION;
+  },
+  except: (operands, mapper, options, negated) =>
+    operands.length === 2 && !isOperatorCall(operands[1]!, "lambda")
+      ? UNKNOWN_CONDITION
+      : buildCollectionOperatorFilter("except", operands, mapper, negated, options),
+  matches: (operands, mapper, options, negated) =>
+    withPolarity(buildMatchesFilter(operands, mapper, options), negated),
+  has: (operands, mapper, options, negated) => buildHasFilter(operands, mapper, options, negated),
+  // Only the call-level option is passed on: an enclosing lambda's `skipRelations` is not.
+  hasIntersection: (operands, mapper, options, negated) =>
+    withPolarity(
+      buildHasIntersectionFilter(operands, mapper, { nullRepresentation: options.nullRepresentation }),
+      negated,
+    ),
+  isSubset: indexedSubset,
+  ancestorOf: hierarchy("ancestorOf"),
+  descendentOf: hierarchy("descendentOf"),
+  overlaps: hierarchy("overlaps"),
+};
+
 /**
  * Build a boolean filter from a plan operand, tracking negation polarity instead of
  * emitting a plain SQL NOT at each `not` node. Plain NOT is correct for leaf
@@ -798,190 +934,22 @@ export const buildFilterFromExpression = (
   }
 
   const { operator, operands } = expression;
+  const build = lookup(CONDITION_BUILDERS, operator);
 
-  switch (operator) {
-    case "and":
-    case "or": {
-      if (operands.length === 0) {
-        throw new UnsupportedQueryPlanError(`'${operator}' operator requires at least one operand`);
-      }
+  if (build) return build(operands, mapper, options, negated);
 
-      const filters = operands.map((operand) =>
-        buildFilterFromExpression(operand, mapper, options, negated),
-      );
-
-      // De Morgan under negation: !(a AND b) = !a OR !b (and vice versa).
-      const combineWithAnd = (operator === "and") !== negated;
-      const combined = combineWithAnd ? and(...filters) : or(...filters);
-
-      if (!combined) {
-        throw new UnsupportedQueryPlanError(`'${operator}' operator produced an empty filter`);
-      }
-
-      return combined;
-    }
-
-    case "not": {
-      if (operands.length !== 1) {
-        throw new UnsupportedQueryPlanError("'not' operator requires exactly one operand");
-      }
-
-      const operand = operands[0];
-
-      if (!operand) {
-        throw new UnsupportedQueryPlanError("'not' operator is missing operand");
-      }
-
-      return buildFilterFromExpression(operand, mapper, options, !negated);
-    }
-
-    case "if":
-      return buildTernaryFilter(operands, mapper, options, negated);
-    case "eq":
-    case "ne":
-    case "lt":
-    case "le":
-    case "gt":
-    case "ge": {
-      if (operands.length !== 2) {
-        throw new UnsupportedQueryPlanError(`'${operator}' operator requires exactly two operands`);
-      }
-
-      const [left, right] = operands;
-
-      if (!left || !right) {
-        throw new UnsupportedQueryPlanError("Comparison operator requires two operands");
-      }
-
-      if (operator === "eq" || operator === "ne") {
-        const mapIndex = buildConstantMapIndexComparison(
-          operator,
-          left,
-          right,
-          mapper,
-          options,
-          negated,
-        );
-
-        if (mapIndex) return mapIndex;
-      }
-
-      return buildComparisonFilter(
-        operator,
-        left,
-        right,
-        mapper,
-        options,
-        negated,
-      );
-    }
-
-    case "contains":
-    case "startsWith":
-    case "endsWith":
-      return withPolarity(
-        buildStringMatchFilter(operator, operands, mapper, options),
-        negated,
-      );
-    case "in": {
-        const [member, derived] = operands;
-
-        if (
-          operands.length === 2 &&
-          member !== undefined &&
-          isValueOperand(member) &&
-          derived !== undefined &&
-          (isOperatorCall(derived, "map") || isOperatorCall(derived, "filter"))
-        ) {
-          return buildDerivedListMembership(
-            member,
-            derived,
-            mapper,
-            options,
-            negated,
-          );
-        }
-
-        return withPolarity(
-          buildMembershipFilter(operands, mapper, options),
-          negated,
-        );
-    }
-
-    case "map":
-      // map() returns a list, and a list where CEL needs a boolean is a no-overload error at
-      // evaluation, denied under both polarities — which UNKNOWN spells exactly. The same
-      // holds for filter() (see `collections.ts`) and the list-valued except().
-      operands.forEach(assertPlannerOperators);
-
-      return UNKNOWN_CONDITION;
-    case "except":
-      if (operands.length === 2 && !isOperatorCall(operands[1]!, "lambda")) {
-        return UNKNOWN_CONDITION;
-      }
-
-      return buildCollectionOperatorFilter(operator, operands, mapper, negated, options);
-    case "matches":
-      return withPolarity(buildMatchesFilter(operands, mapper, options), negated);
-    case "has":
-      return buildHasFilter(operands, mapper, options, negated);
-    case "hasIntersection":
-      // Only the call-level option is passed on: an enclosing lambda's `skipRelations` is not.
-      return withPolarity(
-        buildHasIntersectionFilter(operands, mapper, {
-          nullRepresentation: options.nullRepresentation,
-        }),
-        negated,
-      );
-    case "isSubset": {
-      // What `rewrite.ts` leaves of `L.isSubset(K)` over a list held in one declared column.
-      const [list, constants] = operands;
-      const values = constants && extractArrayValue(constants);
-
-      const indexed =
-        operands.length === 2 && list && isNameOperand(list) && values
-          ? resolveIndexedMembership(list.name, mapper, options)
-          : undefined;
-
-      if (!indexed || !values) throw new UnsupportedQueryPlanError(`Unsupported operator: ${operator}`);
-
-      return withPolarity(indexedMembership({ ...indexed, values, every: true }), negated);
-    }
-
-    case "ancestorOf":
-    case "descendentOf":
-    case "overlaps":
-      return withPolarity(
-        buildHierarchyFilter(operator, operands, mapper, options),
-        negated,
-      );
-    default:
-      if (
-        (operator === "exists" || operator === "all") && operands.length === 2 &&
-        operands[0] !== undefined && isOperatorCall(operands[0], "list")
-      ) {
-        return buildConstructedListMacro(
-          operator,
-          operands[0].operands,
-          operands[1]!,
-          mapper,
-          options,
-          negated,
-        );
-      }
-
-      if (isCollectionOperator(operator)) {
-        return buildCollectionOperatorFilter(
-          operator,
-          operands,
-          mapper,
-          negated,
-          options,
-        );
-      }
-
-      throw new UnsupportedQueryPlanError(`Unsupported operator: ${operator}`);
+  if (
+    (operator === "exists" || operator === "all") && operands.length === 2 &&
+    operands[0] !== undefined && isOperatorCall(operands[0], "list")
+  ) {
+    return buildConstructedListMacro(operator, operands[0].operands, operands[1]!, mapper, options, negated);
   }
+
+  if (isCollectionOperator(operator)) {
+    return buildCollectionOperatorFilter(operator, operands, mapper, negated, options);
+  }
+
+  throw new UnsupportedQueryPlanError(`Unsupported operator: ${operator}`);
 };
 
 /**

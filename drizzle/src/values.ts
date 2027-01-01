@@ -934,6 +934,42 @@ const buildTimestampExpression = (
   return sql`${normalizeRfc3339Milliseconds(inner.value)}`;
 };
 
+/**
+ * CEL's lowerAscii and upperAscii fold the 26 ASCII letters and nothing else. LOWER and UPPER
+ * follow the store's own Unicode case mapping (PostgreSQL and MySQL fold é to É), so the fold is
+ * spelled as 26 byte-exact REPLACEs, which every dialect evaluates identically.
+ */
+const buildAsciiFold = (
+  operator: "lowerAscii" | "upperAscii",
+  operands: PlanExpressionOperand[],
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+): SQL => {
+  const [receiver] = operands;
+
+  if (operands.length !== 1 || receiver === undefined) {
+    throw new UnsupportedQueryPlanError(`'${operator}' operator requires exactly one operand`);
+  }
+
+  const receiverColumn = columnForOperand(receiver, mapper);
+
+  if (receiverColumn !== undefined && dataTypeOf(receiverColumn) !== "string") {
+    throw new UnsupportedQueryPlanError(
+      `Cannot translate ${operator}() over a column that is not a string column`,
+    );
+  }
+
+  let folded = buildValueExpression(receiver, mapper, options);
+
+  for (let code = 97; code <= 122; code++) {
+    const [from, to] = [String.fromCharCode(code), String.fromCharCode(code - 32)];
+
+    folded = operator === "upperAscii" ? sql`replace(${folded}, ${from}, ${to})` : sql`replace(${folded}, ${to}, ${from})`;
+  }
+
+  return folded;
+};
+
 /** An operand in value position, rendered as a SQL scalar expression. */
 export const buildValueExpression = (
   operand: PlanExpressionOperand,
@@ -1045,37 +1081,8 @@ export const buildValueExpression = (
     case "timestamp":
       return buildTimestampExpression(operands, mapper, options);
     case "lowerAscii":
-    case "upperAscii": {
-      // CEL's lowerAscii and upperAscii fold the 26 ASCII letters and nothing else. LOWER and
-      // UPPER follow the store's own Unicode case mapping (PostgreSQL and MySQL fold é to É), so
-      // the fold is spelled as 26 byte-exact REPLACEs, which every dialect evaluates identically.
-      const [receiver] = operands;
-
-      if (operands.length !== 1 || receiver === undefined) {
-        throw new UnsupportedQueryPlanError(`'${operator}' operator requires exactly one operand`);
-      }
-
-      const receiverColumn = columnForOperand(receiver, mapper);
-
-      if (receiverColumn !== undefined && dataTypeOf(receiverColumn) !== "string") {
-        throw new UnsupportedQueryPlanError(
-          `Cannot translate ${operator}() over a column that is not a string column`,
-        );
-      }
-
-      let folded = buildValueExpression(receiver, mapper, options);
-
-      for (let code = 97; code <= 122; code++) {
-        const lower = String.fromCharCode(code);
-        const upper = lower.toUpperCase();
-
-        folded = operator === "upperAscii"
-          ? sql`replace(${folded}, ${lower}, ${upper})`
-          : sql`replace(${folded}, ${upper}, ${lower})`;
-      }
-
-      return folded;
-    }
+    case "upperAscii":
+      return buildAsciiFold(operator, operands, mapper, options);
 
     case "index":
       resolveIndexedColumn(operands, mapper, options);
