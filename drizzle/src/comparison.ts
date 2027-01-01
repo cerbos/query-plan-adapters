@@ -916,20 +916,34 @@ const buildFieldToConstantComparison = (
   );
 };
 
-export const buildComparisonFilter = (
+type ComparisonStage = (
+  context: ComparisonContext,
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+) => SQL | undefined;
+
+const isEquality = (operator: LeafComparisonOperator): operator is "eq" | "ne" =>
+  operator === "eq" || operator === "ne";
+
+const isListLiteral = (operand: PlanExpressionOperand): operand is { value: Value[] } =>
+  isValueOperand(operand) && Array.isArray(operand.value);
+
+/** Each operand beside the other, with the operator as that order reads it. */
+const orientations = (
   operator: LeafComparisonOperator,
   left: PlanExpressionOperand,
   right: PlanExpressionOperand,
-  mapper: ResolvedMapper,
-  options: BuildFilterOptions,
-  negated: boolean,
-): SQL => {
-  const context: ComparisonContext = { operator, mapper, options, negated };
+) =>
+  [
+    { operand: left, other: right, operator, operandIsLeft: true },
+    { operand: right, other: left, operator: MIRRORED_OPERATORS[operator], operandIsLeft: false },
+  ] as const;
 
-  // An attribute is a JSON value — a string, number, boolean, null, list or map — never a CEL
-  // timestamp, whatever the column stores. Against a timestamp, an ordering is a no-overload error,
-  // denied under both polarities, and heterogeneous equality makes `==` false and `!=` true. Only
-  // a `timestamp(attribute)` conversion compares as an instant.
+// An attribute is a JSON value — a string, number, boolean, null, list or map — never a CEL
+// timestamp, whatever the column stores. Against a timestamp, an ordering is a no-overload error,
+// denied under both polarities, and heterogeneous equality makes `==` false and `!=` true. Only
+// a `timestamp(attribute)` conversion compares as an instant.
+const compareAttributeWithTimestamp: ComparisonStage = (context, left, right) => {
   const isAttribute = (operand: PlanExpressionOperand) =>
     isNameOperand(operand) && operand.name.startsWith("request.");
 
@@ -937,11 +951,9 @@ export const buildComparisonFilter = (
     (isAttribute(left) && isOperatorCall(right, "timestamp")) ||
     (isAttribute(right) && isOperatorCall(left, "timestamp"));
 
-  if (bareAgainstTimestamp && operator !== "eq" && operator !== "ne") {
-    return UNKNOWN_CONDITION;
-  }
-
   if (bareAgainstTimestamp) {
+    if (!isEquality(context.operator)) return UNKNOWN_CONDITION;
+
     if (timestampLiteral(isAttribute(left) ? right : left) === undefined) {
       throw new UnsupportedQueryPlanError(
         "A bare attribute compared with timestamp() over a non-literal: CEL answers by type, false for == and true for !=, only where the converted value is present",
@@ -952,7 +964,7 @@ export const buildComparisonFilter = (
   }
 
   if (
-    [left, right].some((operand) => readsNativeInstant(operand, mapper)) &&
+    [left, right].some((operand) => readsNativeInstant(operand, context.mapper)) &&
     ![left, right].some((operand) => isValueOperand(operand) && operand.value === null)
   ) {
     throw new UnsupportedQueryPlanError(
@@ -960,64 +972,55 @@ export const buildComparisonFilter = (
     );
   }
 
-  const indexed = [left, right].find((operand) =>
-    isOperatorCall(operand, "index"),
-  );
+  return undefined;
+};
+
+/** Positional reads, list equality, and `pred == true` folded into the predicate's polarity. */
+const compareElementsAndPredicates: ComparisonStage = (context, left, right) => {
+  const { operator, mapper, options, negated } = context;
+  const indexed = [left, right].find((operand) => isOperatorCall(operand, "index"));
 
   if (indexed && isExpressionOperand(indexed)) {
-    return buildIndexedComparison(
-      operator,
-      indexed,
-      indexed === left ? right : left,
-      mapper,
-      options,
-      negated,
-    );
+    return buildIndexedComparison(operator, indexed, indexed === left ? right : left, mapper, options, negated);
   }
 
-  if (operator === "eq" || operator === "ne") {
-    const rendered = buildRenderedComparison(context, left, right);
+  const equalityShape = isEquality(operator)
+    ? buildRenderedComparison(context, left, right) ??
+      buildOrderedListEquality(operator, left, right, mapper, options, negated)
+    : undefined;
 
-    if (rendered !== undefined) return rendered;
-    const ordered = buildOrderedListEquality(operator, left, right, mapper, options, negated);
+  const positioned =
+    equalityShape ?? buildPositionedComparison(operator, left, right, mapper, options, negated);
 
-    if (ordered !== undefined) return ordered;
-  }
-
-  const positioned = buildPositionedComparison(operator, left, right, mapper, options, negated);
-
-  if (positioned !== undefined) return positioned;
+  if (positioned !== undefined || !isEquality(operator)) return positioned;
 
   // `pred == true` is `pred`, and `pred == false` is `!pred` — an error stays an error under
   // both — so the predicate is translated in condition position with the polarity folded in.
-  if (operator === "eq" || operator === "ne") {
-    const [predicate, literal] =
-      isBooleanValued(left) && isValueOperand(right) ? [left, right] : [right, left];
+  const [predicate, literal] =
+    isBooleanValued(left) && isValueOperand(right) ? [left, right] : [right, left];
 
-    if (
-      isBooleanValued(predicate) &&
-      isValueOperand(literal) &&
-      isBoolean(literal.value)
-    ) {
-      const same = (operator === "eq") === literal.value;
+  if (isBooleanValued(predicate) && isValueOperand(literal) && isBoolean(literal.value)) {
+    const same = (operator === "eq") === literal.value;
 
-      return buildFilterFromExpression(predicate, mapper, options, negated === same);
+    return buildFilterFromExpression(predicate, mapper, options, negated === same);
+  }
+
+  return undefined;
+};
+
+const compareTernaryOrDivision: ComparisonStage = (context, left, right) => {
+  const sides = orientations(context.operator, left, right);
+
+  for (const { operand, other, operandIsLeft } of sides) {
+    if (isOperatorCall(operand, "if")) {
+      return buildTernaryComparison(context, operand, other, operandIsLeft);
     }
-  }
-
-  if (isOperatorCall(left, "if")) {
-    return buildTernaryComparison(context, left, right, true);
-  }
-
-  if (isOperatorCall(right, "if")) {
-    return buildTernaryComparison(context, right, left, false);
   }
 
   // A zero denominator is only reachable when it is not a known non-zero constant;
   // otherwise fall through to the plain arithmetic path. The division may be nested inside
   // further arithmetic, so search the whole tree rather than only the comparison operand.
-  const leftDivision = findZeroCapableDivision(left);
-  const rightDivision = findZeroCapableDivision(right);
+  const [leftDivision, rightDivision] = [findZeroCapableDivision(left), findZeroCapableDivision(right)];
 
   if (leftDivision && rightDivision) {
     // Both sides can go non-finite, and each CASE rewrite only folds its own side — the other
@@ -1029,79 +1032,61 @@ export const buildComparisonFilter = (
     );
   }
 
-  if (leftDivision) {
-    return buildDivisionComparison(context, left, leftDivision, right, true);
-  }
+  if (leftDivision) return buildDivisionComparison(context, left, leftDivision, right, true);
 
-  if (rightDivision) {
-    return buildDivisionComparison(context, right, rightDivision, left, false);
-  }
+  return rightDivision && buildDivisionComparison(context, right, rightDivision, left, false);
+};
 
+const compareConstants: ComparisonStage = (context, left, right) => {
+  const { operator, negated } = context;
   const leftConstant = resolveConstantNumber(left);
   const rightConstant = resolveConstantNumber(right);
 
   if (leftConstant !== undefined && rightConstant !== undefined) {
     return constantCondition(
-      evaluateConstantNumberComparison(operator, leftConstant, rightConstant) !==
-        negated,
+      evaluateConstantNumberComparison(operator, leftConstant, rightConstant) !== negated,
     );
   }
 
-  if (
-    leftConstant !== undefined &&
-    Number.isNaN(leftConstant) &&
-    !isValueOperand(right)
-  ) {
+  if (leftConstant !== undefined && Number.isNaN(leftConstant) && !isValueOperand(right)) {
     return buildDynamicNaNComparison(context, right, true);
   }
 
-  if (
-    rightConstant !== undefined &&
-    Number.isNaN(rightConstant) &&
-    !isValueOperand(left)
-  ) {
+  if (rightConstant !== undefined && Number.isNaN(rightConstant) && !isValueOperand(left)) {
     return buildDynamicNaNComparison(context, left, false);
   }
 
-  if (isValueOperand(left) && isValueOperand(right)) {
-    const result = evaluateScalarValueComparison(
-      operator,
-      left.value,
-      right.value,
+  if (!isValueOperand(left) || !isValueOperand(right)) return undefined;
+  const result = evaluateScalarValueComparison(operator, left.value, right.value);
+
+  if (result === undefined) {
+    throw new UnsupportedQueryPlanError(
+      `'${operator}' cannot compare the provided constant value types`,
     );
-
-    if (result === undefined) {
-      throw new UnsupportedQueryPlanError(
-        `'${operator}' cannot compare the provided constant value types`,
-      );
-    }
-
-    return constantCondition(result !== negated);
   }
 
+  return constantCondition(result !== negated);
+};
+
+const compareLists: ComparisonStage = ({ operator, mapper, options, negated }, left, right) => {
   const listField = isNameOperand(left) ? left : isNameOperand(right) ? right : undefined;
+  const listLiteral = [left, right].find(isListLiteral);
 
-  const listLiteral = [left, right].find(
-    (operand) => isValueOperand(operand) && Array.isArray(operand.value),
-  );
+  const indexed =
+    listField !== undefined && listLiteral !== undefined && isEquality(operator)
+      ? resolveIndexedList(listField.name, mapper)
+      : undefined;
 
-  if (
-    listField !== undefined && listLiteral !== undefined && isValueOperand(listLiteral) &&
-    Array.isArray(listLiteral.value) && (operator === "eq" || operator === "ne")
-  ) {
-    const indexed = resolveIndexedList(listField.name, mapper);
+  if (indexed && listField && listLiteral) {
+    const equality = indexedListEquality({
+      ...indexed,
+      values: listLiteral.value,
+      nullIsValue:
+        (mappingNullRepresentation(resolveFieldReference(listField.name, mapper).mapping) ??
+          options.nullRepresentation) === "explicit",
+    });
 
-    if (indexed) {
-      const equality = indexedListEquality({
-        ...indexed,
-        values: listLiteral.value,
-        nullIsValue:
-          (mappingNullRepresentation(resolveFieldReference(listField.name, mapper).mapping) ??
-            options.nullRepresentation) === "explicit",
-      });
-
-      return withPolarity(equality, (operator === "ne") !== negated);
-    }
+    return withPolarity(equality, (operator === "ne") !== negated);
   }
 
   if ([left, right].some((operand) => readsElementRows(operand, mapper, options))) {
@@ -1113,10 +1098,7 @@ export const buildComparisonFilter = (
   // A string, number or boolean column never equals a list, which the heterogeneous-equality
   // arm below answers; only a field that might hold a list needs the whole-list refusal.
   if (
-    (isNameOperand(left) || isNameOperand(right)) &&
-    [left, right].some(
-      (operand) => isValueOperand(operand) && Array.isArray(operand.value),
-    ) &&
+    listField !== undefined && listLiteral !== undefined &&
     ![left, right].some((operand) => {
       const type = isNameOperand(operand) ? scalarType(operand, mapper) : undefined;
 
@@ -1128,47 +1110,71 @@ export const buildComparisonFilter = (
     );
   }
 
+  return undefined;
+};
+
+const compareConversions: ComparisonStage = (context, left, right) => {
+  const { operator, mapper, options, negated } = context;
+
   const checkedInt =
     buildCheckedIntComparison(operator, left, right, mapper, options) ??
     buildCheckedIntComparison(MIRRORED_OPERATORS[operator], right, left, mapper, options);
 
   if (checkedInt !== undefined) return withPolarity(checkedInt, negated);
-
   const sqliteTextTimestamp = buildSqliteTextTimestampComparison(context, left, right);
 
   if (sqliteTextTimestamp !== undefined) return sqliteTextTimestamp;
-  const leftTimestamp = timestampField(left, mapper);
-  const rightTimestampLiteral = subMillisecondTimestampLiteral(right);
 
-  if (leftTimestamp && rightTimestampLiteral !== undefined) {
-    return buildOffGridTimestampComparison(context, operator, leftTimestamp, rightTimestampLiteral);
-  }
+  for (const side of orientations(operator, left, right)) {
+    const field = timestampField(side.operand, mapper);
+    const literal = subMillisecondTimestampLiteral(side.other);
 
-  const rightTimestamp = timestampField(right, mapper);
-  const leftTimestampLiteral = subMillisecondTimestampLiteral(left);
-
-  if (rightTimestamp && leftTimestampLiteral !== undefined) {
-    return buildOffGridTimestampComparison(
-      context,
-      MIRRORED_OPERATORS[operator],
-      rightTimestamp,
-      leftTimestampLiteral,
-    );
-  }
-
-  if (operator === "eq" || operator === "ne") {
-    const leftConversion = numberStringConversion(left, mapper);
-    const rightConversion = numberStringConversion(right, mapper);
-
-    if (leftConversion && isValueOperand(right) && isString(right.value)) {
-      return buildNumberStringComparison(context, leftConversion, right.value);
-    }
-
-    if (rightConversion && isValueOperand(left) && isString(left.value)) {
-      return buildNumberStringComparison(context, rightConversion, left.value);
+    if (field && literal !== undefined) {
+      return buildOffGridTimestampComparison(context, side.operator, field, literal);
     }
   }
 
+  if (!isEquality(operator)) return undefined;
+  const leftConversion = numberStringConversion(left, mapper);
+  const rightConversion = numberStringConversion(right, mapper);
+
+  if (leftConversion && isValueOperand(right) && isString(right.value)) {
+    return buildNumberStringComparison(context, leftConversion, right.value);
+  }
+
+  if (rightConversion && isValueOperand(left) && isString(left.value)) {
+    return buildNumberStringComparison(context, rightConversion, left.value);
+  }
+
+  return undefined;
+};
+
+const compareExpressions = (
+  { operator, mapper, options }: ComparisonContext,
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+  ordersStrings: boolean,
+): SQL => {
+  const leftExpr = buildValueExpression(left, mapper, options);
+  const rightExpr = buildValueExpression(right, mapper, options);
+
+  const [l, r] = ordersStrings
+    ? exactPgOrdering(operandColumns([left, right], mapper), leftExpr, rightExpr)
+    : [leftExpr, rightExpr];
+
+  const explicitNull = (operand: PlanExpressionOperand): boolean =>
+    isNameOperand(operand) &&
+    mappingNullRepresentation(resolveFieldReference(operand.name, mapper).mapping) === "explicit";
+
+  return applyComparisonWithExpression(operator, l, r, explicitNull(left), explicitNull(right));
+};
+
+const compareScalars = (
+  context: ComparisonContext,
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+): SQL => {
+  const { operator, mapper, negated } = context;
   const leftType = scalarType(left, mapper);
   const rightType = scalarType(right, mapper);
 
@@ -1191,36 +1197,53 @@ export const buildComparisonFilter = (
     return buildMixedTypeComparison(context, left, right);
   }
 
-  let filter: SQL;
-
   if (isExpressionOperand(left) || isExpressionOperand(right)) {
-    const leftExpr = buildValueExpression(left, mapper, options);
-    const rightExpr = buildValueExpression(right, mapper, options);
+    const ordersStrings = isOrdering(operator) && (leftType === "string" || rightType === "string");
 
-    const [l, r] =
-      isOrdering(operator) && (leftType === "string" || rightType === "string")
-        ? exactPgOrdering(operandColumns([left, right], mapper), leftExpr, rightExpr)
-        : [leftExpr, rightExpr];
-
-    const explicitNull = (operand: PlanExpressionOperand): boolean =>
-      isNameOperand(operand) &&
-      mappingNullRepresentation(resolveFieldReference(operand.name, mapper).mapping) === "explicit";
-
-    filter = applyComparisonWithExpression(operator, l, r, explicitNull(left), explicitNull(right));
-  } else if (isNameOperand(left) && isNameOperand(right)) {
-    filter = buildFieldToFieldComparison(context, left, right);
-  } else if (isNameOperand(left) && isValueOperand(right)) {
-    filter = buildFieldToConstantComparison(context, operator, left, right);
-  } else if (isValueOperand(left) && isNameOperand(right)) {
-    filter = buildFieldToConstantComparison(
-      context,
-      MIRRORED_OPERATORS[operator],
-      right,
-      left,
-    );
-  } else {
-    throw new UnsupportedQueryPlanError(`'${operator}' operator requires field or value operands`);
+    return withPolarity(compareExpressions(context, left, right, ordersStrings), negated);
   }
 
-  return withPolarity(filter, negated);
+  if (isNameOperand(left) && isNameOperand(right)) {
+    return withPolarity(buildFieldToFieldComparison(context, left, right), negated);
+  }
+
+  for (const side of orientations(operator, left, right)) {
+    if (isNameOperand(side.operand) && isValueOperand(side.other)) {
+      return withPolarity(
+        buildFieldToConstantComparison(context, side.operator, side.operand, side.other),
+        negated,
+      );
+    }
+  }
+
+  throw new UnsupportedQueryPlanError(`'${operator}' operator requires field or value operands`);
+};
+
+/** Tried in order: the first stage that recognises the comparison answers it. */
+const COMPARISON_STAGES: ComparisonStage[] = [
+  compareAttributeWithTimestamp,
+  compareElementsAndPredicates,
+  compareTernaryOrDivision,
+  compareConstants,
+  compareLists,
+  compareConversions,
+];
+
+export const buildComparisonFilter = (
+  operator: LeafComparisonOperator,
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+  negated: boolean,
+): SQL => {
+  const context: ComparisonContext = { operator, mapper, options, negated };
+
+  for (const stage of COMPARISON_STAGES) {
+    const filter = stage(context, left, right);
+
+    if (filter !== undefined) return filter;
+  }
+
+  return compareScalars(context, left, right);
 };
