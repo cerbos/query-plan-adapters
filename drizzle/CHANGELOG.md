@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed an over-grant: `in` and `hasIntersection` over a scalar read through a to-one relation (`"one" in R.attr.parent.aString`, `hasIntersection(R.attr.parent.aString, ["one"])`) matched the rows whose parent holds the value, also under a negation. CEL has no such overload, so the condition now denies every row, as it already did for a scalar on the resource itself.
 - `isSubset`, `hasOnly`, `hasExactly` and `L.except(K) == []` against a literal list now translate over a list held in one `indexable` column (`R.attr.aNumberList.hasOnly([2, 3])`). They threw `UnsupportedQueryPlanError`.
 - `in` with a computed needle against a literal list (`(R.attr.aBool ? R.attr.aNumber : R.attr.parent.aNumber) in [2.5, 5.0]`, `size(R.attr.aString) in [1, 2]`) and a logical connective compared with a boolean (`(R.attr.a && R.attr.b) == false`) now translate. They threw `UnsupportedQueryPlanError`.
 - `size()` of a string or a list column divided by, or taken modulo, a non-zero whole constant (`size(R.attr.aString) / 2 > 1`) now translates as CEL's truncating int arithmetic. It threw `UnsupportedQueryPlanError`.

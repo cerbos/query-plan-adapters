@@ -65,6 +65,10 @@
       "status": "unsupported",
       "reason": "Cannot translate '%': CEL's modulo is defined only over integers, so the adapter lowers it only for int() of an integer column or a size() by a non-zero whole constant or by int() of an integer column plus or minus a whole constant. A double constant is a no-overload error in CEL, and a zero constant divisor raises on PostgreSQL."
     },
+    "arithmetic/modulo/double-expression-operand": {
+      "status": "unsupported",
+      "reason": "CEL's modulo is defined only over integers, so the adapter lowers % only for int() of an integer column or a size(); a double sum on the left is a no-overload error in CEL, and the adapter refuses it."
+    },
     "arithmetic/modulo/literal-zero-divisor-negated": {
       "status": "unsupported",
       "reason": "A modulo by a zero constant is a CEL error that denies under both polarities, and PostgreSQL raises division by zero rather than returning NULL, so the adapter lowers % only by a non-zero whole constant."
@@ -201,6 +205,27 @@
       "status": "unsupported",
       "reason": "'size' operator requires a field reference or filter expression."
     },
+    "collection/has-all/list-holding-attribute": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAll is rewritten to hasIntersection or isSubset only against a literal list; a list built from an attribute is read per row and has no SQL list value."
+    },
+    "collection/has-any/bool-list-against-number-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAny is rewritten to hasIntersection only against a literal list, not between two list attributes."
+    },
+    "collection/has-exactly/mapped-names-against-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasExactly is rewritten to isSubset only against a literal list, not between a map() projection and a list attribute."
+    },
     "collection/has-intersection/empty-literal-list-against-mapped-names": {
       "status": "unsupported",
       "reason": "An empty-list hasIntersection over a map() projection is refused: the projection can raise evaluation errors that answering false would hide."
@@ -209,9 +234,24 @@
       "status": "unsupported",
       "reason": "Same refusal as collection/has-intersection/empty-literal-list-against-mapped-names, under negation: the projection can raise evaluation errors that answering false would hide."
     },
+    "collection/has-intersection/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only with a literal list as one of its operands; a list built from an attribute is read per row and has no SQL list value."
+    },
+    "collection/has-intersection/negated-two-resource-lists-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only with a literal list as one of its operands."
+    },
     "collection/has-intersection/two-resource-lists": {
       "status": "unsupported",
       "reason": "hasIntersection is translated only with a literal list as one of its operands."
+    },
+    "collection/has-only/attribute-list-receiver": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasOnly is rewritten to isSubset only against a literal list; a list built from an attribute is read per row and has no SQL list value."
     },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
@@ -231,6 +271,10 @@
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "size(intersect(L, K)): Cerbos's intersect() keeps the duplicates of whichever list is shorter, so the size depends on comparing the stored list's length with the literal's on every row before counting matches. The adapter has no SQL form for that comparison, so it refuses the shape instead of counting a set."
+    },
+    "collection/is-subset/two-resource-lists": {
+      "status": "unsupported",
+      "reason": "isSubset is translated only against a literal list, not against a map() projection."
     },
     "collection/map/negated-membership-missing-parent-needle": {
       "status": "unsupported",
@@ -324,6 +368,18 @@
       "status": "unsupported",
       "reason": "Membership in declared indexed storage supports only scalar literals."
     },
+    "null/equals/ternary-arm-explicit-null-attribute-against-null": {
+      "status": "unsupported",
+      "reason": "Comparing a ternary with null distributes `== null` over its arms, and the constant arm leaves `\"b\" == null`, a comparison of two constant types the adapter does not fold."
+    },
+    "null/equals/ternary-arm-omitted-attribute-against-null": {
+      "status": "unsupported",
+      "reason": "Comparing a ternary with null distributes `== null` over its arms, and the constant arm leaves `\"x\" == null`, a comparison of two constant types the adapter does not fold."
+    },
+    "null/equals/ternary-with-unknown-condition-against-null": {
+      "status": "unsupported",
+      "reason": "dyn() around a ternary is not lowered as a value, and its constant arms compared with null are a comparison of two constant types the adapter does not fold."
+    },
     "null/equals/to-one-relation-against-null": {
       "status": "unsupported",
       "reason": "Relation mapping for 'request.resource.attr.parent.inner' does not define a default field, so the relation cannot be read as a value."
@@ -364,6 +420,10 @@
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped filter() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
+    "principal/filter/negated-as-whole-condition-over-non-null-attribute": {
+      "status": "unsupported",
+      "reason": "dyn() around a filter() is a list where SQL needs a condition: the adapter has no boolean reading of a list, which is a no-overload error in CEL."
+    },
     "principal/map/as-whole-condition": {
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped map() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
@@ -383,6 +443,10 @@
     "regex/matches/field-to-field": {
       "status": "unsupported",
       "reason": "matches() is lowered only for a constant pattern, which is parsed as RE2 before translation; a pattern read from a row would reach the store's own regex dialect, which is not RE2."
+    },
+    "regex/matches/lazy-repetition": {
+      "status": "unsupported",
+      "reason": "A lazy repetition of a group matches an unbounded set of strings, not a finite set of literals, a small character set or a prefix and suffix the LIKE lowering can spell, so the pattern is refused."
     },
     "regex/matches/negated-case-fold-perl-word-class": {
       "status": "unsupported",
@@ -456,6 +520,18 @@
       "status": "unsupported",
       "reason": "Bare temporal field comparison cannot preserve CEL string equality: SQL timestamp columns discard the original lexical spelling; compare timestamp(...) values instead."
     },
+    "timestamp/get-full-year/equals-year-boundary-instant": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered: the year of an instant is read per dialect (strftime, EXTRACT ... AT TIME ZONE 'UTC', YEAR()) and depends on the session time zone on PostgreSQL and MySQL."
+    },
+    "timestamp/get-full-year/negated-greater-than": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered: the year of an instant is read per dialect (strftime, EXTRACT ... AT TIME ZONE 'UTC', YEAR()) and depends on the session time zone on PostgreSQL and MySQL."
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered, and createdBy is a text column: timestamp() over it would need CEL's RFC 3339 parse in SQL."
+    },
     "timestamp/greater-than/shifted-past-year-9999": {
       "status": "unsupported",
       "reason": "Invalid RFC-3339 timestamp value: +010000-06-29T00:00:00.000Z."
@@ -475,6 +551,10 @@
     "type-mismatch/contains/list-literal-needle": {
       "status": "unsupported",
       "reason": "contains with a list needle is a CEL no-overload error; the adapter requires a string operand and refuses."
+    },
+    "type-mismatch/equals/size-against-string": {
+      "status": "unsupported",
+      "reason": "dyn() around size() is not lowered as a value, and a count compared with a string is a type mismatch the adapter does not fold."
     },
     "type-mismatch/has-intersection/against-string-value": {
       "status": "unsupported",

@@ -584,13 +584,20 @@ export const buildColumnExpression = (
   return exactString(mapping);
 };
 
-/** Whether `reference` reads one scalar column on this row, where CEL has no membership overload. */
+/**
+ * Whether `reference` reads one scalar column, on this row or through to-one hops, where CEL has
+ * no membership overload. An absent hop is an error as well, so the answer is the same either way.
+ */
 export const isScalarColumnReference = (reference: string, mapper: ResolvedMapper): boolean => {
   if (isScalarCollection(getMappingEntry(reference, mapper))) return false;
-  const { relations, mapping } = resolveFieldReference(reference, mapper);
+  const { relations, mapping, endsAtRelation } = resolveFieldReference(reference, mapper);
   const column = isMappingConfig(mapping) ? mapping.column : isColumn(mapping) ? mapping : undefined;
 
-  return relations.length === 0 && ["string", "number", "boolean"].includes(dataTypeOf(column) ?? "");
+  return (
+    endsAtRelation !== true &&
+    relations.every((relation) => relation.type === "one") &&
+    ["string", "number", "boolean"].includes(dataTypeOf(column) ?? "")
+  );
 };
 
 /**
