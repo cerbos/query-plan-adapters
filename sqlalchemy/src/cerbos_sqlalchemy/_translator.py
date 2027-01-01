@@ -822,15 +822,14 @@ class Translator:
             lambda a, b: self._apply(operator, a, b), left, right
         )
 
-    def value(self, expression: Expr) -> Any:
-        """Translate a node in a value position."""
+    def _declared_storage_value(self, expression: Expr) -> Any:
+        """A node that reads declared storage, else None.
+
+        Declared storage wins over overrides: it names the attribute, an override
+        only the operator.
+        """
         operator = expression.operator
         operands = expression.operands
-        if operator == "if":
-            return self._ternary(operands)
-
-        # Declared storage wins over overrides: it names the attribute, an override
-        # only the operator.
         if self._reads_declared_index(operands):
             return self._indexed_comparison(operator, operands)
         declared = self._declared_collection(expression)
@@ -838,9 +837,32 @@ class Translator:
             return self._declared_collection_value(expression, declared)
         if operator == "index" and "index" not in self._overrides:
             self._refuse_undeclared_index(operands[0] if operands else None)
-        membership = self._declared_membership(operator, operands)
-        if membership is not None:
-            return membership
+        return self._declared_membership(operator, operands)
+
+    def _refuse_list_value(self, operator: str, operands: tuple[Operand, ...]) -> None:
+        """Refuse a cast of a declared collection, and a list built from attributes."""
+        if operator in ("string", "int", "double") and any(
+            isinstance(o, Variable) and o.name in self._declared_names for o in operands
+        ):
+            raise UnsupportedPlanError(
+                f"{operator}() over a declared collection is a CEL no-overload error"
+            )
+        if operator == "list":
+            raise UnsupportedPlanError(
+                "a list constructed from attributes is lowered only as the range of "
+                "exists()/all() or the right operand of in: SQL has no list value"
+            )
+
+    def value(self, expression: Expr) -> Any:
+        """Translate a node in a value position."""
+        operator = expression.operator
+        operands = expression.operands
+        if operator == "if":
+            return self._ternary(operands)
+
+        stored = self._declared_storage_value(expression)
+        if stored is not None:
+            return stored
         # Lambda bodies arrive here, e.g. `and(...)` or `has(...)`. A comparison of two
         # leaves takes the same NULL conventions as at the root.
         if operator in _CONDITION_OPERATORS or (
@@ -852,18 +874,7 @@ class Translator:
         if folded is not None:
             return folded
 
-        if operator in ("string", "int", "double") and any(
-            isinstance(o, Variable) and o.name in self._declared_names for o in operands
-        ):
-            raise UnsupportedPlanError(
-                f"{operator}() over a declared collection is a CEL no-overload error"
-            )
-
-        if operator == "list":
-            raise UnsupportedPlanError(
-                "a list constructed from attributes is lowered only as the range of "
-                "exists()/all() or the right operand of in: SQL has no list value"
-            )
+        self._refuse_list_value(operator, operands)
 
         if operator == "size" and len(operands) == 1:
             count = self._macro_size(operands[0])
