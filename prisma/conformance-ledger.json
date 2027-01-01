@@ -150,17 +150,9 @@
       "status": "unsupported",
       "reason": "Unsupported operator: size."
     },
-    "arithmetic/multiply/nested-sum": {
-      "status": "unsupported",
-      "reason": "Unsupported operator: add."
-    },
     "arithmetic/multiply/size-int64-overflow": {
       "status": "unsupported",
       "reason": "Unsupported operator: size."
-    },
-    "arithmetic/subtract/chained": {
-      "status": "unsupported",
-      "reason": "Unsupported operator: sub."
     },
     "arithmetic/subtract/field-minus-constant-solved-past-int32": {
       "status": "unsupported",

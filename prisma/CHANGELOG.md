@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Arithmetic nested on one number column with constants (`R.attr.n - 3.0 - 2.0 > 0.0`, `(R.attr.n + 1.0) * 2.0 > 11.0`) is now solved for the column like a single step, where it was refused with `UnsupportedQueryPlanError`.
+
 ## v8.0.0
 
 - **Breaking:** `queryPlanToPrisma` now throws `TypeError` for a call-level `nullAttributeRepresentation` other than `"omitted"` or `"explicit"`, even on unconditional plans.
