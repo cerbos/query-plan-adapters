@@ -31,7 +31,7 @@ import {
 import type { BuildFilterOptions, ResolvedMapper, RelationMapping } from "./types";
 import { isObject } from "./narrowing";
 import { neverNull } from "./nullability";
-import { isFalseOf, isNullOf, triState, truthy } from "./truth";
+import { isFalseOf, isTrueOf, triState, truthy } from "./truth";
 
 /**
  * CEL's collection macros — `exists`, `all`, `exists_one`, `except`, `filter` — over a relation
@@ -657,9 +657,9 @@ export const buildCollectionOperatorFilter = (
 
       if (bodyNeverNull) return withPolarity(guardHops(trueWitness), negated);
 
-      const unknownWitness = wrapAll(isNullOf(rowCondition));
+      const falseWitness = not(wrapAll(not(isFalseOf(rowCondition))));
 
-      return withPolarity(guardHops(triState(trueWitness, unknownWitness, true)), negated);
+      return withPolarity(guardHops(triState(trueWitness, falseWitness)), negated);
     }
 
     case "except":
@@ -669,10 +669,10 @@ export const buildCollectionOperatorFilter = (
         return withPolarity(guardHops(not(wrapAll(not(rowCondition)))), negated);
       }
 
+      const trueWitness = not(wrapAll(not(isTrueOf(rowCondition))));
       const falseWitness = wrapAll(isFalseOf(rowCondition));
-      const unknownWitness = wrapAll(isNullOf(rowCondition));
 
-      return withPolarity(guardHops(triState(falseWitness, unknownWitness, false)), negated);
+      return withPolarity(guardHops(triState(trueWitness, falseWitness)), negated);
     }
 
     case "exists_one": {
