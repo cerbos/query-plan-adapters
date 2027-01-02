@@ -667,8 +667,8 @@ that does not pass is listed with its reason in [`conformance-ledger.json`](conf
 - a hierarchy split on the empty delimiter anywhere but between a column and a constant (which
   translates as a code-point prefix test), a division as a divisor, and a macro over a value
   another macro computes. A macro over a literal list — a principal list, or one the planner builds
-  with `list()`/`struct()` from constants — folds per element: `exists`, `all`, `exists_one` (up to
-  32 elements, as a sum of one score per element that stays UNKNOWN when any element errors),
+  with `list()`/`struct()` from constants — folds per element: `exists`, `all`, `exists_one` (a sum
+  of one score per element, which stays UNKNOWN when any element errors),
   `size(filter(...))` (a strict count, UNKNOWN when any element errors), and `x in list.map(...)`
   (a disjunction of equalities).
 

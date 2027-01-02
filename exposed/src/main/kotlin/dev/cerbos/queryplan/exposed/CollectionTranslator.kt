@@ -270,13 +270,6 @@ internal class CollectionTranslator(private val translation: Translation) {
      * holds, 0 for one that does not and NULL for an undetermined one, which makes the sum NULL.
      */
     private fun exactlyOneOf(bodies: List<Op<Boolean>>): Op<Boolean> {
-        if (bodies.size > EXISTS_ONE_FOLD_LIMIT) {
-            throw Refusals.unsupported(
-                "exists_one over a literal list of ${bodies.size} elements is not supported: it " +
-                    "lowers to a pairwise exclusion, quadratic in the list, and is refused past " +
-                    "$EXISTS_ONE_FOLD_LIMIT elements",
-            )
-        }
         val matches = bodies.map<Op<Boolean>, Expression<Int>> { ScoreCase(it, 1, 0, whenUndetermined = null) }
             .reduce { sum, score -> PlusOp<Int, Int>(sum, score, IntegerColumnType()) }
         return EqOp(matches, intLiteral(1))
@@ -343,8 +336,5 @@ internal class CollectionTranslator(private val translation: Translation) {
     private companion object {
         /** Operators whose second operand is a lambda that binds an iteration variable. */
         val LAMBDA_BINDING_OPERATORS = setOf("exists", "exists_one", "all", "filter", "map", "except")
-
-        /** The longest literal list `exists_one` is folded over; see [exactlyOneOf]. */
-        const val EXISTS_ONE_FOLD_LIMIT = 32
     }
 }
