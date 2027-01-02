@@ -205,6 +205,9 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 	case queryplan.Subquery:
 		return writeSubquery(b, t)
 
+	case queryplan.Fold:
+		return writeFold(b, t)
+
 	default:
 		return fmt.Errorf("cannot render expression of type %T", e)
 	}
@@ -530,23 +533,40 @@ func writeNotDistinct(b *sql.Builder, t queryplan.NotDistinct) error {
 // `IS TRUE` / `IS FALSE` are not available on every dialect ent supports, so the test is expanded
 // into comparisons that mean the same thing wherever booleans are stored as 0/1 or as a native
 // boolean: `x = TRUE`, `x = FALSE`, and `x IS NULL`.
+//
+// The comparison is NULL rather than FALSE for a NULL operand, which reads the same wherever the
+// test is a condition. Its negation would be NULL too, where `IS NOT TRUE` is TRUE, so a negated
+// test is spelled `COALESCE(x <> TRUE, TRUE)`.
 func writeTruthTest(b *sql.Builder, t queryplan.TruthTest) error {
 	switch t.Want {
 	case queryplan.TruthUnknown:
-		return write(b, queryplan.IsNull{X: t.X})
+		return write(b, queryplan.IsNull{X: t.X, Negate: t.Negate})
 
 	case queryplan.TruthTrue, queryplan.TruthFalse:
 		// PostgreSQL types an untyped NULL beside a parameter as text, which a boolean cannot bind to.
 		if lit, ok := t.X.(queryplan.Lit); ok && lit.V == nil {
-			return write(b, queryplan.BoolConst{V: false})
+			return write(b, queryplan.BoolConst{V: t.Negate})
 		}
+		compare := func(symbol string) func(*sql.Builder) error {
+			return func(b *sql.Builder) error {
+				if err := write(b, t.X); err != nil {
+					return err
+				}
+				b.WriteString(symbol)
+				b.Arg(t.Want == queryplan.TruthTrue)
+				return nil
+			}
+		}
+		if !t.Negate {
+			return wrap(b, compare(" = "))
+		}
+		b.WriteString("COALESCE")
 		return wrap(b, func(b *sql.Builder) error {
-			if err := write(b, t.X); err != nil {
+			if err := wrap(b, compare(" <> ")); err != nil {
 				return err
 			}
-			b.WriteString(" = ")
-			b.Arg(t.Want == queryplan.TruthTrue)
-			return nil
+			b.WriteString(", ")
+			return write(b, queryplan.BoolConst{V: true})
 		})
 
 	default:
@@ -557,6 +577,12 @@ func writeTruthTest(b *sql.Builder, t queryplan.TruthTest) error {
 func writeCase(b *sql.Builder, t queryplan.Case) error {
 	return wrap(b, func(b *sql.Builder) error {
 		b.WriteString("CASE")
+		if t.Subject != nil {
+			b.WriteString(" ")
+			if err := write(b, t.Subject); err != nil {
+				return err
+			}
+		}
 		for _, w := range t.Whens {
 			b.WriteString(" WHEN ")
 			if err := write(b, w.Cond); err != nil {
@@ -724,7 +750,7 @@ func writeSubquery(b *sql.Builder, s queryplan.Subquery) error {
 		return wrap(b, func(b *sql.Builder) error {
 			switch s.Kind {
 			case queryplan.SubqueryExists:
-				b.WriteString("SELECT 1 FROM ")
+				b.WriteString("SELECT 1")
 			case queryplan.SubqueryScalar:
 				// The projection of a to-one hop. No row correlates -> SQL NULL, which is the
 				// missing-attribute error the check side raises (#375).
@@ -732,32 +758,85 @@ func writeSubquery(b *sql.Builder, s queryplan.Subquery) error {
 				if err := write(b, s.Select); err != nil {
 					return err
 				}
-				b.WriteString(" FROM ")
 			case queryplan.SubqueryCount:
-				b.WriteString("SELECT COUNT(*) FROM ")
+				b.WriteString("SELECT COUNT(*)")
 			default:
 				return fmt.Errorf("cannot render subquery kind %d", s.Kind)
 			}
 
-			for i, item := range s.From {
-				if i > 0 {
-					b.Comma()
-				}
-				b.Ident(item.Table).WriteString(" AS ").Ident(item.Alias)
-			}
-
-			b.WriteString(" WHERE ")
-			if err := write(b, s.Correlate); err != nil {
+			if err := writeFrom(b, s.From, s.Correlate); err != nil {
 				return err
 			}
 			if s.Where != nil {
 				b.WriteString(" AND ")
-				if err := write(b, s.Where); err != nil {
+				where := s.Where
+				if b.Dialect() == dialect.MySQL {
+					where = dependent(where)
+				}
+				if err := write(b, where); err != nil {
 					return err
 				}
 			}
 			return nil
 		})
+	})
+}
+
+// dependent keeps an EXISTS nested in another subquery's WHERE a dependent subquery on MySQL,
+// which otherwise merges a bare [NOT] EXISTS conjunct into a semijoin or antijoin of the enclosing
+// subquery and materialises it again for every outer row. EXISTS is never NULL, so comparing it
+// with TRUE selects the same rows. The outermost EXISTS stays bare: there the semijoin runs once.
+func dependent(e queryplan.Expr) queryplan.Expr {
+	switch x := e.(type) {
+	case queryplan.Subquery:
+		if x.Kind == queryplan.SubqueryExists {
+			return queryplan.TruthTest{X: x, Want: queryplan.TruthTrue}
+		}
+	case queryplan.Not:
+		return queryplan.Not{X: dependent(x.X)}
+	case queryplan.Logic:
+		operands := make([]queryplan.Expr, len(x.Xs))
+		for i, operand := range x.Xs {
+			operands[i] = dependent(operand)
+		}
+		return queryplan.Logic{And: x.And, Xs: operands}
+	}
+	return e
+}
+
+// writeFrom writes the FROM list of a correlated subquery and the predicate that correlates it.
+func writeFrom(b *sql.Builder, from []queryplan.FromItem, correlate queryplan.Expr) error {
+	b.WriteString(" FROM ")
+	for i, item := range from {
+		if i > 0 {
+			b.Comma()
+		}
+		b.Ident(item.Table).WriteString(" AS ").Ident(item.Alias)
+	}
+	b.WriteString(" WHERE ")
+	return write(b, correlate)
+}
+
+// writeFold reduces the values a derived table holds, one per correlated row, to one result.
+func writeFold(b *sql.Builder, f queryplan.Fold) error {
+	return wrap(b, func(b *sql.Builder) error {
+		b.WriteString("SELECT ")
+		if err := write(b, f.Result); err != nil {
+			return err
+		}
+		b.WriteString(" FROM ")
+		if err := wrap(b, func(b *sql.Builder) error {
+			b.WriteString("SELECT ")
+			if err := write(b, f.Row); err != nil {
+				return err
+			}
+			b.WriteString(" AS ").Ident(queryplan.FoldValue)
+			return writeFrom(b, f.From, f.Correlate)
+		}); err != nil {
+			return err
+		}
+		b.WriteString(" AS ").Ident(f.Alias)
+		return nil
 	})
 }
 
@@ -825,4 +904,5 @@ var functionNames = map[queryplan.FuncName]string{
 	queryplan.FuncReplace:    "replace",
 	queryplan.FuncNullIf:     "nullif",
 	queryplan.FuncTrunc:      "trunc",
+	queryplan.FuncCount:      "COUNT",
 }

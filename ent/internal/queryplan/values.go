@@ -430,12 +430,7 @@ func distribute(op CmpOp, cv condValue, other value, condOnLeft bool) (Expr, err
 		return nil, err
 	}
 
-	// Both arms are guarded rather than using ELSE: an UNKNOWN condition must yield NULL, not
-	// the else-branch, so the row stays excluded under both polarities.
-	return Case{Whens: []When{
-		{Cond: cv.cond, Then: thenExpr},
-		{Cond: Not{X: cv.cond}, Then: elseExpr},
-	}}, nil
+	return ternary(cv.cond, thenExpr, elseExpr), nil
 }
 
 // compareNaN lowers a comparison of NaN with other, nil when both operands are NaN. Cerbos 0.55

@@ -259,6 +259,9 @@ func (r *renderer) write(e queryplan.Expr) error {
 		if !ok {
 			return fmt.Errorf("cannot render truth value %d", t.Want)
 		}
+		if t.Negate {
+			test = " IS NOT" + strings.TrimPrefix(test, " IS")
+		}
 		return r.writePostfix(t.X, test)
 
 	case queryplan.Like:
@@ -281,6 +284,9 @@ func (r *renderer) write(e queryplan.Expr) error {
 
 	case queryplan.Subquery:
 		return r.writeSubquery(t)
+
+	case queryplan.Fold:
+		return r.writeFold(t)
 
 	default:
 		return fmt.Errorf("cannot render expression of type %T", e)
@@ -432,6 +438,12 @@ func (r *renderer) writePostfix(x queryplan.Expr, test string) error {
 func (r *renderer) writeCase(c queryplan.Case) error {
 	return r.paren(func() error {
 		r.str("CASE")
+		if c.Subject != nil {
+			r.str(" ")
+			if err := r.write(c.Subject); err != nil {
+				return err
+			}
+		}
 		for _, w := range c.Whens {
 			r.str(" WHEN ")
 			if err := r.write(w.Cond); err != nil {
@@ -528,16 +540,7 @@ func (r *renderer) writeSubquery(s queryplan.Subquery) error {
 			return fmt.Errorf("cannot render subquery kind %d", s.Kind)
 		}
 
-		r.str(" FROM ")
-		for i, item := range s.From {
-			if i > 0 {
-				r.str(", ")
-			}
-			r.str(quoteIdent(item.Table), " AS ", quoteIdent(item.Alias))
-		}
-
-		r.str(" WHERE ")
-		if err := r.write(s.Correlate); err != nil {
+		if err := r.writeFrom(s.From, s.Correlate); err != nil {
 			return err
 		}
 		if s.Where != nil {
@@ -554,6 +557,39 @@ func (r *renderer) writeSubquery(s queryplan.Subquery) error {
 		})
 	}
 	return r.paren(body)
+}
+
+// writeFold reduces the values a derived table holds, one per correlated row, to one result.
+func (r *renderer) writeFold(f queryplan.Fold) error {
+	return r.paren(func() error {
+		r.str("SELECT ")
+		if err := r.write(f.Result); err != nil {
+			return err
+		}
+		r.str(" FROM (SELECT ")
+		if err := r.write(f.Row); err != nil {
+			return err
+		}
+		r.str(" AS ", quoteIdent(queryplan.FoldValue))
+		if err := r.writeFrom(f.From, f.Correlate); err != nil {
+			return err
+		}
+		r.str(") AS ", quoteIdent(f.Alias))
+		return nil
+	})
+}
+
+// writeFrom writes the FROM list of a correlated subquery and the predicate that correlates it.
+func (r *renderer) writeFrom(from []queryplan.FromItem, correlate queryplan.Expr) error {
+	r.str(" FROM ")
+	for i, item := range from {
+		if i > 0 {
+			r.str(", ")
+		}
+		r.str(quoteIdent(item.Table), " AS ", quoteIdent(item.Alias))
+	}
+	r.str(" WHERE ")
+	return r.write(correlate)
 }
 
 var cmpSymbols = map[queryplan.CmpOp]string{
@@ -588,4 +624,5 @@ var functionNames = map[queryplan.FuncName]string{
 	queryplan.FuncReplace:    "replace",
 	queryplan.FuncNullIf:     "nullif",
 	queryplan.FuncTrunc:      "trunc",
+	queryplan.FuncCount:      "count",
 }

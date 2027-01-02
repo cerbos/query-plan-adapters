@@ -180,36 +180,64 @@ func (b *builder) membershipInDeferred(needle value, d deferredCollection) (Expr
 		)
 	}
 
-	var unknown, witness Expr
+	var holds Expr
+	var err error
 	if d.isMap {
-		match, err := compare(OpEq, d.body, needle)
-		if err != nil {
-			return nil, err
-		}
-		unknown = IsNull{X: d.body}
-		witness = TruthTest{X: match, Want: TruthTrue}
+		holds, err = d.projects(needle)
 	} else {
-		if d.element == nil {
-			return nil, fmt.Errorf(
-				"membership in a filter() result requires the relation to map its element column",
-			)
-		}
-		match, err := compare(OpEq, d.element, needle)
-		if err != nil {
-			return nil, err
-		}
-		unknown = TruthTest{X: d.body, Want: TruthUnknown}
-		witness = and(TruthTest{X: d.body, Want: TruthTrue}, TruthTest{X: match, Want: TruthTrue})
+		holds, err = d.keeps(needle)
 	}
+	if err != nil {
+		return nil, err
+	}
+	return b.requireHops(d.rel, d.parent, holds), nil
+}
 
-	triState := Case{
+// projects is whether a map() projects some element onto needle, UNKNOWN when any projection is
+// NULL.
+func (d deferredCollection) projects(needle value) (Expr, error) {
+	match, err := compare(OpEq, d.body, needle)
+	if err != nil {
+		return nil, err
+	}
+	return d.strictExists(d.exists(IsNull{X: d.body}), d.exists(isAs(match, TruthTrue))), nil
+}
+
+// keeps is whether a filter() keeps some element equal to needle, UNKNOWN when its predicate is
+// UNKNOWN on any element.
+func (d deferredCollection) keeps(needle value) (Expr, error) {
+	if d.element == nil {
+		return nil, fmt.Errorf(
+			"membership in a filter() result requires the relation to map its element column",
+		)
+	}
+	match, err := compare(OpEq, d.element, needle)
+	if err != nil {
+		return nil, err
+	}
+	erroring, kept := isAs(d.body, TruthUnknown), isAs(d.body, TruthTrue)
+	matches := TruthTest{X: match, Want: TruthTrue}
+	if !spelledTwice(d.body, erroring, kept) {
+		return d.strictExists(d.exists(erroring), d.exists(and(kept, matches))), nil
+	}
+	// One value per row answers both questions: UNKNOWN where the predicate is, otherwise
+	// whether the element is kept and matches.
+	row := ternary(d.body, matches, BoolConst{V: false})
+	return d.fold(row, func(count func(TruthValue) Expr) Expr {
+		return d.strictExists(some(count(TruthUnknown)), some(count(TruthTrue)))
+	}), nil
+}
+
+// strictExists is UNKNOWN where erroring holds, otherwise whether witness does: an exists that
+// does not absorb an erroring element.
+func (deferredCollection) strictExists(erroring, witness Expr) Expr {
+	return Case{
 		Whens: []When{
-			{Cond: d.exists(unknown), Then: Lit{V: nil}},
-			{Cond: d.exists(witness), Then: BoolConst{V: true}},
+			{Cond: erroring, Then: Lit{V: nil}},
+			{Cond: witness, Then: BoolConst{V: true}},
 		},
 		Else: BoolConst{V: false},
 	}
-	return b.requireHops(d.rel, d.parent, triState), nil
 }
 
 // constantListsEqual folds CEL equality between two list literals. Elements compare as CEL compares

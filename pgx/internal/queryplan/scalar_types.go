@@ -105,7 +105,7 @@ func distributeMixedCase(op CmpOp, l, r value) (Expr, bool, error) {
 	if len(caseArmKinds(c)) <= 1 {
 		return nil, false, nil
 	}
-	out := Case{Whens: make([]When, 0, len(c.Whens))}
+	out := Case{Subject: c.Subject, Whens: make([]When, 0, len(c.Whens)), Exclusive: c.Exclusive}
 	compare := func(arm Expr) (Expr, error) {
 		if onLeft {
 			return applyComparison(op, arm, other)

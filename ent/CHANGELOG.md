@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Nested collection macros no longer double the SQL with each level. A macro spelled its body
+  once for every question it asks of it, so three levels of `exists()`
+  (`R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))`)
+  held 8 subqueries over the innermost table, and PostgreSQL spent 2.8 s JIT-compiling a query that
+  runs in 2 ms. `exists()` and `all()` now ask each question once, and an `exists_one()`, a
+  `filter()` or a ternary condition that holds nested macros is evaluated once and its value read
+  by name. The SQL grows linearly with the nesting depth, where it doubled per level, and selects
+  the same rows.
 - Fixed an over-grant: a ternary compared with null (`(R.attr.aBool ? R.attr.aString : "x") ==
   null`) matched the rows whose condition is missing, and the rows that select a missing attribute.
   One `CASE` is NULL for a null arm and for an error alike, so the comparison is now made arm by

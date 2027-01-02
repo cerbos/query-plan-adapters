@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -39,9 +40,18 @@ func (p positionalElement) scalar() Expr {
 // decided is body evaluated over the element row: TRUE or FALSE when the row exists and body is,
 // NULL when there is no row at that position or body is UNKNOWN there.
 func (p positionalElement) decided(body Expr) Expr {
+	isTrue, isFalse := isAs(body, TruthTrue), isAs(body, TruthFalse)
+	if spelledTwice(body, isTrue, isFalse) {
+		return p.s.fold(body, func(count func(TruthValue) Expr) Expr {
+			return Case{Whens: []When{
+				{Cond: some(count(TruthTrue)), Then: BoolConst{V: true}},
+				{Cond: some(count(TruthFalse)), Then: BoolConst{V: false}},
+			}}
+		})
+	}
 	return Case{Whens: []When{
-		{Cond: p.s.exists(TruthTest{X: body, Want: TruthTrue}), Then: BoolConst{V: true}},
-		{Cond: p.s.exists(TruthTest{X: body, Want: TruthFalse}), Then: BoolConst{V: false}},
+		{Cond: p.s.exists(isTrue), Then: BoolConst{V: true}},
+		{Cond: p.s.exists(isFalse), Then: BoolConst{V: false}},
 	}}
 }
 
@@ -282,18 +292,30 @@ func strictCount(parts []Expr) Expr {
 	if len(parts) == 0 {
 		return Lit{V: float64(0)}
 	}
+	// A part spelled twice would compound with nesting, so each is spelled once, as 1, 0 or NULL:
+	// a sum with a NULL term is NULL.
+	if slices.ContainsFunc(parts, heavy) {
+		var total Expr
+		for _, p := range parts {
+			total = sum(total, ternary(p, Lit{V: float64(1)}, Lit{V: float64(0)}))
+		}
+		return total
+	}
 	unknown := make([]Expr, 0, len(parts))
 	var total Expr
 	for _, p := range parts {
-		unknown = append(unknown, TruthTest{X: p, Want: TruthUnknown})
-		one := Expr(Case{Whens: []When{{Cond: p, Then: Lit{V: float64(1)}}}, Else: Lit{V: float64(0)}})
-		if total == nil {
-			total = one
-		} else {
-			total = Arith{Op: OpAdd, L: total, R: one}
-		}
+		unknown = append(unknown, isAs(p, TruthUnknown))
+		total = sum(total, Case{Whens: []When{{Cond: p, Then: Lit{V: float64(1)}}}, Else: Lit{V: float64(0)}})
 	}
 	return Case{Whens: []When{{Cond: or(unknown...), Then: Lit{V: nil}}}, Else: total}
+}
+
+// sum adds term to total, which is nil before the first term.
+func sum(total, term Expr) Expr {
+	if total == nil {
+		return term
+	}
+	return Arith{Op: OpAdd, L: total, R: term}
 }
 
 // strictlyOne is exists_one() over the per-element bodies of a literal list: UNKNOWN when any body
@@ -302,14 +324,19 @@ func strictlyOne(parts []Expr) Expr {
 	if len(parts) == 0 {
 		return BoolConst{V: false}
 	}
+	one := Cmp{Op: OpEq, L: strictCount(parts), R: Lit{V: float64(1)}}
+	// The count of heavy parts is already NULL when any part is UNKNOWN.
+	if slices.ContainsFunc(parts, heavy) {
+		return one
+	}
 	unknown := make([]Expr, 0, len(parts))
 	for _, p := range parts {
-		unknown = append(unknown, TruthTest{X: p, Want: TruthUnknown})
+		unknown = append(unknown, isAs(p, TruthUnknown))
 	}
 	return Case{
 		Whens: []When{
 			{Cond: or(unknown...), Then: Lit{V: nil}},
-			{Cond: Cmp{Op: OpEq, L: strictCount(parts), R: Lit{V: float64(1)}}, Then: BoolConst{V: true}},
+			{Cond: one, Then: BoolConst{V: true}},
 		},
 		Else: BoolConst{V: false},
 	}
@@ -447,9 +474,18 @@ func (b *builder) memberCount(rel *Relation, parent string, members []any, want 
 
 // strictCount counts the rows on which body is want, UNKNOWN when it is UNKNOWN on any row.
 func (s scope) strictCount(body Expr, want TruthValue) Expr {
+	erroring, counted := isAs(body, TruthUnknown), isAs(body, want)
+	if spelledTwice(body, erroring, counted) {
+		return s.fold(body, func(count func(TruthValue) Expr) Expr {
+			return Case{
+				Whens: []When{{Cond: some(count(TruthUnknown)), Then: Lit{V: nil}}},
+				Else:  count(want),
+			}
+		})
+	}
 	return Case{
-		Whens: []When{{Cond: s.exists(TruthTest{X: body, Want: TruthUnknown}), Then: Lit{V: nil}}},
-		Else:  s.count(TruthTest{X: body, Want: want}),
+		Whens: []When{{Cond: s.exists(erroring), Then: Lit{V: nil}}},
+		Else:  s.count(counted),
 	}
 }
 

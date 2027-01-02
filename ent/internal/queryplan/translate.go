@@ -266,10 +266,7 @@ func (b *builder) ternaryPredicate(n *node, m Mapper, negated bool) (Expr, error
 	if err != nil {
 		return nil, err
 	}
-	return Case{Whens: []When{
-		{Cond: cond, Then: thenExpr},
-		{Cond: Not{X: cond}, Then: elseExpr},
-	}}, nil
+	return ternary(cond, thenExpr, elseExpr), nil
 }
 
 // binaryPredicate lowers the comparisons and binaryOperators.
@@ -634,21 +631,19 @@ func (b *builder) elementMatches(element Column, needle value, nullSafe bool) (E
 
 // macroSemantics captures the truth table of a collection macro.
 type macroSemantics struct {
-	// witness is the per-element state that decides the macro outright.
+	// witness is the per-element state that decides the macro outright, and the macro's value
+	// when such an element exists. The macro has the opposite value when every element does, an
+	// empty collection included, and is UNKNOWN otherwise.
 	witness TruthValue
-	// witnessResult is the macro's value when such an element exists.
-	witnessResult bool
-	// defaultResult is the macro's value when no witness and no error element exists.
-	defaultResult bool
 }
 
 var (
 	// exists is `||` folded: a true element absorbs errors, otherwise an erroring element makes
 	// the whole macro an error.
-	existsSemantics = macroSemantics{witness: TruthTrue, witnessResult: true, defaultResult: false}
+	existsSemantics = macroSemantics{witness: TruthTrue}
 	// all is `&&` folded: a false element absorbs errors, otherwise an erroring element makes the
 	// whole macro an error.
-	allSemantics = macroSemantics{witness: TruthFalse, witnessResult: false, defaultResult: true}
+	allSemantics = macroSemantics{witness: TruthFalse}
 )
 
 // scope is the FROM list and correlation predicate of a subquery over a relation — everything
@@ -789,17 +784,31 @@ func (b *builder) triStateExists(rel *Relation, alias, parent string, body Expr,
 		return negate(b.requireHops(rel, parent, plain), negated)
 	}
 
-	triState := Case{
-		Whens: []When{
-			{Cond: s.exists(TruthTest{X: body, Want: sem.witness}), Then: BoolConst{V: sem.witnessResult}},
-			{Cond: s.exists(TruthTest{X: body, Want: TruthUnknown}), Then: Lit{V: nil}},
-		},
-		Else: BoolConst{V: sem.defaultResult},
+	// `exists` is TRUE when some element is and FALSE when every element is; `all` is the mirror
+	// image. Each half asks the body one question, so a body that is itself such a macro is
+	// spelled once per half whatever the depth (truth.go).
+	decided, opposite := isAs(body, sem.witness), isAs(body, inverse(sem.witness))
+	var result Expr
+	switch {
+	case spelledTwice(body, decided, opposite):
+		result = s.fold(body, func(count func(TruthValue) Expr) Expr {
+			return Case{
+				Whens: []When{
+					{Cond: some(count(sem.witness)), Then: BoolConst{V: sem.witness == TruthTrue}},
+					{Cond: some(count(TruthUnknown)), Then: Lit{V: nil}},
+				},
+				Else: BoolConst{V: sem.witness != TruthTrue},
+			}
+		})
+	case sem.witness == TruthTrue:
+		result = triState(s.exists(decided), Not{X: s.exists(complement(opposite))})
+	default:
+		result = triState(Not{X: s.exists(complement(opposite))}, s.exists(decided))
 	}
 
 	// An absent to-one parent must stay UNKNOWN rather than reaching the empty-collection
 	// answer, which `all` reads as TRUE and `!exists` inverts into an allow (#309).
-	return negate(b.requireHops(rel, parent, triState), negated)
+	return negate(b.requireHops(rel, parent, result), negated)
 }
 
 // exactlyOne is exists_one over a relation: it never absorbs an erroring element, so the UNKNOWN
@@ -807,14 +816,26 @@ func (b *builder) triStateExists(rel *Relation, alias, parent string, body Expr,
 // absent to-one parent UNKNOWN, or `!exists_one(chain, ...)` reads the empty tail as a determined
 // false and inverts into an allow (#309).
 func exactlyOne(s scope, body Expr) Expr {
-	count := s.count(TruthTest{X: body, Want: TruthTrue})
 	if neverNullExpr(body, nil) {
 		return Cmp{Op: OpEq, L: s.count(body), R: Lit{V: float64(1)}}
 	}
+	one := Lit{V: float64(1)}
+	erroring, matching := isAs(body, TruthUnknown), isAs(body, TruthTrue)
+	if spelledTwice(body, erroring, matching) {
+		return s.fold(body, func(count func(TruthValue) Expr) Expr {
+			return Case{
+				Whens: []When{
+					{Cond: some(count(TruthUnknown)), Then: Lit{V: nil}},
+					{Cond: Cmp{Op: OpEq, L: count(TruthTrue), R: one}, Then: BoolConst{V: true}},
+				},
+				Else: BoolConst{V: false},
+			}
+		})
+	}
 	return Case{
 		Whens: []When{
-			{Cond: s.exists(TruthTest{X: body, Want: TruthUnknown}), Then: Lit{V: nil}},
-			{Cond: Cmp{Op: OpEq, L: count, R: Lit{V: float64(1)}}, Then: BoolConst{V: true}},
+			{Cond: s.exists(erroring), Then: Lit{V: nil}},
+			{Cond: Cmp{Op: OpEq, L: s.count(matching), R: one}, Then: BoolConst{V: true}},
 		},
 		Else: BoolConst{V: false},
 	}
@@ -1058,7 +1079,7 @@ func (d deferredCollection) intersects(list []any, negated bool) (Expr, error) {
 	triState := Case{
 		Whens: []When{
 			{Cond: d.exists(IsNull{X: d.body}), Then: Lit{V: nil}},
-			{Cond: d.exists(TruthTest{X: member, Want: TruthTrue}), Then: BoolConst{V: true}},
+			{Cond: d.exists(isAs(member, TruthTrue)), Then: BoolConst{V: true}},
 		},
 		Else: BoolConst{V: false},
 	}
@@ -1301,10 +1322,7 @@ func (b *builder) ternaryValue(n *node, m Mapper) (value, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Case{Whens: []When{
-		{Cond: cond, Then: thenExpr},
-		{Cond: Not{X: cond}, Then: elseExpr},
-	}}, nil
+	return ternary(cond, thenExpr, elseExpr), nil
 }
 
 func isSymbolic(v value) bool {
@@ -1863,6 +1881,8 @@ func boolOperand(e Expr) bool {
 			}
 		}
 		return t.Else == nil || boolArm(t.Else)
+	case Fold:
+		return boolArm(t.Result)
 	case Cmp, Logic, Not, IsNull, TruthTest, Like, NotDistinct, InList, BoolConst:
 		return true
 	}
@@ -1900,6 +1920,10 @@ func boolArm(e Expr) bool {
 // `string(x) == "TRUE"` and `== "true "` would both match a true row CEL rejects. The corpus case
 // cast/string/from-boolean-case-changed-literal fails on MySQL without it.
 func boolText(x Expr) Expr {
+	// The same three answers with x spelled once, where spelling it twice would compound.
+	if heavy(x) {
+		return ternary(x, Lit{V: "true"}, Lit{V: "false"})
+	}
 	return Case{
 		Whens: []When{
 			{Cond: IsNull{X: x}, Then: Lit{V: nil}},
