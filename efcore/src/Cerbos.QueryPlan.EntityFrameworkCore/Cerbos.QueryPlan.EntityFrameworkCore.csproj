@@ -4,7 +4,7 @@
     <PackageId>Cerbos.QueryPlan.EntityFrameworkCore</PackageId>
     <Version>0.1.0-alpha.1</Version>
     <Authors>Cerbos</Authors>
-    <Copyright>Copyright 2021-2026 Zenauth Ltd.</Copyright>
+    <Copyright>Copyright 2021-2027 Zenauth Ltd.</Copyright>
     <Description>Translates a Cerbos query plan into an Entity Framework Core predicate.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/cerbos/query-plan-adapters/tree/main/efcore</PackageProjectUrl>
