@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Performance: a ternary whose condition is itself a ternary (`((a ? b : c) ? d : e) ? f : g`) no longer multiplies the `where` filter by four at every level of nesting. Five levels were more bound parameters than SQLite accepts and eight were a 3.7 MB filter; eight are now 6 kB, and the size grows polynomially with the depth. Every ternary's filter is also about a quarter smaller. The rows returned are unchanged.
+
 - A mapped list compared with a string, number or boolean literal (`R.attr.tagNames == "public"`, `R.attr.aNumberList < 3.0`) is now settled as CEL decides it, `==` false, `!=` true and an ordering an error, where it was refused with `UnsupportedQueryPlanError`. A list reached through a to-one relation is still refused.
 
 - `b in [true, null]` over a boolean expression `b` (a comparison, `&&`, `||`, a macro) is now translated as `b`, and `b in [false, ...]` as `!b`, where the membership was refused. `size()` of a number or boolean column as the member is settled as CEL's error.

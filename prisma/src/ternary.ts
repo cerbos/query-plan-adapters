@@ -21,7 +21,7 @@ import {
 } from "./translate";
 import { normalizeRfc3339Milliseconds } from "./timestamp";
 import { UnsupportedQueryPlanError } from "./errors";
-import { isBoolean, isString, lookup } from "./narrowing";
+import { isBoolean, isString, lookup, triple } from "./narrowing";
 
 /** What one ternary branch contributes: a known constant, or a filter to be guarded. */
 type TernaryBranchPredicate =
@@ -51,7 +51,7 @@ function getTernaryOperands(operands: PlanExpressionOperand[]): TernaryOperands 
     );
   }
 
-  return {
+  return balanceNestedCondition({
     condition: assertDefined(
       operands[0],
       "if (ternary) requires a condition operand"
@@ -64,6 +64,105 @@ function getTernaryOperands(operands: PlanExpressionOperand[]): TernaryOperands 
       operands[2],
       "if (ternary) requires an else operand"
     ),
+  });
+}
+
+/** The branches of one ternary: what it is when its condition is true, then when it is false. */
+type Branches = readonly [whenTrue: PlanExpressionOperand, whenFalse: PlanExpressionOperand];
+
+/** The ternaries chainOf built. They are balanced already, and balancing one again undoes it. */
+const balanced = new WeakSet<PlanExpressionOperand>();
+
+/**
+ * The chain `condition` starts: `condition` selects between `selecting[0]`, the result selects
+ * between `selecting[1]`, and so on outwards. Returned with the ternaries nested as `condition`'s
+ * own condition unfolded into it: `start` is the condition the innermost one reads, and `pairs`
+ * every pair of branches, innermost first.
+ *
+ * `!c ? a : b` is `c ? b : a`. A constant condition has selected its branch already, and that
+ * branch is the condition of the next ternary out; the outermost `keep` pairs are never selected
+ * from, so that the caller still has a ternary to translate or refuse.
+ */
+function conditionChain(
+  condition: PlanExpressionOperand,
+  selecting: readonly Branches[],
+  keep: number
+) {
+  // Outermost first, so the pair `start` selects between is the last.
+  const pairs = [...selecting].reverse();
+  let start = condition;
+
+  for (;;) {
+    if (isValueOperand(start) && isBoolean(start.value) && pairs.length > keep) {
+      const [whenTrue, whenFalse] = pairs.pop()!;
+
+      start = start.value ? whenTrue : whenFalse;
+    } else if (!isOperatorOperand(start) || balanced.has(start)) {
+      break;
+    } else if (start.operator === "not" && start.operands.length === 1 && pairs.length > 0) {
+      const [whenTrue, whenFalse] = pairs.pop()!;
+
+      pairs.push([whenFalse, whenTrue]);
+      start = start.operands[0]!;
+    } else if (start.operator === "if" && start.operands.length === 3) {
+      const [nested, whenTrue, whenFalse] = triple(start.operands);
+
+      pairs.push([whenTrue, whenFalse]);
+      start = nested;
+    } else {
+      break;
+    }
+  }
+
+  return { start, pairs: pairs.reverse() };
+}
+
+/**
+ * The same ternary, with the ternaries nested as its condition's own condition rearranged so that
+ * a chain of `n` of them nests about `log2(n)` deep.
+ *
+ * A where-object has no CASE: a ternary's filter reads its condition three times (see
+ * buildGuardedTernaryFilter). When that condition is a ternary, each reading reads ITS condition
+ * three times, so a chain `(((c ? a1 : b1) ? a2 : b2) ? ... : bn)` multiplies the filter at every
+ * level. Translated as written, five levels are more parameters than SQLite accepts.
+ *
+ * The chain reads `c`, then lets each pair of branches pick the next condition. Whatever the first
+ * half of the chain gives, the rest is one of two shorter chains: the one that starts from the
+ * middle pair's true branch, and the one that starts from its false branch. So the chain is the
+ * ternary of those three, each at most half as long, and the filter grows polynomially with the
+ * depth (about `n^2.3`). An erroring condition errors every ternary above it, and a branch is
+ * still read only when its condition selects it, so the rows do not change.
+ */
+function balanceNestedCondition(ternary: TernaryOperands): TernaryOperands {
+  const { start, pairs } = conditionChain(ternary.condition, [[ternary.thenBranch, ternary.elseBranch]], 1);
+
+  return start === ternary.condition ? ternary : splitChain(start, pairs);
+}
+
+/** `start` as the condition of `pairs[0]`, whose result is the condition of `pairs[1]`, and on. */
+function chainOf(start: PlanExpressionOperand, pairs: readonly Branches[]): PlanExpressionOperand {
+  // A branch that starts a chain is a condition now, and may be a nest of ternaries itself.
+  const whole = conditionChain(start, pairs, 0);
+
+  if (whole.pairs.length === 0) return whole.start;
+
+  const { condition, thenBranch, elseBranch } = splitChain(whole.start, whole.pairs);
+  const ternary = { operator: "if", operands: [condition, thenBranch, elseBranch] };
+
+  balanced.add(ternary);
+
+  return ternary;
+}
+
+function splitChain(start: PlanExpressionOperand, pairs: readonly Branches[]): TernaryOperands {
+  const middle = Math.floor((pairs.length - 1) / 2);
+  const [whenTrue, whenFalse] = pairs[middle]!;
+  const rest = pairs.slice(middle + 1);
+
+  return {
+    condition: chainOf(start, pairs.slice(0, middle)),
+    thenBranch: chainOf(whenTrue, rest),
+    elseBranch: chainOf(whenFalse, rest),
   };
 }
 
@@ -102,8 +201,14 @@ function buildBooleanBranchFilter(
 }
 
 /**
- * `(cond AND then) OR (NOT cond AND else) OR (cond AND NOT cond)`, dropping any arm a constant
- * branch makes redundant.
+ * `((cond AND then) OR NOT cond) AND (cond OR else)`, dropping whatever a constant branch makes
+ * redundant.
+ *
+ * With the condition TRUE this is `then`, with it FALSE it is `else`, and with it UNKNOWN (a NULL
+ * column) both conjuncts hold an UNKNOWN operand the other operand cannot turn TRUE, so the whole
+ * ternary stays UNKNOWN under an outer NOT instead of authorizing the row. It reads the condition
+ * three times; the guarded disjunction `(cond AND then) OR (NOT cond AND else) OR (cond AND NOT
+ * cond)` it replaces read it four times, which is a filter a third larger for the same rows.
  *
  * "The condition is definitively FALSE" is buildNegatedFilter's contract — three-valued, so a
  * condition that is UNKNOWN (a NULL column, an erroring lambda body, an absent to-one parent)
@@ -125,27 +230,34 @@ function buildGuardedTernaryFilter(
     context
   );
 
+  // `cond ? true : false` is the condition, UNKNOWN included.
+  if (
+    thenFilter.kind === "constant" &&
+    thenFilter.value &&
+    elseFilter.kind === "constant" &&
+    !elseFilter.value
+  ) {
+    return conditionTrue;
+  }
+
   const conditionFalse = buildNegatedFilter(condition, context);
-  const guardedBranches: PrismaFilter[] = [];
 
-  if (thenFilter.kind === "filter") {
-    guardedBranches.push({ AND: [conditionTrue, thenFilter.filter] });
-  } else if (thenFilter.value) {
-    guardedBranches.push(conditionTrue);
-  }
+  // (cond AND then) OR NOT cond: `then` where the condition holds, TRUE where it is false.
+  const selectsThen: PrismaFilter =
+    thenFilter.kind === "filter"
+      ? { OR: [{ AND: [conditionTrue, thenFilter.filter] }, conditionFalse] }
+      : thenFilter.value
+        ? { OR: [conditionTrue, conditionFalse] }
+        : conditionFalse;
 
+  // cond OR else: `else` where the condition is false, TRUE where it holds. A constant TRUE
+  // else-branch leaves nothing to add: the first conjunct is already UNKNOWN under an UNKNOWN
+  // condition.
   if (elseFilter.kind === "filter") {
-    guardedBranches.push({ AND: [conditionFalse, elseFilter.filter] });
-  } else if (elseFilter.value) {
-    guardedBranches.push(conditionFalse);
+    return { AND: [selectsThen, { OR: [conditionTrue, elseFilter.filter] }] };
   }
 
-  // For a known condition this contradiction is false. If the condition is
-  // NULL/error-derived, both sides are SQL UNKNOWN, which keeps the whole
-  // ternary UNKNOWN under an outer NOT instead of authorizing the row.
-  guardedBranches.push({ AND: [conditionTrue, conditionFalse] });
-
-  return { OR: guardedBranches };
+  return elseFilter.value ? selectsThen : { AND: [selectsThen, conditionTrue] };
 }
 
 function finalizeTernaryBranchPredicate(
