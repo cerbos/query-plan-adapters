@@ -178,6 +178,10 @@
       "status": "unsupported",
       "reason": "Prisma filters have no cast operator: int() over a string column cannot be expressed, and CEL's whole-string-or-error parse has no filter form."
     },
+    "cast/int/negated-double-out-of-range": {
+      "status": "unsupported",
+      "reason": "Prisma filters have no cast operator: int() over a double column truncates toward zero and errors outside int64, and no where-filter over the double column reproduces either."
+    },
     "cast/int/negated-malformed-string": {
       "status": "unsupported",
       "reason": "Prisma where filters expose no scalar cast, positional array index, or RE2 expression for this planner shape."
@@ -372,6 +376,21 @@
       ],
       "reason": "hasAny is translated only against a literal value list, not between two list attributes."
     },
+    "collection/has-any/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasAny is translated only against a literal value list; a list built from an attribute is read per row and is not a value.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasAny is translated only against a literal value list, not between two list attributes.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasAny is translated only against a literal value list; a list built from an attribute is read per row and is not a value.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-exactly/mapped-names-against-list": {
       "status": "unsupported",
       "pdp": [
@@ -401,6 +420,16 @@
         "0.58.0"
       ],
       "reason": "hasOnly is translated only against a literal value list; a list built from an attribute is read per row and is not a value."
+    },
+    "collection/has-only/empty-list-against-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasOnly is translated only against a literal value list, not between two list attributes.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-only/empty-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasOnly is translated only against a literal value list; a list built from an attribute is read per row and is not a value.",
+      "pdp": ["0.58.0"]
     },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
@@ -472,6 +501,10 @@
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "size() of intersect() counts the shared elements, duplicates from the shorter list included, and a Prisma relation filter can only test whether some, every or no related row matches, never count them; only the emptiness of an intersect() is translated"
+    },
+    "collection/is-subset/empty-list-against-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "isSubset is translated only against a literal value list; a list built from an attribute is read per row and is not a value."
     },
     "collection/is-subset/two-resource-lists": {
       "status": "unsupported",

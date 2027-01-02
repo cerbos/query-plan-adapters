@@ -2,14 +2,14 @@
 
 # PDP 0.57.0 → 0.58.0
 
-What changes for the 952 cases between the previous PDP (`0.57.0`) and the current one (`0.58.0`).
+What changes for the 959 cases between the previous PDP (`0.57.0`) and the current one (`0.58.0`).
 
 | Change | Cases |
 |---|---|
 | Plan | 0 |
 | Allowed set | 0 |
 | Plan error | 0 |
-| New on `0.58.0` | 31 |
+| New on `0.58.0` | 36 |
 
 ## New on `0.58.0`
 
@@ -27,7 +27,10 @@ These cases name a `since` newer than the previous PDP, which cannot compile the
 - `collection/has-all/value-first`
 - `collection/has-any/bool-list-against-number-list`
 - `collection/has-any/empty-literal-list`
+- `collection/has-any/negated-list-holding-missing-attribute`
+- `collection/has-any/negated-list-through-to-one`
 - `collection/has-any/negated-mapped-names`
+- `collection/has-any/negated-projection-against-list-holding-missing-relation`
 - `collection/has-any/numbers-beside-null-element`
 - `collection/has-any/two-elements`
 - `collection/has-any/value-first`
@@ -40,7 +43,9 @@ These cases name a `since` newer than the previous PDP, which cannot compile the
 - `collection/has-only/attribute-list-receiver`
 - `collection/has-only/bool-list-two-literals`
 - `collection/has-only/chained-relation-names-value-first`
+- `collection/has-only/empty-list-against-list-through-to-one`
 - `collection/has-only/empty-literal-list`
+- `collection/has-only/empty-projection-against-list-holding-missing-relation`
 - `collection/has-only/mapped-names-with-nameless-tag`
 - `collection/has-only/negated`
 - `collection/has-only/null-element`

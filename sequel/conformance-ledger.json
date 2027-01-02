@@ -148,6 +148,21 @@
       ],
       "reason": "hasAny is translated only against a list of constants, not between two associations."
     },
+    "collection/has-any/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasAny is translated only against a list of constants; a list built from an attribute is read per row.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasAny is translated only against a list of constants, not between two associations.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasAny is translated only against a list of constants; a list built from an attribute is read per row.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-exactly/mapped-names-against-list": {
       "status": "unsupported",
       "pdp": [
@@ -174,6 +189,16 @@
       ],
       "reason": "hasOnly is translated only against a list of constants; a list built from an attribute is read per row."
     },
+    "collection/has-only/empty-list-against-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasOnly is translated only against a list of constants, not between two associations.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-only/empty-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasOnly is translated only against a list of constants; a list built from an attribute is read per row.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
       "pdp": [
@@ -184,6 +209,10 @@
     "collection/index/positional-read-of-joined-list-inside-list-index": {
       "status": "unsupported",
       "reason": "An association has no order, so indexing a list mapped to one is refused at `index`."
+    },
+    "collection/is-subset/empty-list-against-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "isSubset is translated only over an association of scalar members and a list of constants; a list built from an attribute is read per row."
     },
     "collection/is-subset/two-resource-lists": {
       "status": "unsupported",

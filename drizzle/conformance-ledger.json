@@ -219,6 +219,21 @@
       ],
       "reason": "hasAny is rewritten to hasIntersection only against a literal list, not between two list attributes."
     },
+    "collection/has-any/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasAny is rewritten to hasIntersection only against a literal list; a list built from an attribute is read per row and has no SQL list value.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasAny is rewritten to hasIntersection only against a literal list, not between two list attributes.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasAny is rewritten to hasIntersection only against a literal list; a list built from an attribute is read per row and has no SQL list value.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-exactly/mapped-names-against-list": {
       "status": "unsupported",
       "pdp": [
@@ -253,6 +268,16 @@
       ],
       "reason": "hasOnly is rewritten to isSubset only against a literal list; a list built from an attribute is read per row and has no SQL list value."
     },
+    "collection/has-only/empty-list-against-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasOnly is rewritten to isSubset only against a literal list, not between two list attributes.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-only/empty-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasOnly is rewritten to isSubset only against a literal list; a list built from an attribute is read per row and has no SQL list value.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
       "pdp": [
@@ -271,6 +296,10 @@
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "size(intersect(L, K)): Cerbos's intersect() keeps the duplicates of whichever list is shorter, so the size depends on comparing the stored list's length with the literal's on every row before counting matches. The adapter has no SQL form for that comparison, so it refuses the shape instead of counting a set."
+    },
+    "collection/is-subset/empty-list-against-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "isSubset is translated only against a literal list; a list built from an attribute is read per row and has no SQL list value."
     },
     "collection/is-subset/two-resource-lists": {
       "status": "unsupported",

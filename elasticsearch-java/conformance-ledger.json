@@ -302,6 +302,10 @@
       "status": "unsupported",
       "reason": "int() over a string field is a computed operand; the Query DSL cannot cast a field without scripts."
     },
+    "cast/int/negated-double-out-of-range": {
+      "status": "unsupported",
+      "reason": "int() over a numeric field is a computed operand; the Query DSL cannot cast a field without scripts."
+    },
     "cast/int/negated-malformed-string": {
       "status": "unsupported",
       "reason": "Elasticsearch Query DSL has no script-free computed operand for CEL numeric parsing."
@@ -657,6 +661,21 @@
       ],
       "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts."
     },
+    "collection/has-any/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "A list built from a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "A map() projection compared with a list built from a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-exactly/duplicate-literals-value-first": {
       "status": "unsupported",
       "pdp": [
@@ -736,12 +755,22 @@
       ],
       "reason": "hasOnly lowers to isSubset, a positive all() over the flat array: Elasticsearch does not index an empty array, so it cannot tell an empty list (a subset) from a missing one (CEL error), nor see the null elements that make CEL compare null against the literal list; the adapter refuses."
     },
+    "collection/has-only/empty-list-against-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "Elasticsearch Query DSL cannot compare two document fields without scripts.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-only/empty-literal-list": {
       "status": "unsupported",
       "pdp": [
         "0.58.0"
       ],
       "reason": "hasOnly lowers to isSubset, a positive all() over the flat array: Elasticsearch does not index an empty array, so it cannot tell an empty list (a subset) from a missing one (CEL error), nor see the null elements that make CEL compare null against the literal list; the adapter refuses."
+    },
+    "collection/has-only/empty-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "A map() projection compared with a list built from a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script.",
+      "pdp": ["0.58.0"]
     },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
@@ -838,6 +867,10 @@
     "collection/intersect/equals-empty-list": {
       "status": "unsupported",
       "reason": "intersect() computes a list, which has no Query DSL form; comparing it to [] is a negated hasIntersection over a flat array, and a bool.must_not cannot tell an empty array (true) from a missing one (CEL error)"
+    },
+    "collection/is-subset/empty-list-against-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "A list built from a field is refused: a Query DSL leaf compares one document field against a literal, and computing it over a field needs a script."
     },
     "collection/is-subset/resource-list-of-literal-list": {
       "status": "unsupported",

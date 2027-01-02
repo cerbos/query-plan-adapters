@@ -693,6 +693,15 @@ resourcePolicy:
       condition:
         match:
           expr: int(R.attr.aDouble) == 22 || R.attr.parent.inner.aString.endsWith("dept")
+    # cast/int/negated-double-out-of-range
+    - actions:
+        - cast/int/negated-double-out-of-range
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!(int(R.attr.aDouble) >= 0)'
     # cast/int/malformed-string
     - actions:
         - cast/int/malformed-string
@@ -2289,6 +2298,60 @@ resourcePolicy:
       condition:
         match:
           expr: '!hasIntersection(R.attr.tagNames, [R.attr.aOptionalString])'
+    # collection/is-subset/empty-list-against-list-holding-missing-attribute
+    - actions:
+        - collection/is-subset/empty-list-against-list-holding-missing-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: isSubset(R.attr.tagNames, [R.attr.aOptionalString, "other"])
+    # collection/has-only/empty-projection-against-list-holding-missing-relation
+    - actions:
+        - collection/has-only/empty-projection-against-list-holding-missing-relation
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tags.map(t, t.name).hasOnly([R.attr.parent.aString, "other"])
+    # collection/has-only/empty-list-against-list-through-to-one
+    - actions:
+        - collection/has-only/empty-list-against-list-through-to-one
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: R.attr.tagNames.hasOnly(R.attr.mainCategory.subNames)
+    # collection/has-any/negated-list-holding-missing-attribute
+    - actions:
+        - collection/has-any/negated-list-holding-missing-attribute
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!R.attr.tagNames.hasAny([R.attr.aOptionalString, "other"])'
+    # collection/has-any/negated-list-through-to-one
+    - actions:
+        - collection/has-any/negated-list-through-to-one
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!R.attr.tagNames.hasAny(R.attr.mainCategory.subNames)'
+    # collection/has-any/negated-projection-against-list-holding-missing-relation
+    - actions:
+        - collection/has-any/negated-projection-against-list-holding-missing-relation
+      effect: EFFECT_ALLOW
+      roles:
+        - USER
+      condition:
+        match:
+          expr: '!R.attr.tags.map(t, t.name).hasAny([R.attr.parent.aString, "other"])'
     # collection/has-all/list-holding-attribute
     - actions:
         - collection/has-all/list-holding-attribute

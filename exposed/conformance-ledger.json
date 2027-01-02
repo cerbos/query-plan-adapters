@@ -200,6 +200,21 @@
       ],
       "reason": "hasAny is translated only against a constant list, not between two collection attributes."
     },
+    "collection/has-any/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasAny is translated only against a constant list; a list built from an attribute is read per row.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasAny is translated only against a constant list, not between two collection attributes.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasAny is translated only against a constant list; a list built from an attribute is read per row.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-exactly/mapped-names-against-list": {
       "status": "unsupported",
       "pdp": [
@@ -230,6 +245,16 @@
       ],
       "reason": "hasOnly is translated only against a constant list; a list built from an attribute is read per row."
     },
+    "collection/has-only/empty-list-against-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasOnly is translated only against a constant list, not between two collection attributes.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-only/empty-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasOnly is translated only against a constant list; a list built from an attribute is read per row.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
       "pdp": [
@@ -244,6 +269,10 @@
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "Cerbos's intersect() keeps duplicates from whichever list is shorter, so size(intersect(a, b)) depends on the two lists' lengths, which no SQL set operation or correlated count reproduces. intersect() is translated only compared with an empty list, where it is hasIntersection()"
+    },
+    "collection/is-subset/empty-list-against-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "isSubset is translated only against a constant list; a list built from an attribute is read per row."
     },
     "collection/is-subset/two-resource-lists": {
       "status": "unsupported",

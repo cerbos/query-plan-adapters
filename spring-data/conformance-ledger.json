@@ -130,6 +130,21 @@
       ],
       "reason": "hasAny between two collection attributes: a Criteria predicate is built only between a collection and constant values."
     },
+    "collection/has-any/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasAny against a list built from an attribute: the list is read per row, and a Criteria predicate takes the other list only as constant values.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasAny between two collection attributes: a Criteria predicate is built only between a collection and constant values.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "A map() projection is translated only inside hasIntersection against constant values, not under hasAny against a list built from an attribute.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-exactly/mapped-names-against-list": {
       "status": "unsupported",
       "pdp": [
@@ -156,6 +171,16 @@
       ],
       "reason": "hasOnly with a list built from an attribute as the receiver: the list is read per row, and a Criteria predicate takes the other list only as constant values."
     },
+    "collection/has-only/empty-list-against-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasOnly between two collection attributes: a Criteria predicate is built only between a collection and constant values.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-only/empty-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "A map() projection is translated only inside hasIntersection against constant values, not under hasOnly against a list built from an attribute.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
       "pdp": [
@@ -170,6 +195,10 @@
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "Cerbos's intersect() keeps duplicates from whichever list is shorter, so its size depends on comparing the two lengths row by row; the adapter translates intersect() only compared with an empty list (as hasIntersection) and refuses size(intersect(...))."
+    },
+    "collection/is-subset/empty-list-against-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "isSubset against a list built from an attribute: the list is read per row, and a Criteria predicate takes the other list only as constant values."
     },
     "collection/is-subset/two-resource-lists": {
       "status": "unsupported",

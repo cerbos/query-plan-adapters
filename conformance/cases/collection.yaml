@@ -1078,6 +1078,53 @@ cases:
   condition:
     match:
       expr: '!hasIntersection(R.attr.tagNames, [R.attr.aOptionalString])'
+- id: 'collection/is-subset/empty-list-against-list-holding-missing-attribute'
+  tier: adversarial
+  intent: 'isSubset of a resource list and a list built from an optional attribute (isSubset(tagNames, [aOptionalString, "other"])).'
+  trap: 'Building [aOptionalString, "other"] is an error on a row without the attribute, whatever tagNames holds. A per-element test that checks the attribute only inside the loop never runs it for an empty tagNames, and grants a2 and c2.'
+  condition:
+    match:
+      expr: 'isSubset(R.attr.tagNames, [R.attr.aOptionalString, "other"])'
+- id: 'collection/has-only/empty-projection-against-list-holding-missing-relation'
+  since: 0.58.0
+  tier: adversarial
+  intent: 'hasOnly of a map() projection and a list built from the to-one parent (tags.map(t, t.name).hasOnly([parent.aString, "other"])).'
+  trap: 'A row with no parent cannot build the argument list: an error, not a list every empty projection fits inside. Guarding the parent per tag leaves the tagless, parentless rows (b3, c2, d2, g1 and the rest) true. Found by fuzzing (fuzz/s197/0231, mongoose / mongo).'
+  condition:
+    match:
+      expr: 'R.attr.tags.map(t, t.name).hasOnly([R.attr.parent.aString, "other"])'
+- id: 'collection/has-only/empty-list-against-list-through-to-one'
+  since: 0.58.0
+  tier: adversarial
+  intent: 'hasOnly between a resource list and a list read through a to-one hop (tagNames.hasOnly(mainCategory.subNames)).'
+  trap: 'Only i9 has a mainCategory and no tag name outside it. A row without a mainCategory is a missing attribute; reading the absent list as empty, or testing it only per tag name, grants every such row whose tagNames is empty.'
+  condition:
+    match:
+      expr: 'R.attr.tagNames.hasOnly(R.attr.mainCategory.subNames)'
+- id: 'collection/has-any/negated-list-holding-missing-attribute'
+  since: 0.58.0
+  tier: adversarial
+  intent: 'The negation of hasAny between a resource list and a list built from an optional attribute (!tagNames.hasAny([aOptionalString, "other"])).'
+  trap: 'a2, a4, a8, c2 and e1 have no aOptionalString, an error that denies under both polarities. A guard kept inside the per-element EXISTS never runs for a2 and c2, whose tagNames is empty, and NOT EXISTS grants them.'
+  condition:
+    match:
+      expr: '!R.attr.tagNames.hasAny([R.attr.aOptionalString, "other"])'
+- id: 'collection/has-any/negated-list-through-to-one'
+  since: 0.58.0
+  tier: adversarial
+  intent: 'The negation of hasAny between a resource list and a list read through a to-one hop (!tagNames.hasAny(mainCategory.subNames)).'
+  trap: 'No row''s tag names meet its category''s names, so the negation allows exactly the five rows that have a mainCategory. NOT EXISTS over the joined lists grants every row without one.'
+  condition:
+    match:
+      expr: '!R.attr.tagNames.hasAny(R.attr.mainCategory.subNames)'
+- id: 'collection/has-any/negated-projection-against-list-holding-missing-relation'
+  since: 0.58.0
+  tier: adversarial
+  intent: 'The negation of hasAny between a map() projection and a list built from the to-one parent (!tags.map(t, t.name).hasAny([parent.aString, "other"])).'
+  trap: 'A row with no parent cannot build the argument list and a nameless tag fails the projection: both are errors the negation keeps denied. Testing the parent per tag grants the tagless, parentless rows.'
+  condition:
+    match:
+      expr: '!R.attr.tags.map(t, t.name).hasAny([R.attr.parent.aString, "other"])'
 - id: 'collection/has-all/list-holding-attribute'
   since: 0.58.0
   tier: adversarial
