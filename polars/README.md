@@ -129,6 +129,12 @@ kinds of null never meet in one column.
 - Membership in a list column, `hasIntersection`, `isSubset`, `hasAny`, `hasAll`, `hasOnly`,
   `hasExactly`, `except` and `intersect` are `list.eval` with CEL's equality: `-0.0 == 0.0`, NaN
   equal to nothing, `1 == 1.0`, `null == null`.
+- An operator whose operand is itself built from a nested operator reads it by name: the operand
+  is one field of a `pl.struct`, and the operator's result is computed by `struct.with_fields` over
+  it. Stated at each read instead, an operand would multiply the expression at every level of
+  nesting. A column or an operator directly over columns is stated in place, so a plain comparison
+  stays the expression a scan can push down. A needle is still stated inside the `list.eval` that
+  searches a list column, where a struct field cannot be read.
 - `matches()` runs on Polars' Rust regex engine, after the pattern is re-read by Go's RE2 rules and
   rewritten for it; see [Regular expressions](#regular-expressions).
 - `int()` arithmetic is checked in `Int128` and errors outside int64, as CEL does; int division

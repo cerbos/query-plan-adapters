@@ -6,6 +6,12 @@
 
 - Wide Boolean plans and list comparisons now use Polars' row-wise reductions so the expression
   tree no longer grows one level deeper for every rule or list element.
+- An operator nested in another no longer multiplies the expression at each level; the rows are
+  unchanged. An operator reads each operand's value and its error, and stated the operand at every
+  read: four nested int `%` serialised to 95 MB, and are now 76 KB. A nested operand is stated once,
+  as a struct field the operator reads by name, and `exists_one`, `filter` and `map` state their
+  body once. An `in` over a list column whose needle holds another such `in` still triples per
+  level, down from six times.
 
 ### Added
 

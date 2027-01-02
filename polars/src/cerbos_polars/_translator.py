@@ -232,6 +232,35 @@ def _per_element(expr: pl.Expr) -> pl.Expr:
     return pl.when(pl.element().is_null() | pl.element().is_not_null()).then(expr)
 
 
+# Over a list of verdicts, one pass after the pass that computed them: the predicate is stated
+# once however many times its verdicts are read.
+_EXACTLY_ONE = (
+    pl.when(pl.element().is_null().any()).then(None).otherwise(pl.element().sum() == 1)
+)
+
+
+def _verdicts(collection: pl.Expr, pred: pl.Expr) -> pl.Expr:
+    """Each element of ``collection`` beside the predicate's verdict on it."""
+    return collection.list.eval(
+        pl.struct(pl.element().alias("element"), pred.alias("keep"))
+    )
+
+
+def _kept(verdicts: pl.Expr) -> pl.Expr:
+    """The elements whose verdict is true, or null where a verdict is an error."""
+    keep = pl.element().struct.field("keep")
+    failed = verdicts.list.eval(keep.is_null().any()).list.first()
+    kept = verdicts.list.eval(pl.element().struct.field("element").filter(keep))
+    return pl.when(failed).then(None).otherwise(kept)
+
+
+def _mapped(pairs: pl.Expr) -> pl.Expr:
+    """The values of a map(), or null where one is an error."""
+    failed = pairs.list.eval(pl.element().struct.field("error").any()).list.first()
+    values = pairs.list.eval(pl.element().struct.field("value"))
+    return pl.when(failed).then(None).otherwise(values)
+
+
 def _depth(*ops: Op) -> int:
     return max((op.depth for op in ops), default=0)
 
@@ -377,10 +406,100 @@ class Settings:
     now_ns: int = field(default_factory=time.time_ns)
 
 
+# Operators whose translation states an operand more than once (its value, its error, the
+# guard of its result) and never inside a ``list.eval``, where a struct field is out of reach.
+_SHARING = frozenset(
+    [
+        "if",
+        "add",
+        "sub",
+        "mult",
+        "div",
+        "mod",
+        "lt",
+        "le",
+        "gt",
+        "ge",
+        "eq",
+        "ne",
+        "not",
+        "in",
+        "int",
+        "double",
+        "string",
+        "timestamp",
+        "duration",
+        "timeSince",
+        "getFullYear",
+        "startsWith",
+        "endsWith",
+        "contains",
+        "matches",
+        "upperAscii",
+        "lowerAscii",
+        "hierarchy",
+        "ancestorOf",
+        "descendentOf",
+        "overlaps",
+    ]
+)
+# An operand this shallow is stated in place: naming it costs more than repeating it, and a
+# plain comparison of a column stays the expression a scan can push down.
+_INLINE_HEIGHT = 1
+_PARTS = ("expr", "err", "nanos")
+
+
+class _Shared:
+    """The operands one operator reads by name: each is stated once, as a struct field."""
+
+    def __init__(self) -> None:
+        self.values: list[pl.Expr] = []
+        self.names: dict[int, str] = {}
+
+    def name(self, value: pl.Expr) -> pl.Expr:
+        name = self.names.get(id(value))
+        if name is None:
+            name = self.names[id(value)] = f"shared{len(self.values)}"
+            self.values.append(value)
+        return pl.field(name)
+
+    def over(self, out: pl.Expr, per_element: bool) -> pl.Expr | None:
+        """``out``, which reads the operands by name, as an expression that stands alone.
+
+        ``out`` itself where it reads none. None where the ones it reads are all literals,
+        whose struct would have one row beside the frame's columns. Inside a lambda the
+        element is a field too, so the struct has one row per element whatever it holds.
+        """
+        # An operand the operator never read is left out: a struct computes every field.
+        text = out.meta.serialize(format="json")
+        read = [
+            (name, value)
+            for name, value in zip(self.names.values(), self.values)
+            if f'"{name}"' in text
+        ]
+        if not read:
+            return out
+        values = [value.alias(name) for name, value in read]
+        if per_element:
+            values.append(pl.element().alias("element"))
+        elif not any(value.meta.root_names() for _, value in read):
+            return None
+        return (
+            pl.struct(values).struct.with_fields(out.alias("out")).struct.field("out")
+        )
+
+
 class Translator:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._frame = pl.LazyFrame(schema=settings.schema)
+        # The operator being translated shares its operands through the last entry; None
+        # where it states them in place.
+        self._sharing: list[_Shared | None] = []
+        # By the identity of an expression a translation returned: the height of the node it
+        # came from, and the struct holding it with the field to read, where it has one.
+        self._results: dict[int, tuple[pl.Expr, int, pl.Expr | None, str]] = {}
+        self._heights: dict[int, tuple[Expr, int]] = {}
 
     def predicate(self, node: Operand) -> pl.Expr:
         op = self.translate(node, {}, 0)
@@ -503,10 +622,116 @@ class Translator:
         handler = getattr(self, "_op_" + node.operator.replace("-", "_"), None)
         if handler is None:
             raise _refuse(f"Unsupported operator: {node.operator}")
-        result = handler(node, env, depth)
+        result = self._shared(handler, node, env, depth)
         if result.depth not in (0, depth) and result.depth < depth:
             raise _refuse(_OUTER_ELEMENT)
         return result
+
+    def _shared(self, handler: Callable[..., Op], node: Expr, env, depth: int) -> Op:
+        """``handler``'s translation of ``node``, each operand stated once.
+
+        An operator reads an operand's value, its error and its guard, so stating the operand
+        at each read multiplies the expression by the reads at every level of nesting. The
+        operands go into one struct instead, and the operator's own expressions are computed
+        as fields of it, reading them by name.
+        """
+        shared = _Shared() if node.operator in _SHARING else None
+        self._sharing.append(shared)
+        try:
+            result = handler(node, env, depth)
+        finally:
+            self._sharing.pop()
+        height = self._height(node)
+        packed = None
+        if shared and shared.values:
+            out = self._parts(result)
+            packed = None if out is None else shared.over(out, result.depth > 0)
+            if packed is None:
+                # No struct can hold this result: state the operands in place instead.
+                self._sharing.append(None)
+                try:
+                    result = handler(node, env, depth)
+                finally:
+                    self._sharing.pop()
+            elif packed is out:
+                packed = None
+        if packed is not None:
+            result = replace(
+                result,
+                **{
+                    part: packed.struct.field(part)
+                    for part in _PARTS
+                    if getattr(result, part) is not None
+                },
+            )
+        for part in _PARTS:
+            value = getattr(result, part)
+            if value is not None:
+                self._results[id(value)] = (value, height, packed, part)
+        return result
+
+    def _height(self, node: Operand) -> int:
+        if not isinstance(node, Expr):
+            return 0
+        known = self._heights.get(id(node))
+        if known is not None:
+            return known[1]
+        height = 1 + max((self._height(child) for child in node.operands), default=0)
+        self._heights[id(node)] = (node, height)
+        return height
+
+    def _parts(self, result: Op) -> pl.Expr | None:
+        """``result``'s expressions as one struct, or None for a list of items or a map."""
+        if result.expr is None or result.items is not None or result.fields is not None:
+            return None
+        return pl.struct(
+            [
+                getattr(result, part).alias(part)
+                for part in _PARTS
+                if getattr(result, part) is not None
+            ]
+        )
+
+    def _let(
+        self,
+        source: pl.Expr,
+        value: pl.Expr,
+        body: Callable[[pl.Expr], pl.Expr],
+        depth: int,
+    ) -> pl.Expr:
+        """``body`` of ``value``, which it may read any number of times, stated once.
+
+        ``value`` is a pass over the list ``source``. Over a literal list it is stated at each
+        read instead: Polars evaluates a struct field holding such a pass an order of
+        magnitude slower than the pass itself.
+        """
+        if depth == 0 and not source.meta.root_names():
+            return body(value)
+        shared = _Shared()
+        out = shared.over(body(shared.name(value)), depth > 0)
+        return body(value) if out is None else out
+
+    def _operand(self, op: Op, shared: _Shared) -> Op:
+        """``op`` read by name where it is the result of a nested operator."""
+        if (
+            op.expr is None
+            or op.is_const
+            or op.items is not None
+            or op.fields is not None
+        ):
+            return op
+        named: dict[str, pl.Expr] = {}
+        for part in _PARTS:
+            entry = self._results.get(id(getattr(op, part)))
+            if entry is None or entry[1] <= _INLINE_HEIGHT:
+                continue
+            value, _, packed, field_name = entry
+            named[part] = (
+                shared.name(value)
+                if packed is None
+                else shared.name(packed).struct.field(field_name)
+            )
+        return replace(op, **named) if named else op
 
     def args(self, node: Expr, env: dict[str, Op], depth: int, count: int) -> list[Op]:
         if len(node.operands) != count:
@@ -519,7 +744,13 @@ class Translator:
         for op in ops:
             if 0 < op.depth < depth:
                 raise _refuse(_OUTER_ELEMENT)
-        return ops
+        shared = self._sharing[-1] if self._sharing else None
+        # A list operand is read inside a list.eval, which cannot read a struct field.
+        if shared is None or any(
+            op.expr is not None and op.kind in ("list", "map") for op in ops
+        ):
+            return ops
+        return [self._operand(op, shared) for op in ops]
 
     def variable(self, name: str, env: dict[str, Op], depth: int) -> Op:
         if name in env:
@@ -1649,10 +1880,30 @@ class Translator:
                 )
             if body.kind in ("list", "map", "tsattr"):
                 raise _refuse(f"A map() producing {body.kind} values is not translated")
-            failed = collection.expr.list.eval(
-                _per_element(_error(body)).any()
-            ).list.first()
-            values = collection.expr.list.eval(_per_element(body.expr))
+            if (
+                self._height(collection_node) == 0
+                and self._height(body_node) <= _INLINE_HEIGHT
+            ):
+                # Two passes over a column beat one pass building a struct per element.
+                failed = collection.expr.list.eval(
+                    _per_element(_error(body)).any()
+                ).list.first()
+                values = (
+                    pl.when(failed)
+                    .then(None)
+                    .otherwise(collection.expr.list.eval(_per_element(body.expr)))
+                )
+            else:
+                shared = _Shared()
+                read = self._operand(body, shared)
+                assert read.expr is not None
+                pair = pl.struct(
+                    _per_element(read.expr).alias("value"),
+                    _per_element(_error(read)).alias("error"),
+                )
+                named = shared.over(pair, True)
+                pairs = collection.expr.list.eval(pair if named is None else named)
+                values = self._let(collection.expr, pairs, _mapped, depth)
             dtype = body.dtype if body.dtype is not None else pl.Null
             elem = Op(
                 pl.element(),
@@ -1663,7 +1914,7 @@ class Translator:
                 unit=body.unit,
             )
             return Op(
-                pl.when(failed).then(None).otherwise(values),
+                values,
                 "list",
                 pl.List(dtype) if dtype != pl.Null else None,
                 elem=elem,
@@ -1675,15 +1926,13 @@ class Translator:
         elif reduce == "all":
             expr = collection.expr.list.eval(pred.all(ignore_nulls=False)).list.first()
         elif reduce == "exists_one":
-            expr = collection.expr.list.eval(
-                pl.when(pred.is_null().any()).then(None).otherwise(pred.sum() == 1)
-            ).list.first()
+            expr = collection.expr.list.eval(pred).list.eval(_EXACTLY_ONE).list.first()
         else:
-            failed = collection.expr.list.eval(pred.is_null().any()).list.first()
-            kept = collection.expr.list.eval(pl.element().filter(pred))
             assert collection.elem is not None
             return Op(
-                pl.when(failed).then(None).otherwise(kept),
+                self._let(
+                    collection.expr, _verdicts(collection.expr, pred), _kept, depth
+                ),
                 "list",
                 collection.dtype,
                 elem=collection.elem,
@@ -1814,10 +2063,9 @@ class Translator:
         test = keep(element)
         assert test.expr is not None
         pred = _per_element(test.expr)
-        failed = source.expr.list.eval(pred.is_null().any()).list.first()
-        kept = source.expr.list.eval(pl.element().filter(pred))
+        kept = self._let(source.expr, _verdicts(source.expr, pred), _kept, depth)
         return Op(
-            pl.when(failed).then(None).otherwise(kept),
+            kept,
             "list",
             source.dtype,
             elem=source.elem,
