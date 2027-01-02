@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A condition nested in another no longer multiplies its SQL at each level; the rows are unchanged.
+  `exists`, `all`, `exists_one` and `size(filter())` read their list once instead of twice, and a
+  ternary, a division, an `int` modulus and an `in` state a nested operand once instead of once per
+  use. Three nested `exists` went from 3,270 characters reading the innermost list 8 times to 760
+  reading it once; the 0.58.0 corpus went from 339,936 characters to 232,002.
 - `hasIntersection`, `isSubset`, `hasAny`, `hasAll`, `hasOnly` and `hasExactly` are now translated
   between two stored lists, a `list()` of attributes, and one `map()` projection, instead of only
   a stored list against a literal list.

@@ -4,7 +4,8 @@
 """The SQL expression tree the translator builds and the renderer spells for DuckDB."""
 
 import enum
-from dataclasses import dataclass
+from collections.abc import Callable, Container
+from dataclasses import dataclass, fields
 from typing import Any
 
 from cerbos_duckdb.mapping import ValueType
@@ -55,6 +56,10 @@ class SubqueryKind(enum.Enum):
     EXISTS = "exists"
     COUNT = "count"
     SCALAR = "scalar"
+    #: ``select`` OR-ed over the rows in three-valued logic: FALSE over no row.
+    ANY = "any"
+    #: How many rows ``select`` is TRUE on, and NULL where it is NULL on any row.
+    TALLY = "tally"
 
 
 class Expr:
@@ -193,6 +198,52 @@ class Subquery(Expr):
     select: Expr | None = None
 
 
+@dataclass(frozen=True)
+class Let(Expr):
+    """``body``, with each of ``values`` evaluated once.
+
+    ``body`` holds a value itself, the same object, wherever it reads it, and the renderer spells
+    each of those as a reference to the one result. So an expression that reads an operand twice
+    grows by the operand's size once, however deep the operand nests.
+    """
+
+    values: tuple[Expr, ...]
+    body: Expr
+
+
+def repeatable(e: Any, read: Container[int] = ()) -> bool:
+    """Whether spelling ``e`` twice cannot compound: it holds nothing that reads an operand of its
+    own twice. A CASE, a subquery and a ``Let`` may, and DuckDB evaluates nullif's first operand
+    twice. ``read`` holds the identities of values already evaluated once, which cost a name."""
+    if id(e) in read:
+        return True
+    if isinstance(e, (Case, Subquery, Let)):
+        return False
+    if isinstance(e, Call) and e.name == "nullif":
+        return False
+    if isinstance(e, Expr):
+        return all(repeatable(getattr(e, f.name), read) for f in fields(e))
+    if isinstance(e, tuple):
+        return all(repeatable(x, read) for x in e)
+    return True
+
+
+def share(values: Expr | tuple[Expr, ...], body: Expr) -> Expr:
+    """``body``, which reads each of ``values`` more than once, with each evaluated once."""
+    values = values if isinstance(values, tuple) else (values,)
+    kept = tuple(v for v in values if not repeatable(v))
+    return Let(kept, body) if kept else body
+
+
+def within(e: Expr, f: Callable[[Expr], Expr]) -> Expr:
+    """``f`` applied to the expression ``e`` evaluates to, inside whatever ``e`` shares."""
+    return Let(e.values, within(e.body, f)) if isinstance(e, Let) else f(e)
+
+
+def unshared(e: Expr) -> Expr:
+    return unshared(e.body) if isinstance(e, Let) else e
+
+
 def combine(is_and: bool, xs: list[Expr] | tuple[Expr, ...]) -> Expr:
     if not xs:
         return BoolConst(is_and)
@@ -213,3 +264,8 @@ def when(
     cond: Expr, then: Expr, *more: tuple[Expr, Expr], else_: Expr | None = None
 ) -> Case:
     return Case(((cond, then), *more), else_)
+
+
+def ternary(cond: Expr, then: Expr, els: Expr) -> Expr:
+    """``then`` where ``cond`` is TRUE, ``els`` where it is FALSE and NULL where it is NULL."""
+    return share(cond, when(cond, then, (Not(cond), els)))

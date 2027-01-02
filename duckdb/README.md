@@ -92,11 +92,12 @@ MAPPING = {
 ```
 
 `exists`, `all`, `exists_one`, `filter`, `map`, `in`, `size`, `list[k]`, `hasIntersection`,
-`isSubset`, `except`, `intersect` and the Cerbos 0.58 set functions lower to `list_filter` lambdas
-over the `LIST` value, which DuckDB evaluates in place, row by row, with no join. They are exact,
-including CEL's error semantics. A lambda cannot hold a subquery, so a predicate over a list that
-also reads a `Join` falls back to a correlated `unnest(...) WITH ORDINALITY` subquery, which is
-exact too but an order of magnitude slower on a large table.
+`isSubset`, `except`, `intersect` and the Cerbos 0.58 set functions lower to `list_transform` and
+`list_filter` lambdas over the `LIST` value, which DuckDB evaluates in place, row by row, with no
+join. A macro reads its lambda once per element, so one nested in another adds its own size once.
+They are exact, including CEL's error semantics. A lambda cannot hold a subquery, so a predicate
+over a list that also reads a `Join` falls back to a correlated `unnest(...) WITH ORDINALITY`
+subquery, which is exact too but an order of magnitude slower on a large table.
 
 A `NULL` list is not an empty one: CEL errors on it, so every operation over a
 `NULL` list is UNKNOWN and the row is excluded under both polarities, where `[]` is an empty

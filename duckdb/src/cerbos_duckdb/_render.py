@@ -21,6 +21,7 @@ from cerbos_duckdb._expr import (
     Expr,
     InList,
     IsNull,
+    Let,
     Lit,
     Logic,
     Not,
@@ -34,6 +35,7 @@ from cerbos_duckdb._expr import (
     TruthTest,
     UnnestItem,
     and_,
+    repeatable,
 )
 from cerbos_duckdb._values import Instant, on_microsecond_grid
 from cerbos_duckdb.errors import UnsupportedPlanError as Unsupported
@@ -59,7 +61,24 @@ _TRUTH = {Truth.TRUE: "IS TRUE", Truth.FALSE: "IS FALSE", Truth.UNKNOWN: "IS NUL
 _FUNCTIONS = frozenset(
     {"len", "length", "nullif", "regexp_full_match", "translate", "trunc"}
 )
-_CAST_TYPES = frozenset({"VARCHAR", "DOUBLE", "BIGINT", "HUGEINT"})
+_CAST_TYPES = frozenset({"VARCHAR", "DOUBLE", "BIGINT", "HUGEINT", "BOOLEAN"})
+
+# One aggregate over one reading of the predicate decides a subquery that has three outcomes. Each
+# row's verdict becomes a number the aggregate ranks, and the total is read once. A CASE would
+# spell the predicate once per outcome, and DuckDB evaluates the operand of a simple CASE and of
+# nullif once per branch, so a predicate nested in another doubled at every level.
+
+#: TRUE outranks NULL, which outranks FALSE: the greatest verdict is the three-valued OR, and it
+#: indexes the answer. No row leaves no verdict, which is FALSE.
+_ANY_VERDICT = "coalesce(2 * CAST({} AS TINYINT), 1)"
+_ANY = "[FALSE, NULL, TRUE][coalesce({}, 0) + 1]"
+#: TRUE counts one and NULL counts 2^63, so the sum leaves BIGINT exactly where a verdict is NULL.
+_TALLY_VERDICT = "coalesce(CAST({} AS HUGEINT), 9223372036854775808)"
+_TALLY = "TRY_CAST(coalesce({}, 0) AS BIGINT)"
+_FOLDS = {
+    SubqueryKind.ANY: ("max", _ANY_VERDICT, _ANY),
+    SubqueryKind.TALLY: ("sum", _TALLY_VERDICT, _TALLY),
+}
 
 
 def quote(name: str) -> str:
@@ -83,6 +102,8 @@ def _is_text(e: Expr) -> bool:
             and e.select is not None
             and _is_text(e.select)
         )
+    if isinstance(e, Let):
+        return _is_text(e.body)
     return False
 
 
@@ -90,8 +111,18 @@ class Renderer:
     def __init__(self) -> None:
         self.params: list[Any] = []
         self.lambdas: set[str] = set()
+        #: The lambdas whose body reads the element's position, which DuckDB counts only on request.
+        self.positions: set[str] = set()
+        #: How to read each value a ``Let`` being rendered evaluated, by the value's identity.
+        self.shared: dict[int, str] = {}
+        self.names = 0
+        #: How many lambdas enclose the expression being rendered: DuckDB takes no subquery there.
+        self.depth = 0
 
     def render(self, e: Expr) -> str:
+        read = self.shared.get(id(e))
+        if read is not None:
+            return read
         method = _RENDER.get(type(e))
         if method is None:
             raise Unsupported(f"cannot render expression of type {type(e).__name__}")
@@ -100,6 +131,8 @@ class Renderer:
     def col(self, e: Col) -> str:
         if e.qualifier in self.lambdas:
             head = e.qualifier if e.path[0] == "v" else e.qualifier + "_o"
+            if e.path[0] != "v":
+                self.positions.add(e.qualifier)
             col = ".".join(quote(p) for p in (head, *e.path[1:]))
         else:
             col = ".".join(quote(p) for p in (e.qualifier, *e.path))
@@ -182,16 +215,61 @@ class Renderer:
             self.collated(r) if rt else self.render(r),
         )
 
+    def let(self, e: Let) -> str:
+        # A value that only reads values already evaluated is as cheap to spell again.
+        values = [v for v in e.values if not repeatable(v, self.shared)]
+        if not values:
+            return self.render(e.body)
+        self.names += 1
+        name = f"cerbos_let_{self.names}"
+        fields_ = [f"v{i}" for i in range(1, len(values) + 1)]
+        ids = frozenset(id(v) for v in values)
+        if self.depth == 0 and not self.lambda_safe(e.body, ids):
+            # The body holds a subquery, which DuckDB takes in no lambda: a derived table names
+            # the values instead. Its text follows the body's, and so do its parameters.
+            reads = [quote(f"{name}_{f}") for f in fields_]
+            body = self.reading(values, reads, e.body)
+            columns = ", ".join(
+                f"{self.render(v)} AS {r}" for v, r in zip(values, reads)
+            )
+            return f"(SELECT {body} FROM (SELECT {columns}))"
+        # A lambda over a one-element list: its parameter is the value, or a struct of them.
+        if len(values) == 1:
+            bound = self.render(values[0])
+            reads = [quote(name)]
+        else:
+            pairs = ", ".join(
+                f"'{f}': {self.render(v)}" for f, v in zip(fields_, values)
+            )
+            bound = "{" + pairs + "}"
+            reads = [f"{quote(name)}.{quote(f)}" for f in fields_]
+        self.depth += 1
+        body = self.reading(values, reads, e.body)
+        self.depth -= 1
+        return f"(list_transform([{bound}], lambda {quote(name)}: {body})[1])"
+
+    def reading(self, values: list[Expr], reads: list[str], body: Expr) -> str:
+        self.shared.update(zip(map(id, values), reads))
+        out = self.render(body)
+        for v in values:
+            del self.shared[id(v)]
+        return out
+
     def subquery(self, s: Subquery) -> str:
-        if _lambda_form(s):
+        if self.lambda_form(s):
             return self.list_filter(s)
+        assert self.depth == 0
+        fold = _FOLDS.get(s.kind)
         if s.kind == SubqueryKind.EXISTS:
             select = "SELECT 1"
         elif s.kind == SubqueryKind.COUNT:
             select = "SELECT count(*)"
         else:
             assert s.select is not None
-            select = f"SELECT {self.render(s.select)}"
+            select = self.render(s.select)
+            if fold is not None:
+                select = f"{fold[0]}({fold[1].format(select)})"
+            select = f"SELECT {select}"
         items = []
         for item in s.from_:
             if isinstance(item, TableItem):
@@ -203,29 +281,71 @@ class Renderer:
         conds = [self.render(c) for c in (s.correlate, s.where) if c is not None]
         where = f" WHERE {' AND '.join(conds)}" if conds else ""
         body = f"{select} FROM {', '.join(items)}{where}"
+        if fold is not None:
+            return f"({fold[2].format(f'({body})')})"
         return f"(EXISTS ({body}))" if s.kind == SubqueryKind.EXISTS else f"({body})"
+
+    def lambda_(self, alias: str, e: Expr, spell: str = "{}") -> str:
+        """A lambda over the elements of a list, and over their positions where ``e`` reads one."""
+        self.lambdas.add(alias)
+        self.depth += 1
+        body = spell.format(self.render(e))
+        self.depth -= 1
+        self.lambdas.discard(alias)
+        parameters = quote(alias)
+        if alias in self.positions:
+            self.positions.discard(alias)
+            parameters += f", {quote(alias + '_o')}"
+        return f"lambda {parameters}: {body}"
 
     def list_filter(self, s: Subquery) -> str:
         item = s.from_[0]
         assert isinstance(item, UnnestItem)
-        source = self.render(item.source)
-        where = and_(*(c for c in (s.correlate, s.where) if c is not None))
-        if s.correlate is None and s.where is None:
-            kept = source
-        else:
-            self.lambdas.add(item.alias)
-            body = self.render(where)
-            self.lambdas.discard(item.alias)
-            kept = f"list_filter({source}, lambda {quote(item.alias)}, {quote(item.alias + '_o')}: {body})"
+        kept = self.render(item.source)
+        if s.correlate is not None or s.where is not None:
+            where = and_(*(c for c in (s.correlate, s.where) if c is not None))
+            kept = f"list_filter({kept}, {self.lambda_(item.alias, where)})"
         if s.kind == SubqueryKind.EXISTS:
             return f"coalesce(len({kept}) > 0, FALSE)"
         if s.kind == SubqueryKind.COUNT:
             return f"coalesce(len({kept}), 0)"
         assert s.select is not None
-        self.lambdas.add(item.alias)
-        select = self.render(s.select)
-        self.lambdas.discard(item.alias)
-        return f"(list_transform({kept}, lambda {quote(item.alias)}, {quote(item.alias + '_o')}: {select})[1])"
+        fold = _FOLDS.get(s.kind)
+        if fold is None:
+            return f"(list_transform({kept}, {self.lambda_(item.alias, s.select)})[1])"
+        verdicts = (
+            f"list_transform({kept}, {self.lambda_(item.alias, s.select, fold[1])})"
+        )
+        return f"({fold[2].format(f'list_{fold[0]}({verdicts})')})"
+
+    def lambda_form(self, s: Subquery, read: frozenset[int] = frozenset()) -> bool:
+        """A subquery over one list's elements, which DuckDB evaluates in place with a list
+        function instead of a correlated join. DuckDB rejects a subquery inside a lambda, so every
+        subquery in the predicate must take this form too."""
+        return (
+            len(s.from_) == 1
+            and isinstance(s.from_[0], UnnestItem)
+            and self.lambda_safe((s.correlate, s.where, s.select), read)
+        )
+
+    def lambda_safe(self, e: Any, read: frozenset[int]) -> bool:
+        """Whether every subquery under ``e`` takes the lambda form. ``read`` holds the values a
+        ``Let`` on the way down evaluated: what reads one holds no subquery of its own."""
+        if e is None or id(e) in read or id(e) in self.shared:
+            return True
+        if isinstance(e, Subquery):
+            return self.lambda_form(e, read) and self.lambda_safe(
+                e.from_[0].source, read
+            )
+        if isinstance(e, Let):
+            return self.lambda_safe(e.values, read) and self.lambda_safe(
+                e.body, read | {id(v) for v in e.values}
+            )
+        if isinstance(e, Expr):
+            return all(self.lambda_safe(getattr(e, f.name), read) for f in fields(e))
+        if isinstance(e, tuple):
+            return all(self.lambda_safe(v, read) for v in e)
+        return True
 
 
 _RENDER: dict[type, Callable[[Renderer, Any], str]] = {
@@ -249,36 +369,5 @@ _RENDER: dict[type, Callable[[Renderer, Any], str]] = {
     Call: Renderer.call,
     Cast: Renderer.cast,
     Subquery: Renderer.subquery,
+    Let: Renderer.let,
 }
-
-
-def _lambda_form(s: Subquery) -> bool:
-    """A subquery over one list's elements, which DuckDB evaluates in place with ``list_filter``
-    instead of a correlated join. DuckDB rejects a subquery inside a lambda, so every subquery in
-    the predicate must take this form too."""
-    return (
-        len(s.from_) == 1
-        and isinstance(s.from_[0], UnnestItem)
-        and _lambda_safe((s.correlate, s.where, s.select))
-    )
-
-
-def _lambda_safe(e: Any) -> bool:
-    return all(
-        _lambda_form(x) and _lambda_safe(x.from_[0].source) for x in _subqueries(e)
-    )
-
-
-def _subqueries(e: Any) -> list[Subquery]:
-    if e is None:
-        return []
-    if isinstance(e, Subquery):
-        return [e]
-    if isinstance(e, Expr):
-        out: list[Subquery] = []
-        for f in fields(e):
-            out.extend(_subqueries(getattr(e, f.name)))
-        return out
-    if isinstance(e, tuple):
-        return [x for v in e for x in _subqueries(v)]
-    return []

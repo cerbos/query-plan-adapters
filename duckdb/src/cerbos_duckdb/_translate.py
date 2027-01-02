@@ -30,19 +30,17 @@ from cerbos_duckdb._expr import (
     InList,
     IsNull,
     Lit,
-    Logic,
     Not,
     NotDistinct,
     Regex,
-    StrMatch,
     Subquery,
     SubqueryKind,
     TableItem,
-    Truth,
-    TruthTest,
     UnnestItem,
     and_,
     or_,
+    share,
+    ternary,
     when,
 )
 from cerbos_duckdb._plan import Node, expr_node, value_node, variable_node
@@ -60,6 +58,7 @@ from cerbos_duckdb._values import (
     arith_over_conditional,
     as_expr,
     as_float_expr,
+    boolean,
     compare,
     constants_equal,
     descendent_of,
@@ -67,6 +66,7 @@ from cerbos_duckdb._values import (
     float_div,
     fold_arithmetic,
     hierarchy_overlaps,
+    is_boolean,
     is_constant,
     is_float,
     known_non_string,
@@ -290,6 +290,9 @@ class Builder:
         self.null_representation = null_representation
         self._aliases = 0
         self._admitted_floats: set[int] = set()
+        #: The value of a node already translated, for a rewrite that reads the node more than
+        #: once: each reading is then the one expression, which ``share`` evaluates once.
+        self._translated: dict[int, Any] = {}
 
     def new_alias(self) -> str:
         self._aliases += 1
@@ -407,17 +410,10 @@ class Builder:
     def tri_state_exists(
         self, coll: _Coll, alias: str, body: Expr, exists: bool, negated: bool
     ) -> Expr:
+        # all() is exists() under De Morgan, which three-valued logic keeps.
         s = self.scope(coll, alias)
-        witness, witness_result, default = (
-            (Truth.TRUE, True, False) if exists else (Truth.FALSE, False, True)
-        )
-        tri = when(
-            s.exists(TruthTest(body, witness)),
-            BoolConst(witness_result),
-            (s.exists(TruthTest(body, Truth.UNKNOWN)), Lit(None)),
-            else_=BoolConst(default),
-        )
-        return negate(self.require_list(coll, tri), negated)
+        tri = s.any(boolean(negate(body, not exists)))
+        return negate(self.require_list(coll, negate(tri, not exists)), negated)
 
     # -- predicates ----------------------------------------------------------------------------
 
@@ -472,7 +468,7 @@ class Builder:
         cond = self.predicate(n.operands[0], m, False)
         then = self.predicate(n.operands[1], m, negated)
         els = self.predicate(n.operands[2], m, negated)
-        return when(cond, then, (Not(cond), els))
+        return ternary(cond, then, els)
 
     def binary_predicate(self, n: Node, m: _Mapper, negated: bool) -> Expr:
         if len(n.operands) != 2:
@@ -556,11 +552,18 @@ class Builder:
     def _in(self, left: Node, right: Node, m: _Mapper, negated: bool) -> Expr:
         parts = self._concatenated_haystack(m, right)
         if parts is not None:
-            out = self.predicate(
-                expr_node("or", *(expr_node("in", left, p) for p in parts)),
-                m,
-                negated,
-            )
+            in_any = expr_node("or", *(expr_node("in", left, p) for p in parts))
+            if left.is_expr:
+                needle = self.value(left, m)
+                self._translated[id(left)] = needle
+                try:
+                    out = self.predicate(in_any, m, negated)
+                finally:
+                    del self._translated[id(left)]
+                if isinstance(needle, Expr):
+                    out = share(needle, out)
+            else:
+                out = self.predicate(in_any, m, negated)
             for part in parts:
                 if not part.is_value:
                     out = self.require_list(self.relation_for(m, part), out)
@@ -609,9 +612,10 @@ class Builder:
         body = _element_matches(element, needle_value, null_safe)
         result = self.tri_state_exists(coll, alias, body, True, negated)
         if isinstance(needle_value, Expr) and omitted:
-            return when(IsNull(needle_value, True), result)
+            return share(needle_value, when(IsNull(needle_value, True), result))
         if not needle.is_variable and not is_constant(needle_value):
-            return when(IsNull(as_expr(needle_value), True), result)
+            read = as_expr(needle_value)
+            return share(read, when(IsNull(read, True), result))
         return result
 
     def collection_macro(self, n: Node, m: _Mapper, negated: bool) -> Expr:
@@ -640,14 +644,8 @@ class Builder:
         if n.operator == "all":
             return self.tri_state_exists(coll, alias, body_expr, False, negated)
         if n.operator == "exists_one":
-            s = self.scope(coll, alias)
-            count = s.count(TruthTest(body_expr, Truth.TRUE))
-            tri = when(
-                s.exists(TruthTest(body_expr, Truth.UNKNOWN)),
-                Lit(None),
-                (Cmp(CmpOp.EQ, count, Lit(1.0)), BoolConst(True)),
-                else_=BoolConst(False),
-            )
+            count = self.scope(coll, alias).tally(boolean(body_expr))
+            tri = Cmp(CmpOp.EQ, count, Lit(1.0))
             return negate(self.require_list(coll, tri), negated)
         raise Unsupported(
             f"'{n.operator}' produces a collection rather than a boolean; it only translates inside "
@@ -734,13 +732,7 @@ class Builder:
                 raise Unsupported(
                     "hasIntersection() over filter() is not supported; project with map() instead"
                 )
-            member = membership(ov.body, values)
-            tri = when(
-                ov.exists(IsNull(ov.body)),
-                Lit(None),
-                (ov.exists(TruthTest(member, Truth.TRUE)), BoolConst(True)),
-                else_=BoolConst(False),
-            )
+            tri = ov.some(ov.body, membership(ov.body, values))
             return negate(self.require_list(ov.coll, tri), negated)
         return negate(membership(ov, values), negated)
 
@@ -807,24 +799,14 @@ class Builder:
                 "or boolean needle"
             )
         if d.is_map:
-            match = compare(CmpOp.EQ, d.body, needle)
-            unknown: Expr = IsNull(d.body)
-            witness: Expr = TruthTest(match, Truth.TRUE)
+            witness = compare(CmpOp.EQ, d.body, needle)
         else:
             if d.element is None:
                 raise Unsupported(
                     "membership in a filter() result requires the list's element to be mapped"
                 )
-            match = compare(CmpOp.EQ, d.element, needle)
-            unknown = TruthTest(d.body, Truth.UNKNOWN)
-            witness = and_(TruthTest(d.body, Truth.TRUE), TruthTest(match, Truth.TRUE))
-        tri = when(
-            d.exists(unknown),
-            Lit(None),
-            (d.exists(witness), BoolConst(True)),
-            else_=BoolConst(False),
-        )
-        return self.require_list(d.coll, tri)
+            witness = and_(d.body, compare(CmpOp.EQ, d.element, needle))
+        return self.require_list(d.coll, d.some(d.body, witness))
 
     def presence(self, n: Node, m: _Mapper, negated: bool) -> Expr:
         if len(n.operands) != 1 or not n.operands[0].is_variable:
@@ -911,6 +893,8 @@ class Builder:
         self._admitted_floats.update(id(o) for o in floats)
 
     def value(self, n: Node, m: _Mapper) -> Any:
+        if id(n) in self._translated:
+            return self._translated[id(n)]
         if n.is_value:
             return n.value
         if n.is_variable:
@@ -1002,7 +986,7 @@ class Builder:
             els, (IEEEConst, CondValue)
         ):
             return CondValue(cond, then, els)
-        return when(cond, as_expr(then), (Not(cond), as_expr(els)))
+        return ternary(cond, as_expr(then), as_expr(els))
 
     def index(self, n: Node, m: _Mapper) -> Any:
         if len(n.operands) != 2:
@@ -1085,14 +1069,7 @@ class Builder:
                 raise Unsupported(
                     "size() over map() is not supported; project with filter() instead"
                 )
-            return self.require_list(
-                v.coll,
-                when(
-                    v.exists(TruthTest(v.body, Truth.UNKNOWN)),
-                    Lit(None),
-                    else_=v.count(TruthTest(v.body, Truth.TRUE)),
-                ),
-            )
+            return self.require_list(v.coll, v.tally(boolean(v.body)))
         if isinstance(v, str):
             return float(len(v))
         if isinstance(v, list):
@@ -1389,13 +1366,8 @@ class Builder:
                 )
             alias = self.new_alias()
             member = membership(_element_col(alias, coll.of.element), right.value)
-            s = self.scope(coll, alias)
-            count = when(
-                s.exists(TruthTest(member, Truth.UNKNOWN)),
-                Lit(None),
-                else_=s.count(TruthTest(member, Truth.FALSE)),
-            )
-            return self.require_list(coll, count)
+            kept = self.scope(coll, alias).tally(negate(member, True))
+            return self.require_list(coll, kept)
         lv = self.value(left, m)
         if not isinstance(lv, list):
             raise Unsupported(
@@ -1455,12 +1427,7 @@ class Builder:
 
         alias = self.new_alias()
         member_expr = membership(_element_col(alias, coll.of.element), members)
-        s = self.scope(coll, alias)
-        stored_walk = when(
-            s.exists(TruthTest(member_expr, Truth.UNKNOWN)),
-            Lit(None),
-            else_=s.count(TruthTest(member_expr, Truth.TRUE)),
-        )
+        stored_walk = self.scope(coll, alias).tally(member_expr)
         size = Call("len", (coll.source,))
         op = CmpOp.LE if stored is left else CmpOp.LT
         walk_stored = Cmp(op, size, Lit(float(len(members))))
@@ -2011,17 +1978,17 @@ def _int_arith(op: ArithOp, lv: Any, rv: Any) -> Any:
     le, re_ = (Cast(_int_expr(v), "HUGEINT") for v in (lv, rv))
     if not divides:
         return Cast(Arith(op, le, re_), "BIGINT", True)
-    if not is_float(rv):
-        re_ = Call("nullif", (re_, Lit(0)))
+    # DuckDB evaluates nullif's first operand twice, so a divisor is read through one evaluation.
+    divisor = re_ if is_float(rv) else Call("nullif", (re_, Lit(0)))
     if op == ArithOp.DIV:
-        return Cast(Arith(ArithOp.INT_DIV, le, re_), "BIGINT", True)
-    out: Expr = Arith(op, le, re_)
+        return Cast(Arith(ArithOp.INT_DIV, le, share(re_, divisor)), "BIGINT", True)
+    out: Expr = Arith(op, le, divisor)
     if not is_float(rv) or rv == -1:
         # CEL raises on the one modulus whose quotient overflows.
         overflows = and_(
             Cmp(CmpOp.EQ, le, Lit(_INT64_MIN)), Cmp(CmpOp.EQ, re_, Lit(-1))
         )
-        out = when(Not(overflows), out)
+        out = share((le, re_), when(Not(overflows), out))
     return Cast(out, "BIGINT", True)
 
 
@@ -2059,48 +2026,10 @@ def _cast_value(v: Any) -> Any:
     e = as_expr(v)
     if not is_float(v) and scalar_kind(v) == "number":
         return NumberText(e)
-    if _bool_operand(e):
-        e = when(IsNull(e), Lit(None), (e, Lit("true")), else_=Lit("false"))
+    if is_boolean(e):
+        spelled = when(IsNull(e), Lit(None), (e, Lit("true")), else_=Lit("false"))
+        e = share(e, spelled)
     return Cast(e, "VARCHAR")
-
-
-def _bool_operand(e: Expr) -> bool:
-    if isinstance(e, Col):
-        return e.type == ValueType.BOOL
-    if isinstance(e, Subquery):
-        if e.kind == SubqueryKind.EXISTS:
-            return True
-        return (
-            e.kind == SubqueryKind.SCALAR
-            and isinstance(e.select, Col)
-            and e.select.type == ValueType.BOOL
-        )
-    if isinstance(e, Case):
-        arms = [then for _, then in e.whens] + (
-            [e.else_] if e.else_ is not None else []
-        )
-        return all(_bool_arm(a) for a in arms)
-    return isinstance(
-        e,
-        (
-            Cmp,
-            Logic,
-            Not,
-            IsNull,
-            TruthTest,
-            StrMatch,
-            Regex,
-            NotDistinct,
-            InList,
-            BoolConst,
-        ),
-    )
-
-
-def _bool_arm(e: Expr) -> bool:
-    if isinstance(e, Lit):
-        return isinstance(e.v, bool)
-    return _bool_operand(e)
 
 
 # -- null operands -----------------------------------------------------------------------------
