@@ -4,6 +4,10 @@
 
 ### Changed
 
+- Through the jpa core, a collection macro or ternary nested in another is rendered once: a
+  depth-`d` chain of macros over relations emits `d` correlated subqueries where it emitted
+  `2^d − 1`. The rows are unchanged.
+
 - Through the jpa core, on MySQL `==` and `in` against string constants put `utf8mb4_0900_bin` on
   the constant instead of the column, so an index on the column serves them.
 

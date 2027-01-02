@@ -11,6 +11,7 @@ import dev.cerbos.api.v1.engine.Engine.PlanResourcesFilter.Expression.Operand;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Subquery;
 
 import com.google.protobuf.Value;
 
@@ -43,8 +44,8 @@ final class CollectionTranslator {
 
     /**
      * Translates a macro over a relation as a tri-state predicate scoring each element, because a plain
-     * EXISTS turns an erroring body into FALSE. Nesting multiplies subqueries, bounded by
-     * {@link JpaQueryPlanAdapter.Options#withMaxMacroDepth}.
+     * EXISTS turns an erroring body into FALSE. Each level adds one subquery; the depth is
+     * bounded by {@link JpaQueryPlanAdapter.Options#withMaxMacroDepth}.
      */
     Predicate handleCollectionOperator(String op, List<Operand> operands, Scope scope) {
         if (operands.size() != 2) {
@@ -109,20 +110,26 @@ final class CollectionTranslator {
         }
 
         return walker.enterMacro(op, () -> switch (op) {
-            case "exists" ->
-                    cb.equal(subqueries.requireLeadingHops(scope, ref,
-                            subqueries.macroScoreSubquery(scope, ref, bodyBuilder, 2, 0),
-                            Integer.class), 2);
-            case "all" ->
-                    cb.equal(subqueries.requireLeadingHops(scope, ref,
-                            subqueries.macroScoreSubquery(scope, ref, bodyBuilder, 0, 2),
-                            Integer.class), 0);
-            case "exists_one" ->
-                    cb.equal(subqueries.requireLeadingHops(scope, ref,
-                            subqueries.strictMatchCountSubquery(scope, ref, bodyBuilder),
-                            Long.class), 1L);
+            case "exists" -> macroScore(scope, ref,
+                    subqueries.macroScoreSubquery(scope, ref, bodyBuilder, 2, 0), 2);
+            case "all" -> macroScore(scope, ref,
+                    subqueries.macroScoreSubquery(scope, ref, bodyBuilder, 0, 2), 0);
+            case "exists_one" -> tri.compare("eq", subqueries.requireLeadingHops(scope, ref,
+                    subqueries.strictMatchCountSubquery(scope, ref, bodyBuilder), Long.class), 1L);
             default -> throw Refusals.internal("Unsupported collection operator: " + op);
         });
+    }
+
+    /**
+     * {@code score = holds}, where the subquery's score is {@code holds} when the macro is
+     * TRUE, {@code 2 - holds} when it is FALSE and NULL when it is UNKNOWN.
+     */
+    private Predicate macroScore(Scope scope, Scope.ResolvedRelation ref, Subquery<Integer> sub,
+                                 int holds) {
+        Expression<Integer> score = subqueries.requireLeadingHops(scope, ref, sub, Integer.class);
+        Expression<Integer> determined = cb.coalesce(score, TriPredicate.UNKNOWN);
+        return tri.scored(cb.equal(score, holds), () -> holds == TriPredicate.TRUE
+                ? determined : cb.diff(TriPredicate.TRUE, determined));
     }
 
     /**
@@ -143,10 +150,11 @@ final class CollectionTranslator {
         Predicate matches = walker.traverse(body, element);
         subqueries.restrict(cs, "all".equals(op) ? tri.not(matches) : matches);
         if (counted) {
-            return cb.equal(cs.sub(), 1L);
+            return tri.neverUnknown(cb.equal(cs.sub(), 1L));
         }
         cs.sub().select((Expression) cb.literal(1));
-        return "all".equals(op) ? cb.not(cb.exists(cs.sub())) : cb.exists(cs.sub());
+        return tri.neverUnknown(
+                "all".equals(op) ? cb.not(cb.exists(cs.sub())) : cb.exists(cs.sub()));
     }
 
     /** Folds a macro over a literal list into {@code or}/{@code and}; {@code exists_one} is the strict count equal to 1. */
@@ -168,7 +176,8 @@ final class CollectionTranslator {
                 "lambda variable must be a variable operand");
 
         if ("exists_one".equals(op)) {
-            return cb.equal(literalStrictCount(cb, walker, collectionValue, lambda, scope), 1L);
+            return tri.compare("eq",
+                    literalStrictCount(cb, tri, walker, collectionValue, lambda, scope), 1L);
         }
         List<Value> elements = collectionValue.getListValue().getValuesList();
         if (elements.isEmpty()) {
@@ -299,7 +308,6 @@ final class CollectionTranslator {
                     + " (AttributeMapping.Relation#withPositionField): a JPA collection has no"
                     + " order a plan can name otherwise");
         }
-        TriPredicate tri = new TriPredicate(cb);
         Value position = index.getOperands(1).getValue();
         double at = position.getKindCase() == Value.KindCase.NUMBER_VALUE
                 ? position.getNumberValue() : -1;
@@ -320,7 +328,8 @@ final class CollectionTranslator {
                 walker.traverse(body, Scope.lambda(tailJoin, sub, ref.tail(),
                         POSITIONAL_ELEMENT, rebased)));
         return walker.enterMacro(op, () -> tri.baseUnlessUnknown(
-                cb.equal(subqueries.macroScoreSubquery(scope, ref, bodyBuilder, 2, 0), 2),
+                macroScore(scope, ref,
+                        subqueries.macroScoreSubquery(scope, ref, bodyBuilder, 2, 0), 2),
                 () -> tri.not(subqueries.existsSubquery(scope, ref, (sub, tailJoin, rebased) ->
                         cb.equal(tailJoin.get(positionField), atIndex)))));
     }
@@ -343,22 +352,17 @@ final class CollectionTranslator {
     }
 
     /** The count of literal-list elements whose body holds, or NULL when any body is UNKNOWN. */
-    static Expression<Long> literalStrictCount(CriteriaBuilder cb, PlanWalker walker,
-                                               Value list, ParsedLambda lambda, Scope scope) {
+    static Expression<Long> literalStrictCount(CriteriaBuilder cb, TriPredicate tri,
+                                               PlanWalker walker, Value list,
+                                               ParsedLambda lambda, Scope scope) {
         if (list.getKindCase() != Value.KindCase.LIST_VALUE) {
             // CEL cannot iterate a scalar, so the planner cannot emit this.
             throw Refusals.malformed("a macro over a literal collection requires a list value");
         }
-        TriPredicate tri = new TriPredicate(cb);
         Expression<Long> count = cb.literal(0L);
         for (Value element : list.getListValue().getValuesList()) {
             Operand body = substituteLambdaVariable(lambda.body(), lambda.varName(), element);
-            // Built twice: a predicate node must not be used in both polarities.
-            Expression<Long> matched = cb.<Long>selectCase()
-                    .when(walker.traverse(body, scope), 1L)
-                    .when(tri.not(walker.traverse(body, scope)), 0L)
-                    .otherwise(cb.nullLiteral(Long.class));
-            count = cb.sum(count, matched);
+            count = cb.sum(count, tri.matchCount(() -> walker.traverse(body, scope)));
         }
         return count;
     }

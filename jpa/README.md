@@ -240,7 +240,7 @@ QueryPlanFilter allowed = JpaQueryPlanAdapter.toFilter(plan, options);
 | mapping | — (required) | [Field mapping](#field-mapping) |
 | `withOperatorOverrides` | none | [Operator overrides](#operator-overrides) |
 | `withNullAttributeRepresentation` | `OMITTED` | [NULL attribute representation](#null-attribute-representation) |
-| `withMaxMacroDepth` | 5 | [Nested collection macros](#nested-collection-macros-multiply-correlated-subqueries--depth-is-bounded) |
+| `withMaxMacroDepth` | 5 | [Nested collection macros](#nested-collection-macros-add-one-subquery-per-level--depth-is-bounded) |
 
 Collections are copied on construction and each `with…` returns a new instance, so build an
 `Options` once and share it across threads.
@@ -652,19 +652,17 @@ case (missing → deny, explicit `null` → deny, present → allow). `has(R.att
 produces the same plan, so it is a safe drop-in edit. The planner cannot make this rewrite for you:
 `has()` is true for an attribute explicitly set to `null`, where `!= null` is false.
 
-### Nested collection macros multiply correlated subqueries — depth is bounded
+### Nested collection macros add one subquery per level — depth is bounded
 
-Each macro (`exists`/`exists_one`/`all`/`filter`/`size(filter(...))`) is one correlated subquery, but
-its body is translated once per polarity, so a depth-`d` `exists` chain emits `2^d − 1` subqueries
-(`3^d` for `exists_one` / `size(filter(...))`). Measured on H2 (`MacroNestingBenchmarkTest`, ~3 000
-rows):
+Each macro (`exists`/`exists_one`/`all`/`filter`/`size(filter(...))`) over a relation is one
+correlated subquery, and a macro nested in its body is rendered once: the enclosing macro reads the
+nested one's three states from a single score, and so do `&&`, `||`, `!` and a ternary's condition
+around it. A depth-`d` chain emits `d` subqueries, where it emitted `2^d − 1` before;
+`MacroNestingBenchmarkTest` asserts that bound for depths 1 to 4 on H2 and prints the translation
+and execution times.
 
-| depth | correlated subqueries | translate | execute |
-|-------|-----------------------|-----------|---------|
-| 1     | 1                     | ~0.2 ms   | ~1.7 ms |
-| 2     | 3                     | ~0.3 ms   | ~2.2 ms |
-| 3     | 7                     | ~0.6 ms   | ~2.8 ms |
-| 4     | 15                    | ~1.3 ms   | ~5.9 ms |
+A macro over a literal list is folded: its body is repeated once per element, so nested folds
+multiply.
 
 Depth is capped at **5** by default; deeper plans throw `UnsupportedPlanShapeException`. Literal-list
 folds count as levels too. The cap counts macro nesting, not expression size. To raise it:

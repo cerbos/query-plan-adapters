@@ -4,6 +4,12 @@
 
 ### Changed
 
+- A collection macro or ternary nested in another is rendered once, not once per reading: a
+  depth-`d` chain of `exists`, `all`, `exists_one` or `size(filter(...))` over relations emits `d`
+  correlated subqueries where it emitted `2^d − 1` (`3^d` for the counting forms), and a ternary
+  nested in a ternary's condition no longer quadruples it. The rows are unchanged. The refusal
+  for a plan past `withMaxMacroDepth` words its reason differently.
+
 - On MySQL, `==` and `in` against string constants put `utf8mb4_0900_bin` on the constant instead
   of the column, so an index on the column serves them. The column side made MySQL read every row.
 

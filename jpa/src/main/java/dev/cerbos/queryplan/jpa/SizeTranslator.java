@@ -302,7 +302,7 @@ final class SizeTranslator {
             if (!ref.isChained()) {
                 return tri.constant(threshold.decided());
             }
-            return cb.equal(
+            return tri.compare("eq",
                     subqueries.requireLeadingHops(scope, ref, cb.literal(1L), Long.class),
                     threshold.decided() ? 1L : 0L);
         }
@@ -324,7 +324,7 @@ final class SizeTranslator {
         }
         // A correlated COUNT, joined through every hop, so it counts the flattened tail
         // elements.
-        return LeafTranslator.compare(cb, op,
+        return tri.compare(op,
                 subqueries.requireLeadingHops(scope, ref,
                         subqueries.countSubquery(scope, ref).sub(), Long.class),
                 n);
@@ -351,9 +351,9 @@ final class SizeTranslator {
                 Expression<Long> poison = subqueries.requireLeadingHops(scope, ref,
                         subqueries.undeterminedPoisonSubquery(scope, ref, bodyBuilder),
                         Long.class);
-                return threshold.decided() ? cb.equal(poison, 0L) : cb.notEqual(poison, 0L);
+                return tri.compare(threshold.decided() ? "eq" : "ne", poison, 0L);
             }
-            return LeafTranslator.compare(cb, threshold.op(),
+            return tri.compare(threshold.op(),
                     subqueries.strictMatchCountSubquery(scope, ref, bodyBuilder),
                     threshold.value());
         });
@@ -368,12 +368,11 @@ final class SizeTranslator {
     private Predicate literalMatchCount(SizeArgument arg, Threshold threshold, Scope scope) {
         return walker.enterMacro("size(filter(...))", () -> {
             Expression<Long> count = CollectionTranslator.literalStrictCount(
-                    cb, walker, arg.literal(), arg.filter(), scope);
+                    cb, tri, walker, arg.literal(), arg.filter(), scope);
             if (threshold.decided() != null) {
-                Expression<Long> poison = cb.prod(count, 0L);
-                return threshold.decided() ? cb.equal(poison, 0L) : cb.notEqual(poison, 0L);
+                return tri.compare(threshold.decided() ? "eq" : "ne", cb.prod(count, 0L), 0L);
             }
-            return LeafTranslator.compare(cb, threshold.op(), count, threshold.value());
+            return tri.compare(threshold.op(), count, threshold.value());
         });
     }
 }

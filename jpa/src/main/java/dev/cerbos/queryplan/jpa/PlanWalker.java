@@ -62,7 +62,8 @@ final class PlanWalker {
 
     /**
      * Runs {@code body} one macro level deeper, throwing when the depth exceeds the configured
-     * maximum. Each level multiplies translation work and subqueries.
+     * maximum. A relation macro adds one subquery per level; a fold over a literal list
+     * repeats its body once per element, so nested folds multiply.
      */
     Predicate enterMacro(String op, Supplier<Predicate> body) {
         macroDepth++;
@@ -71,10 +72,9 @@ final class PlanWalker {
                 throw Refusals.unsupported(
                         "Collection-macro nesting depth " + macroDepth + " exceeds the maximum of "
                         + maxMacroDepth + " (reached via operator '" + op + "'). "
-                        + "Nested relation macros and literal folds "
-                        + "multiply translation work and correlated subqueries, so deeply "
-                        + "nested macros degrade query latency "
-                        + "sharply. If the policy shape is intentional, raise the limit with "
+                        + "A fold over a literal list repeats its body once per element, so "
+                        + "nested folds multiply the filter's size. If the policy shape is "
+                        + "intentional, raise the limit with "
                         + "Options.withMaxMacroDepth.");
             }
             return body.get();
@@ -97,6 +97,10 @@ final class PlanWalker {
         };
     }
 
+    private List<Supplier<Predicate>> each(List<Operand> operands, Scope scope) {
+        return operands.stream().<Supplier<Predicate>>map(o -> () -> traverse(o, scope)).toList();
+    }
+
     private Predicate handleBareVariable(String variable, Scope scope) {
         Path<?> path = scope.path(variable);
         Class<?> type = path.getJavaType();
@@ -112,10 +116,8 @@ final class PlanWalker {
         List<Operand> operands = expression.getOperandsList();
 
         return switch (op) {
-            case "and" -> cb.and(operands.stream()
-                    .map(o -> traverse(o, scope)).toArray(Predicate[]::new));
-            case "or" -> cb.or(operands.stream()
-                    .map(o -> traverse(o, scope)).toArray(Predicate[]::new));
+            case "and" -> tri.and(each(operands, scope));
+            case "or" -> tri.or(each(operands, scope));
             case "not" -> tri.not(traverse(only(op, operands), scope));
             case "exists", "exists_one", "all" ->
                     collections.handleCollectionOperator(op, operands, scope);

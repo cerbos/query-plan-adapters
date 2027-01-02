@@ -135,22 +135,21 @@ final class ObjectAttributeTranslator {
         }
         boolean exists = "exists".equals(op);
         return walker.enterMacro(op, () -> guarded(scope, variable, () -> {
-            List<Predicate> terms = new ArrayList<>();
+            List<Supplier<Predicate>> terms = new ArrayList<>();
             for (String key : keys) {
-                Operand rewritten = LambdaSubstitution.substitute(body, keyVar,
+                Operand substituted = LambdaSubstitution.substitute(body, keyVar,
                         suffix -> keyConstant(variable, suffix, key));
-                if (valueVar != null) {
-                    String child = variable + "." + key;
-                    rewritten = LambdaSubstitution.substitute(rewritten, valueVar,
-                            suffix -> Operand.newBuilder().setVariable(child + suffix).build());
-                }
-                Predicate term = walker.traverse(rewritten, scope);
+                String child = variable + "." + key;
+                Operand rewritten = valueVar == null ? substituted
+                        : LambdaSubstitution.substitute(substituted, valueVar,
+                                suffix -> Operand.newBuilder().setVariable(child + suffix).build());
+                Supplier<Predicate> term = () -> walker.traverse(rewritten, scope);
                 terms.add(exists
-                        ? cb.and(keyPresent(scope, variable, key), term)
-                        : cb.or(tri.not(keyPresent(scope, variable, key)), term));
+                        ? () -> tri.and(List.of(() -> keyPresent(scope, variable, key), term))
+                        : () -> tri.or(List.of(
+                                () -> tri.not(keyPresent(scope, variable, key)), term)));
             }
-            return exists ? cb.or(terms.toArray(Predicate[]::new))
-                    : cb.and(terms.toArray(Predicate[]::new));
+            return exists ? tri.or(terms) : tri.and(terms);
         }));
     }
 
@@ -164,8 +163,9 @@ final class ObjectAttributeTranslator {
 
     /** {@code (present AND body) OR (NOT present AND UNKNOWN)}, each predicate built fresh. */
     private Predicate guarded(Scope scope, String variable, Supplier<Predicate> body) {
-        return cb.or(cb.and(present(scope, variable), body.get()),
-                cb.and(tri.not(present(scope, variable)), tri.unknown()));
+        return tri.or(List.of(
+                () -> tri.and(List.of(() -> present(scope, variable), body)),
+                () -> cb.and(tri.not(present(scope, variable)), tri.unknown())));
     }
 
     private Predicate keyPresent(Scope scope, String variable, String key) {

@@ -45,7 +45,8 @@ public final class JpaQueryPlanAdapter {
 
     /**
      * Default collection-macro nesting bound ({@code exists}, {@code all}, {@code filter} and so
-     * on). Each level multiplies the correlated subqueries; deeper plans throw
+     * on). A macro over a relation adds one correlated subquery per level, and a fold over a
+     * literal list repeats its body once per element; deeper plans throw
      * {@link UnsupportedPlanShapeException}. Change it with {@link Options#withMaxMacroDepth(int)}.
      */
     public static final int DEFAULT_MAX_MACRO_DEPTH = 5;
