@@ -327,10 +327,42 @@ const FILTER_OPERATORS = {
 const buildFilter = (
   expression: PlanExpressionOperand,
   ctx: TranslateContext,
-): MongooseFilter =>
-  isExpression(expression) && LOGIC_FALLBACK_OPERATORS.has(expression.operator)
-    ? withLogicFallback(expression, ctx, true, () => buildFilterDirect(expression, ctx))
-    : buildFilterDirect(expression, ctx);
+): MongooseFilter => {
+  if (!isExpression(expression) || !LOGIC_FALLBACK_OPERATORS.has(expression.operator)) {
+    return buildFilterDirect(expression, ctx);
+  }
+
+  // Unrolled, a literal-list macro writes its body once per element, so one nested in another is
+  // written once per pair, and so on per level. The three-valued evaluation ranges over each list
+  // instead and writes every body once, so it is tried first where it can stand.
+  if (QUANTIFIERS.has(expression.operator) && nestsLiteralMacros(expression) && logicCanStand(expression, ctx)) {
+    try {
+      return { $expr: { $eq: [truth(expression, ctx.mapper), true] } };
+    } catch (refusal) {
+      if (!(refusal instanceof UnsupportedQueryPlanError)) throw refusal;
+    }
+  }
+
+  return withLogicFallback(expression, ctx, true, () => buildFilterDirect(expression, ctx));
+};
+
+const QUANTIFIERS = new Set(["exists", "all", "exists_one"]);
+
+const isLiteralMacro = (operand: PlanExpression): boolean => {
+  const [collection] = operand.operands;
+
+  return QUANTIFIERS.has(operand.operator) && operand.operands.length === 2 && collection !== undefined && isValue(collection);
+};
+
+const holdsLiteralMacro = (operand: PlanExpressionOperand): boolean =>
+  isExpression(operand) && (isLiteralMacro(operand) || operand.operands.some(holdsLiteralMacro));
+
+/** Whether a macro over a literal list holds, in its body, another macro over a literal list. */
+const nestsLiteralMacros = (operand: PlanExpressionOperand): boolean =>
+  isExpression(operand) &&
+  (isLiteralMacro(operand)
+    ? operand.operands.slice(1).some(holdsLiteralMacro)
+    : operand.operands.some(nestsLiteralMacros));
 
 const buildFilterDirect = (
   expression: PlanExpressionOperand,
@@ -405,9 +437,7 @@ const withLogicFallback = (
     if (
       !(refusal instanceof UnsupportedQueryPlanError) ||
       refusal instanceof FinalUnsupportedQueryPlanError ||
-      ctx.scope.kind === "collection" ||
-      ctx.withinNegation ||
-      (ctx.nullRepresentation === "omitted" && holdsNullLiteral(condition))
+      !logicCanStand(condition, ctx)
     ) {
       throw refusal;
     }
@@ -420,6 +450,16 @@ const withLogicFallback = (
     }
   }
 };
+
+/**
+ * Whether `{$expr: truth(condition)}` can stand where `condition` does: MongoDB accepts `$expr`
+ * only at the top level, a `$nor` around it would match the documents it is an error on, and it
+ * reads a null literal as the explicit convention does.
+ */
+const logicCanStand = (condition: PlanExpressionOperand, ctx: TranslateContext): boolean =>
+  ctx.scope.kind !== "collection" &&
+  !ctx.withinNegation &&
+  !(ctx.nullRepresentation === "omitted" && holdsNullLiteral(condition));
 
 const holdsNullLiteral = (operand: PlanExpressionOperand): boolean =>
   isValue(operand)

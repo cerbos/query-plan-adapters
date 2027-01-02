@@ -521,16 +521,23 @@ const logicGuard = (expression: PlanExpression, mapper: ScopedMapper): MongooseF
 
   if (!operands.every(({ guards }) => guards.every(isExprGuard))) return undefined;
 
-  const holds = (guards: MongooseFilter[], check: MongoValue) => ({
-    $and: [...guards.map((guard) => guard["$expr"]), check],
-  });
+  // Each operand's value where its guards hold and null where it raises, read once: an operand
+  // written out per test would double a nested `&&` or `||` at every level.
+  const values = operands.map(({ guards, value }) =>
+    guards.length === 0 ? value : { $cond: [{ $and: guards.map((guard) => guard["$expr"]) }, value, null] },
+  );
 
   return {
     $expr: {
-      $or: [
-        ...operands.map(({ guards, value }) => holds(guards, { $eq: [value, decisive] })),
-        { $and: operands.map(({ guards, value }) => holds(guards, { $eq: [{ $type: value }, "bool"] })) },
-      ],
+      $let: {
+        vars: { cerbos_operands: values },
+        in: {
+          $or: [
+            { $in: [decisive, "$$cerbos_operands"] },
+            { $allElementsTrue: [{ $map: { input: "$$cerbos_operands", in: { $eq: [{ $type: "$$this" }, "bool"] } } }] },
+          ],
+        },
+      },
     },
   };
 };

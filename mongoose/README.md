@@ -193,6 +193,10 @@ holds and every other's does not", each body negated with its own guards, so dup
 and an element the body cannot evaluate denies the document. `filter`, `map` and `except` over a
 literal list throw, as does a `t.path` the element does not carry.
 
+A macro over a literal list whose body holds another one is not substituted, which would write the
+inner body once per pair of elements: at the top level it is evaluated inside `$expr`, which ranges
+over each list and writes every body once.
+
 ### Mapper functions
 
 ```ts

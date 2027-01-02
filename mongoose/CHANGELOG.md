@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Performance: the filter no longer multiplies in size with each level of nesting. A `filter()` or `map()` over the result of another (`R.attr.xs.filter(x, x > 0).filter(y, y < 9)`) or inside another's body, a `&&` or `||` nested in one that is compared as a value (`(R.attr.a || (R.attr.b && R.attr.c)) == R.attr.flag`), and a macro over a literal list of more than 10 elements nested in another were each written out two to eleven times per level: four chained `filter()` calls gave a 513 KB filter, now 19 KB. The documents returned are unchanged.
+
 - Shapes that threw `UnsupportedQueryPlanError` now translate: `hasAll`, `hasAny`, `hasOnly` and `hasExactly` between two lists of the document (`R.attr.tagNames.hasAll(R.attr.labels)`); the deprecated `has_intersection` spelling; a `dyn()` wrapper, read as its operand; `matches` with a word boundary (`\b`, `\B`), a leading `(?s)`, or a quantified anchor (`^*`); and `hasIntersection` with a constant that is not a list, or `filter()`/`map()` over a constant list where CEL needs a boolean, which are CEL errors and match nothing under either polarity.
 
 - Fixed an over-grant: `hasIntersection` between a scalar field of an embedded to-one subdocument and a list (`hasIntersection(R.attr.parent.aString, ["one"])`) returned the documents whose field is in the list, where CEL has no such overload and the PDP denies them. It now matches nothing under either polarity.
