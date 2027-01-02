@@ -1,7 +1,7 @@
 # Copyright 2021-2026 Zenauth Ltd.
 # SPDX-License-Identifier: Apache-2.0
 
-"""``IS NULL`` and ``IS NOT NULL`` over an expression of any shape.
+"""``IS NULL``, ``IS NOT NULL``, ``IS TRUE`` and ``IS FALSE`` over an expression of any shape.
 
 SQLAlchemy gives ``NOT`` and ``IS`` the same precedence, so ``not_(x).is_(None)`` renders
 ``NOT x IS NULL``, which PostgreSQL reads as ``NOT (x IS NULL)``.
@@ -10,6 +10,7 @@ SQLAlchemy gives ``NOT`` and ``IS`` the same precedence, so ``not_(x).is_(None)`
 import math
 from typing import Any
 
+from sqlalchemy import false, true
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql import operators
 from sqlalchemy.sql.elements import (
@@ -27,6 +28,7 @@ from sqlalchemy.sql.elements import (
     UnaryExpression,
 )
 from sqlalchemy.sql.functions import FunctionElement
+from sqlalchemy.sql.selectable import Exists
 
 _COMPARISONS = frozenset(
     {
@@ -59,6 +61,11 @@ def is_null(expression: Any) -> Any:
 
 def is_not_null(expression: Any) -> Any:
     return _grouped(expression).isnot(None)
+
+
+def is_value(expression: Any, value: bool) -> Any:
+    """``expression IS TRUE`` or ``IS FALSE``: never NULL, and FALSE where it is NULL."""
+    return _grouped(expression).is_(true() if value else false())
 
 
 def _plain(value: Any) -> bool:
@@ -159,12 +166,13 @@ def null_when_null(predicate: Any, column: Any) -> bool:
 def never_null(expression: Any, known: tuple[Any, ...] = ()) -> bool:
     """Whether a predicate is proven never to be SQL NULL: comparisons and ``IN`` over NOT NULL
     columns and bound non-null constants, ``IS [NOT] NULL``, and ``AND`` / ``OR`` / ``NOT`` of
-    those. A conjunct after ``column IS NOT NULL`` may read that column. Anything else proves
+    those. A conjunct after ``column IS NOT NULL`` may read that column. ``EXISTS`` and
+    ``IS [NOT] TRUE`` / ``FALSE`` are never NULL whatever they read. Anything else proves
     nothing.
     """
     if isinstance(expression, Grouping):
         return never_null(expression.element, known)
-    if isinstance(expression, (True_, False_)):
+    if isinstance(expression, (True_, False_, Exists)):
         return True
     if isinstance(expression, BooleanClauseList):
         conjunction = expression.operator is operators.and_
@@ -193,7 +201,7 @@ def never_null(expression: Any, known: tuple[Any, ...] = ()) -> bool:
         )
     if isinstance(expression, BinaryExpression):
         if expression.operator in _NULL_TESTS:
-            return isinstance(expression.right, Null)
+            return isinstance(expression.right, (Null, True_, False_))
         return (
             expression.operator in _COMPARISONS
             and _operand_never_null(expression.left, known)

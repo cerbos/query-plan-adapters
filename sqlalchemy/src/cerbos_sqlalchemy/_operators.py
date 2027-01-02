@@ -61,6 +61,7 @@ from cerbos_sqlalchemy._regex import (
     PrefixSuffix,
     compile_regex,
 )
+from cerbos_sqlalchemy._truth import conditional
 from cerbos_sqlalchemy.errors import UnsupportedPlanError
 
 _LIKE_ESCAPE_CHAR = "\\"
@@ -1181,14 +1182,16 @@ def _compare_leaf(operator: str, left: Any, right: Any) -> Any:
 def _compare(operator: str, left: Any, right: Any) -> Any:
     """Compare values without leaking PostgreSQL's non-IEEE NaN ordering."""
     if isinstance(left, ConditionalValue):
-        return case(
-            (left.condition, _compare(operator, left.then_value, right)),
-            (not_(left.condition), _compare(operator, left.else_value, right)),
+        return conditional(
+            left.condition,
+            _compare(operator, left.then_value, right),
+            _compare(operator, left.else_value, right),
         )
     if isinstance(right, ConditionalValue):
-        return case(
-            (right.condition, _compare(operator, left, right.then_value)),
-            (not_(right.condition), _compare(operator, left, right.else_value)),
+        return conditional(
+            right.condition,
+            _compare(operator, left, right.then_value),
+            _compare(operator, left, right.else_value),
         )
     return _compare_leaf(operator, left, right)
 

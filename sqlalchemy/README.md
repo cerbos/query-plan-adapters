@@ -426,7 +426,10 @@ attr_map["request.resource.attr.tagNames"] = Relation(
 `hasIntersection(map(...), [...])` and `isSubset(map(...), [...])` over a `Relation`. Each is three-valued: an element whose body is
 SQL NULL is a CEL error, which `exists` absorbs only beside a true element and `all` only beside a
 false one, so `!tags.exists(t, t.name == "x")` excludes a row with a nameless tag, as the PDP does.
-A plain `EXISTS (... WHERE body)` reads that tag as false and its negation selects the row. `in`,
+A plain `EXISTS (... WHERE body)` reads that tag as false and its negation selects the row. A macro
+nested in another adds to the SQL instead of doubling it: `exists` and `all` are read one truth
+value at a time and stay `EXISTS` subqueries, and a body that can be NULL and holds any other macro
+is evaluated once per element in a derived table correlated with the outer query (MySQL 8.0.14+). `in`,
 `size()` and `hasIntersection` over anything that is not a `Relation` fall back to the default
 handler. The dict is new on each call, so merge your own overrides into it.
 

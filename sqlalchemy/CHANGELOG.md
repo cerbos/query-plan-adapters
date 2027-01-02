@@ -11,6 +11,10 @@
 - `int()` of an attribute mapped to an `Integer` or `Float` column, compared with a whole literal, and `timestamp(x).getFullYear()` compared with a year, translate to a range of the bare column, which keeps its index. Under a `!`, or as an operand of anything but `&&` and `||`, the `int()` range sits in a `CASE` that is NULL outside int64, where `int()` is an error, so the row stays denied under either polarity.
 - `%` with an attribute operand is UNKNOWN, which denies the row under either polarity as CEL's no-such-overload error does, where it raised `UnsupportedPlanError`.
 
+### Changed
+
+- A collection macro nested in another over a `Relation` no longer doubles its SQL at every level. `R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))` read the innermost table in 8 subqueries and now reads it in 2, and the SQL grows with the depth of nesting where it doubled. The rows returned are unchanged. `exists` and `all` stay `EXISTS` subqueries. Where a body that can be NULL holds a macro those cannot split (`exists_one`, `size(filter())`, `in` over `filter()`, a ternary), the enclosing macro evaluates it once per element in a derived table correlated with the outer query, which MySQL accepts from 8.0.14, and a ternary whose condition holds a macro renders as `CASE <condition> WHEN true ... WHEN false ... END`.
+
 ### Fixed
 
 - Fixed an over-grant: a computed value CEL never holds as null, compared with null (`R.attr.aNumber + R.attr.aNumber == null`), matched the rows where an operand is missing, because `IS NULL` is true exactly where CEL raises. `==` is now false and `!=` true where the value exists, and the row stays denied where it does not.

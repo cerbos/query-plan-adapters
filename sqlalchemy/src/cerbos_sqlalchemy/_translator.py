@@ -62,6 +62,7 @@ from cerbos_sqlalchemy._plan import (
     substitute_lambda_operand,
     substitute_lambda_variable,
 )
+from cerbos_sqlalchemy._truth import conditional
 from cerbos_sqlalchemy.collection_storage import (
     INDEXED_VALUE_REFUSAL,
     MEMBERSHIP_REFUSAL,
@@ -814,7 +815,7 @@ class Translator:
             or (then_kind and else_kind and then_kind != else_kind)
         ):
             return ConditionalValue(condition, then_value, else_value)
-        return case((condition, then_value), (not_(condition), else_value))
+        return conditional(condition, then_value, else_value)
 
     def _attribute_number(self, operands: tuple[Operand, ...]) -> Any:
         """The column of a lone attribute operand mapped to a number, else None.

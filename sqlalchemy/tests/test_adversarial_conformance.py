@@ -514,6 +514,7 @@ def renderings_under_another_hash_seed() -> dict[str, str]:
 
 
 PLAIN_MACRO_CASE = "collection/exists/object-field-in-literal-list"
+NESTED_MACRO_CASE = "collection/exists/nested-three-levels"
 
 
 def _assert_fitness(store, mapping, tag, case, renderings_under_another_hash_seed):
@@ -527,6 +528,12 @@ def _assert_fitness(store, mapping, tag, case, renderings_under_another_hash_see
         # The outer query and the macro's one subquery.
         assert _rendered(mapping, case).upper().count("SELECT") == 2, (
             "a macro whose body cannot be NULL looks for no erroring element"
+        )
+
+    if store == "sqlite" and case["id"] == NESTED_MACRO_CASE:
+        # The outer query, then a TRUE witness and a NULL witness of three levels each.
+        assert _rendered(mapping, case).upper().count("SELECT") == 7, (
+            "a nested macro is read once per witness, not once per witness of every level"
         )
 
     unrefused = []
