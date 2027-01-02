@@ -207,10 +207,10 @@ module Cerbos
 
         # +string()+ over a boolean, as a CASE that spells the two words of CEL itself:
         #
-        #   CASE WHEN b THEN 'true' WHEN NOT (b) THEN 'false' ELSE NULL END
+        #   CASE (NOT b) WHEN FALSE THEN 'true' WHEN TRUE THEN 'false' ELSE NULL END
         #
-        # CASE WHEN is standard SQL, so one translation is correct on all three dialects, where
-        # a CAST is correct on one of them (cerbos/query-plan-adapters#418, #471).
+        # CASE is standard SQL, so one translation is correct on all three dialects, where a
+        # CAST is correct on one of them (cerbos/query-plan-adapters#418, #471).
         #
         # No value in the ELSE, as in {Translator#branches}: CEL has no +string()+ for a null or
         # a missing attribute, so it makes an error and the row must stay out under both
@@ -224,9 +224,7 @@ module Cerbos
         # contract" in the README).
         def boolean_to_string(value)
           condition = as_predicate(value)
-          text = SqlSupport.case_node(
-            [[condition, "true"], [SqlSupport.not_node(condition), "false"]]
-          )
+          text = SqlSupport.branch_node(condition, "true", "false")
           record_column_type(text, :string)
         end
 

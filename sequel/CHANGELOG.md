@@ -69,6 +69,17 @@
 
 ### Changed
 
+- Nesting no longer multiplies the SQL. A macro inside a macro was written once for each question
+  the outer macro asks of an element, so every level doubled the statement, and so did a ternary
+  in a ternary's condition, `string()` of a boolean and chained int arithmetic (tripled). Each is
+  now written once and the SQL grows linearly with the depth:
+  `R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))`
+  goes from 15 subqueries (8 over `labels`) to 7 (2 over `labels`), at any depth. The rows
+  returned are unchanged. A ternary is now
+  `CASE (NOT c) WHEN FALSE THEN a WHEN TRUE THEN b ELSE NULL END`. A macro whose body is a
+  ternary or a comparison over another macro, and int arithmetic over guarded arithmetic, read
+  the nested value as a column of a derived table that refers to the outer row, which MySQL
+  accepts from 8.0.14.
 - `exists`, `all` and `exists_one` over an association whose body cannot be NULL (comparisons and
   `in` between columns the schema reports `allow_null: false` and constants, joined by `&&`, `||`
   and `!`) are a plain `EXISTS`, `NOT EXISTS` or count, without the subquery that looked for an

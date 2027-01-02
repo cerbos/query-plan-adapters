@@ -121,6 +121,15 @@ module Cerbos
           subquery(hops, ::Sequel.function(:count).*, conditions)
         end
 
+        # Makes +(SELECT <aggregate> FROM (SELECT <value> AS element FROM ... WHERE
+        # <correlation>) AS <alias>)+ as a scalar value. The block gets the +element+ column and
+        # gives the aggregate, so it can read the value of each element many times while the
+        # SQL holds that value once.
+        def aggregate(value, alias_name)
+          elements = subquery(hops, ::Sequel.as(value, :element), [])
+          db.from(::Sequel.as(elements, alias_name)).select(yield(::Sequel[alias_name][:element]))
+        end
+
         # Makes +(SELECT <column> FROM ... WHERE <correlation>)+ as a scalar value. A field
         # path with dots through to-one associations uses this. A scalar subquery cannot
         # increase the number of rows in the result. A JOIN can do that.
@@ -147,9 +156,13 @@ module Cerbos
         # +guard_hops+ is empty for a relation that the caller mapped directly. Such a relation
         # keeps the meaning of an empty collection: +!tags.exists(...)+ over zero tags is TRUE.
         def guarded(expression)
-          return expression if guard_hops.empty?
+          present = parent_present
+          present ? SqlSupport.case_node([[present, expression]]) : expression
+        end
 
-          SqlSupport.case_node([[subquery(guard_hops, 1, []).exists, expression]])
+        # +EXISTS (<the hops before the collection>)+, or nil for a relation with none.
+        def parent_present
+          subquery(guard_hops, 1, []).exists unless guard_hops.empty?
         end
 
         private

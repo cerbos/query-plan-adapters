@@ -24,6 +24,7 @@ require_relative "translator/membership"
 require_relative "translator/null_conventions"
 require_relative "translator/presence"
 require_relative "translator/strings"
+require_relative "translator/truth"
 
 module Cerbos
   module Sequel
@@ -107,6 +108,7 @@ module Cerbos
       include NullConventions
       include Presence
       include Strings
+      include Truth
 
       # An operator that the adapter resolves the operands of before it runs, and that an
       # operator override can therefore replace. +arity+ is how many operands it takes (+nil+
@@ -220,6 +222,10 @@ module Cerbos
         @now = nil
         @cel_errors = {}.compare_by_identity
         @position_guards = {}.compare_by_identity
+        @facets = {}.compare_by_identity
+        @two_valued = {}.compare_by_identity
+        @holds_macro = {}.compare_by_identity
+        @macro_within = {}.compare_by_identity
         environment = Environment.new(translator: self, bindings: {})
         # A computed string (upperAscii(), a concatenation) collates like a string column.
         string_typed = ->(node) { column_type(node) || ((cel_type(node) == :string) ? :string : nil) }
@@ -387,7 +393,7 @@ module Cerbos
       end
 
       def predicate(node, environment)
-        as_predicate(evaluate(node, environment))
+        note_macros(node, as_predicate(evaluate(node, environment)))
       end
 
       def as_predicate(value)
@@ -434,14 +440,14 @@ module Cerbos
         end
 
         predicates = operands.map { |operand| predicate(operand, environment) }
-        (operator == "and") ? SqlSupport.and_node(predicates) : SqlSupport.or_node(predicates)
+        (operator == "and") ? conjunction(predicates) : disjunction(predicates)
       end
 
       def negate(operands, environment)
         unless operands.length == 1
           raise InvalidPlanError, "not takes exactly one operand, got #{operands.length}"
         end
-        SqlSupport.not_node(predicate(operands.first, environment))
+        negation(predicate(operands.first, environment))
       end
 
       # +if(condition, then, else)+.
@@ -550,12 +556,10 @@ module Cerbos
         Values::ConditionalValue.new(condition: condition, then_value: then_value, else_value: else_value)
       end
 
-      # +CASE WHEN c THEN a WHEN NOT c THEN b END+, with no ELSE clause, so an UNKNOWN
-      # condition gives NULL and not the else branch. See {#ternary}.
+      # The value of the arm the condition picks, and NULL where the condition is UNKNOWN and not
+      # the else branch. See {#ternary} and {SqlSupport.branch_node}.
       def branches(condition, then_value, else_value)
-        SqlSupport.case_node(
-          [[condition, then_value], [SqlSupport.not_node(condition), else_value]]
-        )
+        SqlSupport.branch_node(condition, then_value, else_value)
       end
 
       # --- operators with resolved operands -------------------------------------------

@@ -292,6 +292,9 @@ suite runs on SQLite only.
 
 - Ruby 3.3 or a later version
 - Sequel 5.69 or a later 5.x (CI tests 5.69 and the newest release). 5.69 is the first release with the trilogy adapter, the MySQL driver the conformance harness runs on
+- On MySQL, 8.0.14 or a later version: a macro or int arithmetic nested in another reads its
+  value through a derived table that refers to the outer row (see "Nesting does not multiply the
+  SQL")
 - Cerbos after v0.40
 - The official [Cerbos Ruby SDK](https://github.com/cerbos/cerbos-sdk-ruby)
   (the [`cerbos`](https://rubygems.org/gems/cerbos) gem)
@@ -469,10 +472,39 @@ SQL has the same behaviour: a predicate does not select it, and the negation of 
 does not select it. The translation keeps UNKNOWN and does not change it into a boolean:
 
 - **A ternary becomes a `CASE` whose `ELSE` is `NULL`.** If the condition is UNKNOWN, the `CASE`
-  gives NULL, and the row stays out of the result under a `NOT` too.
+  gives NULL, and the row stays out of the result under a `NOT` too. It is written
+  `CASE (NOT c) WHEN FALSE THEN a WHEN TRUE THEN b ELSE NULL END`, which holds the condition once.
 - **A collection macro becomes a `CASE` expression and not only an `EXISTS` subquery**, with a
   guard for an element whose body made an error that matches what each CEL quantifier does with
   one.
+
+### Nesting does not multiply the SQL
+
+A macro asks more than one question of each element: whether its body is TRUE, and whether it is
+UNKNOWN. Each question is a subquery that holds the body, so a body that is itself a macro would
+double at every level. The SQL grows linearly with the nesting instead:
+
+- **A macro, `!`, `&&` or `||` directly inside a macro** is not embedded as its `CASE`. The outer
+  macro reads from it the one condition each subquery needs (is TRUE, is FALSE, is not TRUE, is
+  not FALSE), and each of those is built from one such condition of the level below.
+  `R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))`
+  has two subqueries over `labels`, at any depth.
+- **Any other body that holds a macro**, such as a ternary or a comparison over one, and every
+  such body of `exists_one` and of a counted `filter()`, is written once as a column of a derived
+  table, and aggregates read that column:
+  `(SELECT CASE WHEN count(CASE WHEN element THEN 1 END) > 0 THEN TRUE WHEN count(*) >
+  count(element) THEN NULL ELSE FALSE END FROM (SELECT <body> AS element FROM tags WHERE ...) AS
+  cerbos_elements_1)`.
+- **Int arithmetic over an operand that is itself guarded arithmetic, a cast or a count** reads
+  that operand as a column of a derived table too, because the overflow guard and the arithmetic
+  each need it.
+
+A derived table there refers to the row of the query around it, which MySQL accepts from 8.0.14.
+
+On MySQL a condition of one of those subqueries that itself holds a subquery is written as
+`CASE WHEN <condition> THEN TRUE ELSE FALSE END`. MySQL would otherwise turn the nested `EXISTS`
+into semi joins and materialise the product of every level's table, which took 77 s at six
+levels over an 18-row table; as a value it stays a subquery that stops at the first match.
 - **A negation is an explicit `NOT`.** The adapter builds its nodes with their constructors and
   never with Sequel's `~`, which rewrites `NOT (a = b)` into `a != b` and pushes `NOT` through De
   Morgan. Both rewrites are sound, but the explicit form keeps the SQL in the shape of the plan.

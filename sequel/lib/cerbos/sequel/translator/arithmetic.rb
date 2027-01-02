@@ -211,6 +211,12 @@ module Cerbos
         # either polarity. SQLite turns the result into a REAL and PostgreSQL and MySQL abort the
         # query, so the arithmetic is computed only where it stays in range and is NULL elsewhere.
         def int_overflow_guarded(operator, left, right)
+          return expression_over(left, right) { |l, r| range_guarded(operator, l, r) } if %w[add sub mult].include?(operator)
+
+          range_guarded(operator, left, right)
+        end
+
+        def range_guarded(operator, left, right)
           # PostgreSQL computes two `integer` operands in 32 bits, where CEL computes in 64.
           wide = dialect.postgres? ? ::Sequel.cast(left, :Bignum) : left
           expression = SqlSupport.infix(ARITHMETIC.fetch(operator), wide, right)
@@ -231,6 +237,37 @@ module Cerbos
           return expression if guard.nil?
 
           SqlSupport.case_node([[guard, expression]])
+        end
+
+        # An expression that reads each operand more than once, such as a range guard beside the
+        # arithmetic it guards. An operand that is itself guarded arithmetic, a cast or a
+        # subquery is written once, as a column of +(SELECT <expression> FROM (SELECT <operand>
+        # AS v0, ...) AS <alias>)+, and the block gets that column: written in place, each
+        # level of arithmetic would multiply the SQL of the level under it.
+        def expression_over(*operands)
+          return yield(*operands) unless operands.any? { |operand| compound?(operand) }
+
+          alias_name = aliaser.next_alias(:operands)
+          columns = {}
+          names = operands.each_with_index.map do |operand, index|
+            next operand unless compound?(operand)
+
+            columns[:"v#{index}"] = operand
+            ::Sequel[alias_name][:"v#{index}"]
+          end
+          held = model.db.select(*columns.map { |name, operand| ::Sequel.as(operand, name) })
+          model.db.from(::Sequel.as(held, alias_name)).select(yield(*names))
+        end
+
+        # True for an operand whose SQL holds a CASE or a subquery.
+        def compound?(node)
+          case node
+          when SqlSupport::CaseExpression, ::Sequel::Dataset then true
+          when ::Sequel::SQL::ComplexExpression, ::Sequel::SQL::Function then node.args.any? { |arg| compound?(arg) }
+          when ::Sequel::SQL::Cast then compound?(node.expr)
+          when ::Sequel::SQL::PlaceholderLiteralString then node.args.is_a?(Array) && node.args.any? { |arg| compound?(arg) }
+          else false
+          end
         end
 
         # The range of the column operand in which `left operator right` stays in int64, with the
@@ -297,9 +334,13 @@ module Cerbos
           return (numerator.to_i.to_r / denominator.to_i).truncate if numerator.is_a?(Numeric)
 
           divided = dialect.int_divide(numerator, denominator.to_i)
+          return record_cel_type(divided, :int) unless denominator.to_i == -1
+
           # INT64_MIN / -1 overflows, which CEL makes an error.
-          divided = SqlSupport.case_node([[SqlSupport.comparison("gt", numerator, INT64_MIN), divided]]) if denominator.to_i == -1
-          record_cel_type(divided, :int)
+          negated = expression_over(numerator) { |value|
+            SqlSupport.case_node([[SqlSupport.comparison("gt", value, INT64_MIN), dialect.int_divide(value, -1)]])
+          }
+          record_cel_type(negated, :int)
         end
 
         def divide_constants(numerator, denominator)

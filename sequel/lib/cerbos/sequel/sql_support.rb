@@ -77,6 +77,18 @@ module Cerbos
         CaseExpression.new(whens.map { |condition, result| [condition, bindable(result)] }, bindable(else_value))
       end
 
+      # Makes +CASE (NOT c) WHEN FALSE THEN a WHEN TRUE THEN b END+: +a+ where the condition is
+      # TRUE, +b+ where it is FALSE, and NULL where it is UNKNOWN, because a NULL operand equals
+      # neither WHEN. It selects the rows that +CASE WHEN c THEN a WHEN NOT c THEN b END+
+      # selects and writes the condition once, so a branch on a branch does not double the SQL.
+      # The operand is the negation because SQLite and MySQL hold a truth value as a number:
+      # NOT gives exactly 0 or 1 for whatever number the condition is.
+      def branch_node(condition, then_value, else_value)
+        CaseExpression.new(
+          [[false, bindable(then_value)], [true, bindable(else_value)]], nil, not_node(condition)
+        )
+      end
+
       COMPARISON_OPERATORS = {
         "eq" => :"=",
         "ne" => :"!=",
