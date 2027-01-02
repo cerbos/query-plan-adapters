@@ -366,6 +366,21 @@
       ],
       "reason": "hasAny is translated only against a literal list, not between two stored lists."
     },
+    "collection/has-any/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasAny against a list built from an attribute: the list is read per row, and SQL has no list value to test the stored list against.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasAny is translated only against a literal list, not between two stored lists.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasAny against a list built from an attribute: the list is read per row, and SQL has no list value to test the map() projection against.",
+      "pdp": ["0.58.0"]
+    },
     "collection/has-exactly/mapped-names-against-list": {
       "status": "unsupported",
       "pdp": [
@@ -395,6 +410,16 @@
         "0.58.0"
       ],
       "reason": "hasOnly with a list built from an attribute as the receiver: the list is read per row, and SQL has no list value to test against the stored list."
+    },
+    "collection/has-only/empty-list-against-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasOnly is translated only against a literal list, not between two stored lists.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-only/empty-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasOnly against a list built from an attribute: the list is read per row, and SQL has no list value to test the map() projection against.",
+      "pdp": ["0.58.0"]
     },
     "collection/index/first-element-of-object-list": {
       "status": "unsupported",
@@ -427,6 +452,10 @@
     "collection/intersect/equals-empty-list": {
       "status": "unsupported",
       "reason": "Two-list intersect has no SQL lowering, and the relation-mapped tagNames reaches it outside any operator override."
+    },
+    "collection/is-subset/empty-list-against-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "A list constructed from attributes is lowered only as the range of exists()/all() or the right operand of in: SQL has no list value."
     },
     "collection/is-subset/two-resource-lists": {
       "status": "unsupported",

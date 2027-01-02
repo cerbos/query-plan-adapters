@@ -8,7 +8,7 @@
 - The deprecated `has_intersection` spelling translates as `hasIntersection`.
 - `lowerAscii()`, translated as `upperAscii()` is.
 - `double()` of an attribute mapped to a numeric column is the column.
-- `int()` of an attribute mapped to an `Integer` or `Float` column, compared with a whole literal, and `timestamp(x).getFullYear()` compared with a year, translate to a range of the bare column, which keeps its index.
+- `int()` of an attribute mapped to an `Integer` or `Float` column, compared with a whole literal, and `timestamp(x).getFullYear()` compared with a year, translate to a range of the bare column, which keeps its index. Under a `!`, or as an operand of anything but `&&` and `||`, the `int()` range sits in a `CASE` that is NULL outside int64, where `int()` is an error, so the row stays denied under either polarity.
 - `%` with an attribute operand is UNKNOWN, which denies the row under either polarity as CEL's no-such-overload error does, where it raised `UnsupportedPlanError`.
 
 ### Fixed

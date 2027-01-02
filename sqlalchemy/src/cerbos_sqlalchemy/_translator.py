@@ -222,6 +222,9 @@ class Translator:
         self._null_fallback = null_fallback
         self._declared_collections = declared_collections
         self._declared_names = frozenset(declared_collections)
+        # True while only AND and OR stand between the node being translated and the
+        # condition's root: there alone an error may read as false instead of UNKNOWN.
+        self._decides_row = True
 
     # -- leaves and dispatch ---------------------------------------------------------------
 
@@ -939,7 +942,14 @@ class Translator:
             return self._attribute_predicate(operand.name)
         if isinstance(operand, Value):
             return operand.value
+        decides_row = self._decides_row
+        self._decides_row = decides_row and operand.operator in ("and", "or")
+        try:
+            return self._expression_predicate(operand, decides_row)
+        finally:
+            self._decides_row = decides_row
 
+    def _expression_predicate(self, operand: Expr, decides_row: bool) -> Any:
         operator = operand.operator
         operands = operand.operands
 
@@ -965,7 +975,7 @@ class Translator:
         if operator in _ORDERING_AND_EQUALITY:
             ranged = self._range_comparison(operator, operands)
             if ranged is not None:
-                return self.predicate(ranged)
+                return self._ranged(*ranged, decides_row)
             lookup = self._map_literal_lookup(operator, operands)
             if lookup is not None:
                 return lookup
@@ -1067,11 +1077,22 @@ class Translator:
 
     # -- whole-number steps of a column --------------------------------------------------
 
+    def _ranged(self, ranged: Expr, defined: Expr | None, decides_row: bool) -> Any:
+        """A range that is false where its conversion is an error. That filters the same
+        rows while only AND and OR stand above it, so the bare range is kept there for the
+        column's index; under a NOT or as any other operand it is UNKNOWN outside
+        ``defined``, which keeps the row denied under either polarity."""
+        predicate = self.predicate(ranged)
+        if defined is None or decides_row:
+            return predicate
+        return case((self.predicate(defined), predicate))
+
     def _range_comparison(
         self, operator: str, operands: tuple[Operand, ...]
-    ) -> Operand | None:
+    ) -> tuple[Expr, Expr | None] | None:
         """``int(x)`` or ``getFullYear(timestamp(x))`` against a whole literal, as the range
-        of ``x`` that gives it, else None.
+        of ``x`` that gives it and the range where the conversion is defined (None for
+        everywhere the comparison itself is not UNKNOWN), else None.
 
         Both step through the whole numbers as ``x`` grows, so each comparison is a
         bound on ``x`` itself: the column stays bare, and an index on it still serves.
@@ -1090,8 +1111,11 @@ class Translator:
         ):
             return None
         whole = int(bound.value)
+        defined = None
         if stepped.operator == "int":
             steps = self._int_steps(stepped.operands[0])
+            if steps is not None:
+                *steps, defined = steps
         elif stepped.operator == "getFullYear" and 1 < whole < 9998:
             steps = _year_steps(stepped.operands[0])
         else:
@@ -1100,12 +1124,12 @@ class Translator:
             return None
         at_least, at_most = steps
         if operator == "eq":
-            return Expr("and", (at_least(whole), at_most(whole)))
+            return Expr("and", (at_least(whole), at_most(whole))), defined
         if operator == "ne":
-            return Expr("or", (at_most(whole - 1), at_least(whole + 1)))
+            return Expr("or", (at_most(whole - 1), at_least(whole + 1))), defined
         if operator in ("ge", "gt"):
-            return at_least(whole + (operator == "gt"))
-        return at_most(whole - (operator == "lt"))
+            return at_least(whole + (operator == "gt")), defined
+        return at_most(whole - (operator == "lt")), defined
 
     def _int_steps(self, subject: Operand) -> Any:
         """Bounds on a number attribute for ``int()`` of it, which truncates toward zero
@@ -1137,7 +1161,11 @@ class Translator:
             )
             return Expr("and", (ceiling, Expr("gt", (subject, Value(-limit)))))
 
-        return at_least, at_most
+        defined = Expr(
+            "and",
+            (Expr("gt", (subject, Value(-limit))), Expr("lt", (subject, Value(limit)))),
+        )
+        return at_least, at_most, defined
 
     def _presence(self, operands: tuple[Operand, ...]) -> Any:
         """``has(x)``, the presence test the planner emits from Cerbos 0.57.0.
