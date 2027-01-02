@@ -1,5 +1,6 @@
 package dev.cerbos.queryplan.exposed
 
+import dev.cerbos.queryplan.exposed.sql.TruthCase
 import dev.cerbos.queryplan.exposed.sql.UnknownOp
 import org.jetbrains.exposed.v1.core.AndOp
 import org.jetbrains.exposed.v1.core.Expression
@@ -31,19 +32,18 @@ internal object TriLogic {
         return if (predicates.size == 1) wrap(predicates[0]) else OrOp(predicates)
     }
 
-    /** TRUE when [body] is two-valued, UNKNOWN when it is UNKNOWN: `body OR NOT body`. */
-    fun determined(body: Expression<Boolean>): Op<Boolean> = or(body, not(body))
+    /** TRUE when [body] is two-valued, UNKNOWN when it is UNKNOWN. */
+    fun determined(body: Expression<Boolean>): Op<Boolean> = ternary(body, Op.TRUE, Op.TRUE)
 
-    /** The CEL ternary: `(c AND a) OR (NOT c AND b) OR NOT (c OR NOT c)`; the last arm keeps an UNKNOWN `c` UNKNOWN. */
+    /** FALSE when [body] is two-valued, UNKNOWN when it is UNKNOWN. */
+    fun falseUnlessUnknown(body: Expression<Boolean>): Op<Boolean> = ternary(body, Op.FALSE, Op.FALSE)
+
+    /** The CEL ternary, UNKNOWN where [condition] is. Each operand is held once ([TruthCase]). */
     fun ternary(
         condition: Expression<Boolean>,
         whenTrue: Expression<Boolean>,
         whenFalse: Expression<Boolean>,
-    ): Op<Boolean> = or(
-        and(condition, whenTrue),
-        and(not(condition), whenFalse),
-        not(determined(condition)),
-    )
+    ): Op<Boolean> = TruthCase(condition, whenTrue, whenFalse)
 
     /**
      * [base], unless [witness] is TRUE, in which case UNKNOWN:

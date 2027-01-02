@@ -305,7 +305,7 @@ internal class PlanWalker(private val translation: Translation) {
         val equal = when (text) {
             "true" -> condition
             "false" -> TriLogic.not(condition)
-            else -> TriLogic.baseUnlessUnknown(Op.FALSE, TriLogic.not(TriLogic.determined(condition)))
+            else -> TriLogic.falseUnlessUnknown(condition)
         }
         return if (operator == "eq") equal else TriLogic.not(equal)
     }
@@ -339,8 +339,8 @@ internal class PlanWalker(private val translation: Translation) {
 
     /**
      * Runs [body] one macro level deeper, refusing past [Options.maxMacroDepth]. Every collection
-     * macro wraps its translation in this: each level multiplies the correlated subqueries the
-     * filter carries, and the bound is what keeps that finite.
+     * macro wraps its translation in this: a fold over a literal list repeats everything under it
+     * once per element, and the bound is what keeps that finite.
      */
     fun <T> enterMacro(operator: String, body: () -> T): T {
         val limit = translation.options.maxMacroDepth

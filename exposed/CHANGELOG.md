@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Faster: the SQL for nested collection macros and nested ternaries now grows linearly with the
+  nesting instead of multiplying at every level, and returns the same rows. `exists` and `all`
+  held their body twice, `exists_one` and `size(filter(...))` four times, and a ternary held its
+  condition four times: six nested `exists_one` emitted 476 KB of SQL with 1,365 subqueries and now
+  emit 2 KB with 12. A ternary renders as `CASE (c) WHEN TRUE THEN a WHEN FALSE THEN b END`.
 - Fixed an over-grant: a list read through a to-one relation, negated under `in` against a list
   of scalars (`!(R.attr.mainCategory.subNames in ["x", "y"])`), matched the rows that have no
   such relation. The membership is false only where the relation exists; an absent one is CEL's

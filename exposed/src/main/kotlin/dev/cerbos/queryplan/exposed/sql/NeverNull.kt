@@ -31,6 +31,11 @@ internal object NeverNull {
             }
         } ?: false
         is OrOp -> operands(node)?.all { of(it, known) } ?: false
+        is TruthCase -> {
+            val guarded = (node.condition as? IsNotNullOp)?.let { columnKey(it.expr) }
+            of(node.condition, known) && of(node.whenTrue, if (guarded == null) known else known + guarded) &&
+                of(node.whenFalse, known)
+        }
         is ComparisonOp -> value(node.expr1, known) && value(node.expr2, known)
         else -> false
     }

@@ -7,61 +7,65 @@ import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.ExpressionWithColumnType
 import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.IntegerColumnType
+import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.QueryBuilder
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.append
 import org.jetbrains.exposed.v1.core.intLiteral
+import org.jetbrains.exposed.v1.core.vendors.SQLiteDialect
+import org.jetbrains.exposed.v1.core.vendors.currentDialect
 
 /** `NULLIF(fold, 1)`: only undetermined elements scored (1, the lowest score), which CEL calls an error. */
 internal fun nullIfUndetermined(fold: Expression<Int>): ExpressionWithColumnType<Int> =
     CustomFunction("NULLIF", IntegerColumnType(), fold, intLiteral(1))
 
 /**
- * Scores one element: `CASE WHEN (body) THEN <whenTrue> WHEN NOT (body) THEN <whenFalse> ELSE
- * <whenUndetermined> END`. An UNKNOWN body takes the `ELSE` rather than collapsing to FALSE.
+ * Scores one element: `CASE (body) WHEN TRUE THEN <whenTrue> WHEN FALSE THEN <whenFalse> ELSE
+ * <whenUndetermined> END`, or no `ELSE`, so SQL NULL, when [whenUndetermined] is `null`. An UNKNOWN
+ * body takes the `ELSE` rather than collapsing to FALSE.
  *
- * Inside an aggregate, [element] is the subquery's own row. A body that never reads it gets a branch
- * that reads it and never matches: an aggregate over only outer columns belongs to the outer query,
- * which PostgreSQL, SQLite and MySQL reject.
+ * The simple `CASE` holds [body] once. The searched form, `WHEN (body) ... WHEN NOT (body)`, held it
+ * twice, so a macro nested in a macro doubled the statement at every level.
+ *
+ * Inside an aggregate, [element] is the subquery's own row, and the operand reads it through a
+ * disjunct that is never TRUE: an aggregate over only outer columns belongs to the outer query,
+ * which PostgreSQL, SQLite and MySQL reject. `body OR FALSE` is `body` in three-valued logic.
  */
 internal class ScoreCase(
     private val body: Expression<Boolean>,
     private val whenTrue: Int,
     private val whenFalse: Int,
-    private val whenUndetermined: Int,
+    private val whenUndetermined: Expression<*>?,
     private val element: Alias<Table>? = null,
 ) : ExpressionWithColumnType<Int>(), ComplexExpression {
     override val columnType: IColumnType<Int> = IntegerColumnType()
 
     override fun toQueryBuilder(queryBuilder: QueryBuilder) {
-        val anchor = element?.takeUnless { reads(it) }?.let { it[it.delegate.columns.first()] }
+        val anchor = element?.let { it[it.delegate.columns.first()] }
         queryBuilder {
-            if (anchor != null) {
-                append("CASE WHEN (")
-                append(anchor)
-                append(" IS NULL AND ")
-                append(anchor)
-                append(" IS NOT NULL) THEN ")
-                append(whenUndetermined.toString())
-                append(" WHEN (")
+            append("CASE (")
+            if (anchor == null) {
+                append(body)
             } else {
-                append("CASE WHEN (")
+                append("(", body, ") OR (", anchor, " IS NULL AND ", anchor, " IS NOT NULL)")
             }
-            append(body)
-            append(") THEN ")
-            append(whenTrue.toString())
-            append(" WHEN NOT (")
-            append(body)
-            append(") THEN ")
-            append(whenFalse.toString())
-            append(" ELSE ")
-            append(whenUndetermined.toString())
+            append(") WHEN ", Op.TRUE, " THEN ", whenTrue.toString())
+            append(" WHEN ", Op.FALSE, " THEN ", whenFalse.toString())
+            if (whenUndetermined != null) append(" ELSE ", whenUndetermined)
             append(" END")
         }
     }
+}
 
-    private fun reads(alias: Alias<Table>): Boolean {
-        val rendered = QueryBuilder(false).also { body.toQueryBuilder(it) }.toString()
-        return Regex("\\b${Regex.escape(alias.alias)}\\b", RegexOption.IGNORE_CASE).containsMatchIn(rendered)
+/**
+ * `NULLIF(GREATEST(total, -1), -1)`: a strict count poisoned by an undetermined element is negative,
+ * whatever it adds up to, and becomes NULL. SQLite spells the two-argument maximum `MAX`.
+ */
+internal class NullIfPoisoned(private val total: Expression<*>) : ExpressionWithColumnType<Int>() {
+    override val columnType: IColumnType<Int> = IntegerColumnType()
+
+    override fun toQueryBuilder(queryBuilder: QueryBuilder): Unit = queryBuilder {
+        append("NULLIF(", if (currentDialect is SQLiteDialect) "MAX(" else "GREATEST(", total, ", -1), -1)")
     }
 }
 

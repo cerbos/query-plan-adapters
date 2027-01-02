@@ -33,13 +33,15 @@ class SubquerySupportTest {
     fun `a universal over a chain emits one guarded scoring scan`() {
         // Pinned whole, because the SHAPE is what is being asserted and every part of it is
         // load-bearing: the guard with no ELSE, the scores that keep the three CEL states apart,
+        // the simple CASE that holds the body once, the disjunct that reads the scan's own row,
         // NULLIF turning "only undetermined elements" into SQL NULL, COALESCE folding the empty
         // collection to 0, and the INNER JOIN that makes the scan range over the flattened tail.
         assertEquals(
             "(CASE WHEN EXISTS (SELECT 1 FROM REL_CATEGORIES cerbos_3 " +
                 "WHERE cerbos_3.RESOURCE_ID = REL_RESOURCES.ID) " +
-                "THEN (SELECT NULLIF(COALESCE(MAX(CASE WHEN (cerbos_2.\"name\" = 'finance') THEN 0 " +
-                "WHEN NOT (cerbos_2.\"name\" = 'finance') THEN 2 ELSE 1 END), 0), 1) " +
+                "THEN (SELECT NULLIF(COALESCE(MAX(CASE ((cerbos_2.\"name\" = 'finance') OR " +
+                "(cerbos_2.ID IS NULL AND cerbos_2.ID IS NOT NULL)) " +
+                "WHEN TRUE THEN 0 WHEN FALSE THEN 2 ELSE 1 END), 0), 1) " +
                 "FROM REL_CATEGORIES cerbos_1 INNER JOIN REL_SUB_CATEGORIES cerbos_2 " +
                 "ON cerbos_1.ID = cerbos_2.CATEGORY_ID " +
                 "WHERE cerbos_1.RESOURCE_ID = REL_RESOURCES.ID) END) = 0",

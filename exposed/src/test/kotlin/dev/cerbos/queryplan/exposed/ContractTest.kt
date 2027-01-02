@@ -90,7 +90,7 @@ class ContractTest {
 
         @Test
         fun `maxMacroDepth refuses a nesting the default admits`() {
-            // Each macro level multiplies the correlated subqueries, so the bound is a cost guard,
+            // A fold over a literal list repeats everything under it, so the bound is a cost guard,
             // and a plan nested past it is refused rather than emitted at whatever size it is.
             val case = "collection/exists/nested-three-levels"
             val error = assertThrows(UnsupportedPlanShapeException::class.java) {

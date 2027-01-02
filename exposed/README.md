@@ -177,10 +177,11 @@ val options = Options.of(mapping)
 `maxMacroDepth` bounds how deeply collection macros may nest before a plan is refused rather than
 translated, and defaults to 5. What counts a level is exactly **one per collection macro the walk
 enters** — `exists`, `all`, `exists_one` and `size(filter(…))` — whether it ranges over a mapped
-relation or over a literal list. Both kinds multiply:
+relation or over a literal list. Only the second kind multiplies:
 
-- A macro over a **mapped relation** emits a correlated subquery, and a nested one emits that
-  subquery once per enclosing level.
+- A macro over a **mapped relation** emits one correlated subquery that holds its body once
+  (`exists_one` and `size(filter(…))` add a second that only counts the collection), so nesting
+  relation macros grows the statement linearly.
 - A macro over a **literal list** emits no subquery at all — it substitutes each element into the
   lambda body and walks the resulting `or`/`and` chain — but it duplicates everything under it once
   per element. Two three-element folds over one relation macro emit nine correlated subqueries; an
@@ -188,8 +189,9 @@ relation or over a literal list. Both kinds multiply:
 
 > [!IMPORTANT]
 > It is **not** a bound on the size of the emitted expression, and must not be read as one. A
-> single 100-element fold is one level. A ternary doubles its subtree per level and a zero-capable
-> division branches per level, and neither is counted at all. A relation **chain** is one level
+> single 100-element fold is one level. A ternary that is an operand of a comparison or of
+> arithmetic doubles that comparison, a zero-capable division branches it, and neither is counted
+> at all. A relation **chain** is one level
 > however many hops it has, and so is a `size()`, a membership test or a hierarchy relation over
 > one.
 
@@ -666,7 +668,7 @@ that does not pass is listed with its reason in [`conformance-ledger.json`](conf
   translates as a code-point prefix test), a division as a divisor, and a macro over a value
   another macro computes. A macro over a literal list — a principal list, or one the planner builds
   with `list()`/`struct()` from constants — folds per element: `exists`, `all`, `exists_one` (up to
-  32 elements, as a pairwise exclusion that stays UNKNOWN when any element errors),
+  32 elements, as a sum of one score per element that stays UNKNOWN when any element errors),
   `size(filter(...))` (a strict count, UNKNOWN when any element errors), and `x in list.map(...)`
   (a disjunction of equalities).
 
