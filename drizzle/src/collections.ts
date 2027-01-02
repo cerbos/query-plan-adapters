@@ -31,6 +31,7 @@ import {
 import type { BuildFilterOptions, ResolvedMapper, RelationMapping } from "./types";
 import { isObject } from "./narrowing";
 import { neverNull } from "./nullability";
+import { isFalseOf, isNullOf, triState, truthy } from "./truth";
 
 /**
  * CEL's collection macros — `exists`, `all`, `exists_one`, `except`, `filter` — over a relation
@@ -652,18 +653,13 @@ export const buildCollectionOperatorFilter = (
     case "filter":
       return UNKNOWN_CONDITION;
     case "exists": {
-      const trueWitness = wrapAll(sql`(${rowCondition})`);
+      const trueWitness = wrapAll(truthy(rowCondition));
 
       if (bodyNeverNull) return withPolarity(guardHops(trueWitness), negated);
 
-      const unknownWitness = wrapAll(sql`(${rowCondition}) is null`);
+      const unknownWitness = wrapAll(isNullOf(rowCondition));
 
-      return withPolarity(
-        guardHops(
-          sql`(case when ${trueWitness} then true when ${unknownWitness} then null else false end)`,
-        ),
-        negated,
-      );
+      return withPolarity(guardHops(triState(trueWitness, unknownWitness, true)), negated);
     }
 
     case "except":
@@ -673,15 +669,10 @@ export const buildCollectionOperatorFilter = (
         return withPolarity(guardHops(not(wrapAll(not(rowCondition)))), negated);
       }
 
-      const falseWitness = wrapAll(sql`(${rowCondition}) is false`);
-      const unknownWitness = wrapAll(sql`(${rowCondition}) is null`);
+      const falseWitness = wrapAll(isFalseOf(rowCondition));
+      const unknownWitness = wrapAll(isNullOf(rowCondition));
 
-      return withPolarity(
-        guardHops(
-          sql`(case when ${falseWitness} then false when ${unknownWitness} then null else true end)`,
-        ),
-        negated,
-      );
+      return withPolarity(guardHops(triState(falseWitness, unknownWitness, false)), negated);
     }
 
     case "exists_one": {

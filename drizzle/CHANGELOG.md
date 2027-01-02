@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Nested `exists` and `all` over relations no longer double their SQL at each level. An enclosing macro now reads a nested macro's TRUE, NULL and FALSE witnesses directly instead of embedding its whole CASE twice, so three levels emit 4 subqueries over the innermost table instead of 8. On PostgreSQL the old shape crossed the JIT cost threshold, and `R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))` took 2.7 s on a 58-row table, nearly all of it JIT compilation; it now takes 7 ms. The rows returned are unchanged.
 - Fixed an over-grant: `in` and `hasIntersection` over a scalar read through a to-one relation (`"one" in R.attr.parent.aString`, `hasIntersection(R.attr.parent.aString, ["one"])`) matched the rows whose parent holds the value, also under a negation. CEL has no such overload, so the condition now denies every row, as it already did for a scalar on the resource itself.
 - `isSubset`, `hasOnly`, `hasExactly` and `L.except(K) == []` against a literal list now translate over a list held in one `indexable` column (`R.attr.aNumberList.hasOnly([2, 3])`). They threw `UnsupportedQueryPlanError`.
 - `in` with a computed needle against a literal list (`(R.attr.aBool ? R.attr.aNumber : R.attr.parent.aNumber) in [2.5, 5.0]`, `size(R.attr.aString) in [1, 2]`) and a logical connective compared with a boolean (`(R.attr.a && R.attr.b) == false`) now translate. They threw `UnsupportedQueryPlanError`.

@@ -7,6 +7,7 @@ import { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { Param } from "drizzle-orm/sql";
 
 import { UnsupportedQueryPlanError } from "./errors";
+import { negate } from "./truth";
 import { resolveConstantNumber } from "./arithmetic";
 import {
   isColumn,
@@ -34,7 +35,7 @@ export const TRUE_CONDITION = sql`1 = 1`;
 
 /** Apply the polarity a `not` pushed down to this leaf. */
 export const withPolarity = (filter: SQL, negated: boolean): SQL =>
-  negated ? not(filter) : filter;
+  negated ? negate(filter) : filter;
 
 /**
  * A boolean UNKNOWN on every dialect — CEL's evaluation error, which denies under both polarities
