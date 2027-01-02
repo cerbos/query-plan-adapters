@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Performance, same rows: a condition that asks whether a nested boolean is decided no longer repeats
+  it once per polarity. `exists_one`, `filter` and `map` whose body holds another macro, a boolean
+  compared with a boolean (`R.attr.tags.exists(t, ...) == R.attr.aBool`) and `true in
+  R.attr.tags.map(t, ...)` now grow with the square of the nesting depth, where each level
+  multiplied the SQL by three to five: `exists_one` nested four deep went from 109 subqueries to 15.
+  `exists_one` over a list literal of N elements reads each element once, where it read it N times.
+
 - Fixed an over-grant: a negated `hasIntersection` between a stored list and a list that cannot be
   read on some row (`!hasIntersection(R.attr.tagNames, R.attr.mainCategory.subNames)` with no
   `mainCategory`, `!hasIntersection(R.attr.tagNames, [R.attr.aOptionalString])` with no

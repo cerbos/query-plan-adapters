@@ -205,7 +205,10 @@ internal sealed partial class Translator
             var bools = flat.Select(a => (a.When, Bool: AsBool(a.Then))).ToList();
             return new BoolTerm(
                 Ex.Or([.. bools.Select(a => Ex.And(a.When, a.Bool.True))]),
-                Ex.Or([.. bools.Select(a => Ex.And(a.When, a.Bool.False))]));
+                Ex.Or([.. bools.Select(a => Ex.And(a.When, a.Bool.False))]))
+            {
+                Decided = Ex.Or([.. bools.Select(a => Ex.And(a.When, a.Bool.Decided))]),
+            };
         }
         return new CaseTerm(flat);
     }
@@ -423,14 +426,17 @@ internal sealed partial class Translator
         ConstTerm { Value: bool v } => v ? new BoolTerm(Ex.True, Ex.False) : new BoolTerm(Ex.False, Ex.True),
         ScalarTerm { Kind: ScalarKind.Bool } s => new BoolTerm(
             Ex.And(s.Defined, Expression.Equal(s.Value, Expression.Constant(true, typeof(bool?)))),
-            Ex.And(s.Defined, Expression.Equal(s.Value, Expression.Constant(false, typeof(bool?))))),
+            Ex.And(s.Defined, Expression.Equal(s.Value, Expression.Constant(false, typeof(bool?)))))
+        {
+            Decided = s.Strict().Defined,
+        },
         CaseTerm c => Cases(c.Arms.Select(a => (a.When, (Term)AsBool(a.Then)))) is BoolTerm b ? b : BoolTerm.Error,
         _ => BoolTerm.Error,
     };
 
     /// <summary>A boolean in value position, such as an operand of <c>==</c>.</summary>
     private static Term AsValue(Term term) => term is BoolTerm b
-        ? new ScalarTerm(Expression.Convert(b.True, typeof(bool?)), Ex.Or(b.True, b.False), ScalarKind.Bool, false)
+        ? new ScalarTerm(Expression.Convert(b.True, typeof(bool?)), b.Decided, ScalarKind.Bool, false)
         : term;
 
     private Term Ternary(BoolTerm condition, Term then, Term otherwise)
@@ -443,7 +449,10 @@ internal sealed partial class Translator
             var b = AsBool(otherwise);
             return new BoolTerm(
                 Ex.Or(Ex.And(condition.True, a.True), Ex.And(condition.False, b.True)),
-                Ex.Or(Ex.And(condition.True, a.False), Ex.And(condition.False, b.False)));
+                Ex.Or(Ex.And(condition.True, a.False), Ex.And(condition.False, b.False)))
+            {
+                Decided = Ex.Or(Ex.And(condition.True, a.Decided), Ex.And(condition.False, b.Decided)),
+            };
         }
         // CEL types both branches alike, so a whole-number literal beside an int branch is an int.
         (then, otherwise) = (IntLiteralBeside(then, otherwise), IntLiteralBeside(otherwise, then));
@@ -565,6 +574,12 @@ internal sealed partial class Translator
     private BoolTerm Compare(string op, Term left, Term right)
     {
         if (left is CaseTerm || right is CaseTerm) return AsBool(Over(left, right, (x, y) => Compare(op, x, y)));
+        if (op is "eq" or "ne" && AgainstLiteral(left, right) is var (flag, literal))
+        {
+            // Against true a boolean is itself and against false its negation: no second copy of it.
+            return literal == (op == "eq") ? flag : flag.Negate();
+        }
+        if (op is "eq" or "ne" && ByPolarity(left, right) is { } same) return op == "eq" ? same : same.Negate();
         var a = AsValue(left);
         var b = AsValue(right);
         if (a is ErrorTerm || b is ErrorTerm) return BoolTerm.Error;
@@ -589,6 +604,32 @@ internal sealed partial class Translator
             "eq" => Equality(s, b),
             "ne" => Equality(s, b).Negate(),
             _ => Ordering(op, s, b),
+        };
+    }
+
+    private static (BoolTerm Flag, bool Literal)? AgainstLiteral(Term left, Term right) => (left, right) switch
+    {
+        (BoolTerm flag, ConstTerm { Value: bool literal }) => (flag, literal),
+        (ConstTerm { Value: bool literal }, BoolTerm flag) => (flag, literal),
+        _ => null,
+    };
+
+    /// <summary>
+    /// Two booleans are equal where both are true or both are false. A boolean that states no predicate
+    /// for its decided rows is compared this way: as a value it would be read once to be decided, which
+    /// is both polarities, and once more to be true.
+    /// </summary>
+    private static BoolTerm? ByPolarity(Term left, Term right)
+    {
+        static bool Plain(Term t) => t is BoolTerm or ScalarTerm { Kind: ScalarKind.Bool, Nullable: false };
+        if (!Plain(left) || !Plain(right)) return null;
+        var (a, b) = (AsBool(left), AsBool(right));
+        if (a.StatesDecided && b.StatesDecided) return null;
+        return new BoolTerm(
+            Ex.Or(Ex.And(a.True, b.True), Ex.And(a.False, b.False)),
+            Ex.Or(Ex.And(a.True, b.False), Ex.And(a.False, b.True)))
+        {
+            Decided = Ex.And(a.Decided, b.Decided),
         };
     }
 
@@ -663,7 +704,7 @@ internal sealed partial class Translator
         if (other is ConstTerm { Value: CelNull })
         {
             return s.Nullable
-                ? new BoolTerm(Ex.And(s.Defined, Ex.IsNull(s.Value)), Ex.And(s.Defined, Ex.NotNull(s.Value)))
+                ? new BoolTerm(Ex.And(s.Defined, Ex.IsNull(s.Value)), Ex.And(s.Defined, Ex.NotNull(s.Value))) { Decided = s.Defined }
                 : Settled(false, s.Defined);
         }
         if (other is ConstTerm c)
@@ -679,7 +720,10 @@ internal sealed partial class Translator
             var equal = ValueEquals(s, ConstExpression(c.Value, s.Value.Type));
             return new BoolTerm(
                 Ex.And(s.Defined, Ex.NotNull(s.Value), equal),
-                Ex.And(s.Defined, s.Nullable ? Ex.Or(Ex.IsNull(s.Value), Ex.And(Ex.NotNull(s.Value), Ex.Not(equal))) : Ex.Not(equal)));
+                Ex.And(s.Defined, s.Nullable ? Ex.Or(Ex.IsNull(s.Value), Ex.And(Ex.NotNull(s.Value), Ex.Not(equal))) : Ex.Not(equal)))
+            {
+                Decided = s.Defined,
+            };
         }
         var t = (ScalarTerm)other;
         RefuseTextualTimestamp(s.Kind, t.Kind);
@@ -697,7 +741,10 @@ internal sealed partial class Translator
             t.Nullable ? Ex.And(Ex.NotNull(s.Value), Ex.IsNull(t.Value)) : Ex.False);
         return new BoolTerm(
             Ex.And(defined, Ex.Or(Ex.And(present, eq), bothNull)),
-            Ex.And(defined, Ex.Or(Ex.And(present, Ex.Not(eq)), oneNull)));
+            Ex.And(defined, Ex.Or(Ex.And(present, Ex.Not(eq)), oneNull)))
+        {
+            Decided = defined,
+        };
     }
 
     private static void RefuseTextualTimestamp(ScalarKind a, ScalarKind? b)
@@ -779,11 +826,17 @@ internal sealed partial class Translator
         {
             return new BoolTerm(
                 Ex.And(defined, PaddedOrder(op, strict.Value, otherValue)),
-                Ex.And(defined, PaddedOrder(negated, strict.Value, otherValue)));
+                Ex.And(defined, PaddedOrder(negated, strict.Value, otherValue)))
+            {
+                Decided = defined,
+            };
         }
         return new BoolTerm(
             Ex.And(defined, CompareValues(op, strict.Value, otherValue, kind.Value)),
-            Ex.And(defined, CompareValues(negated, strict.Value, otherValue, kind.Value)));
+            Ex.And(defined, CompareValues(negated, strict.Value, otherValue, kind.Value)))
+        {
+            Decided = defined,
+        };
     }
 
     /// <summary>
@@ -1048,9 +1101,7 @@ internal sealed partial class Translator
                     }
                     var e = Expression.Parameter(l.ElementType, "e");
                     var eq = Compare("eq", l.Element(e), needle);
-                    return new BoolTerm(
-                        Ex.And(l.Defined, needleDefined, Any(l, e, eq.True)),
-                        Ex.And(l.Defined, needleDefined, All(l, e, eq.False)));
+                    return Exists(l, e, eq, Ex.And(l.Defined, needleDefined));
                 }
             case CountedList:
                 throw Refuse("Membership in an intersect() over related rows has no translation.");
@@ -1089,8 +1140,12 @@ internal sealed partial class Translator
     }
 
     /// <summary>Some row satisfies <paramref name="p"/>, or none can: an error where <paramref name="defined"/> does not hold.</summary>
-    private static BoolTerm Exists(ListTerm l, ParameterExpression e, BoolTerm p, Expression defined) =>
-        new(Ex.And(defined, Any(l, e, p.True)), Ex.And(defined, All(l, e, p.False)));
+    private static BoolTerm Exists(ListTerm l, ParameterExpression e, BoolTerm p, Expression defined)
+    {
+        var exists = new BoolTerm(Ex.And(defined, Any(l, e, p.True)), Ex.And(defined, All(l, e, p.False)));
+        // Over a body that is never an error, some row satisfies it or none does.
+        return Ex.IsTrue(p.Decided) ? exists with { Decided = defined } : exists;
+    }
 
     private static Expression Count(ListTerm l, ParameterExpression e, Expression body) =>
         Ex.IsFalse(body) ? Expression.Constant(0) : Ex.Call(nameof(Enumerable.Count), l.ElementType, l.Source, Ex.Lambda(body, e));
@@ -1269,7 +1324,8 @@ internal sealed partial class Translator
     };
 
     /// <summary>A two-valued predicate, an error where <paramref name="defined"/> does not hold.</summary>
-    private static BoolTerm Test(Expression defined, Expression predicate) => new(Ex.And(defined, predicate), Ex.And(defined, Ex.Not(predicate)));
+    private static BoolTerm Test(Expression defined, Expression predicate) =>
+        new(Ex.And(defined, predicate), Ex.And(defined, Ex.Not(predicate))) { Decided = defined };
 
     private static (Expression Value, Expression Defined) StringOperand(Term t) => t switch
     {
@@ -1866,7 +1922,7 @@ internal sealed partial class Translator
             flag.Strict().Defined, ScalarKind.String, false),
         BoolTerm flag => new ScalarTerm(
             Expression.Condition(flag.True, Expression.Constant("true"), Expression.Constant("false")),
-            Ex.Or(flag.True, flag.False), ScalarKind.String, false),
+            flag.Decided, ScalarKind.String, false),
         ScalarTerm { Kind: ScalarKind.Double or ScalarKind.Int } number => new NumberTextTerm(number.Strict()),
         _ when IsList(term) => ErrorTerm.Instance,
         ConstTerm { Value: double } => throw Refuse("string() of a number literal has no translation: the plan does not say whether CEL typed it as an int, spelled \"1000000\", or a double, spelled \"1e+06\"."),
@@ -2184,31 +2240,48 @@ internal sealed partial class Translator
             case "exists_one":
                 {
                     var p = AsBool(Translate(body, inner));
-                    var decided = Ex.And(l.Defined, All(l, e, Ex.Or(p.True, p.False)));
+                    var decided = Ex.And(l.Defined, All(l, e, p.Decided));
                     return Test(decided, Expression.Equal(Count(l, e, p.True), Expression.Constant(1)));
                 }
             case "filter":
                 {
                     var p = AsBool(Translate(body, inner));
                     var source = Ex.Call(nameof(Enumerable.Where), l.ElementType, l.Source, Ex.Lambda(p.True, e));
-                    return new ListTerm(source, l.ElementType, l.Element, Ex.And(l.Defined, All(l, e, Ex.Or(p.True, p.False))));
+                    return new ListTerm(source, l.ElementType, l.Element, Ex.And(l.Defined, All(l, e, p.Decided)));
                 }
             default:
                 {
                     var mapped = Translate(body, inner);
                     var defined = mapped switch
                     {
-                        BoolTerm b => Ex.Or(b.True, b.False),
+                        BoolTerm b => b.Decided,
                         ScalarTerm s => s.Defined,
                         ErrorTerm => Ex.False,
                         ConstTerm => Ex.True,
                         CaseTerm c => Ex.Or([.. c.Arms.Select(a => a.When)]),
                         _ => throw Refuse("map() producing lists or objects has no translation."),
                     };
-                    Term Element(Expression x) => Translate(body, Scope(x));
+                    // The list is defined only where every element is, so under it a boolean element is always decided.
+                    Term Element(Expression x) => Translate(body, Scope(x)) switch
+                    {
+                        BoolTerm b => b with { Decided = Ex.True },
+                        var element => element,
+                    };
                     return new ListTerm(l.Source, l.ElementType, Element, Ex.And(l.Defined, All(l, e, defined)), l.Position);
                 }
         }
+    }
+
+    /// <summary>One of the predicates holds and no other: each is read once, where a disjunction of "this one and no other" reads it once per predicate.</summary>
+    private static Expression ExactlyOne(IReadOnlyList<Expression> predicates)
+    {
+        var certain = predicates.Count(Ex.IsTrue);
+        var open = predicates.Where(p => !Ex.IsTrue(p) && !Ex.IsFalse(p)).ToList();
+        if (certain > 1) return Ex.False;
+        if (certain == 1) return Ex.Not(Ex.Or([.. open]));
+        if (open.Count <= 1) return Ex.Or([.. open]);
+        var count = open.Select(p => (Expression)Expression.Condition(p, Expression.Constant(1), Expression.Constant(0))).Aggregate(Expression.Add);
+        return Expression.Equal(count, Expression.Constant(1));
     }
 
     private Term MacroOverItems(string op, IReadOnlyList<Term> items, string? index, string variable, Operand body, ImmutableDictionary<string, Term> scope, Expression? listDefined = null)
@@ -2230,13 +2303,11 @@ internal sealed partial class Translator
         var results = items.Select((_, k) => AsBool(Translate(body, Scope(k)))).ToList();
         if (op == "filter")
         {
-            var decided = Ex.And([defined, .. results.Select(r => Ex.Or(r.True, r.False))]);
+            var decided = Ex.And([defined, .. results.Select(r => r.Decided)]);
             return new GuardedList([.. results.Select((r, k) => (r.True, items[k]))], decided);
         }
         if (op == "exists") return BoolTerm.AnyOf(results).When(defined);
         if (op == "all") return BoolTerm.AllOf(results).When(defined);
-        var exactlyOne = Ex.Or([.. results.Select((r, i) => Ex.And([r.True, .. results.Where((_, j) => j != i).Select(o => o.False)]))]);
-        var allDecided = Ex.And([.. results.Select(r => Ex.Or(r.True, r.False))]);
-        return new BoolTerm(exactlyOne, Ex.And(allDecided, Ex.Not(exactlyOne))).When(defined);
+        return Test(Ex.And([defined, .. results.Select(r => r.Decided)]), ExactlyOne([.. results.Select(r => r.True)]));
     }
 }
