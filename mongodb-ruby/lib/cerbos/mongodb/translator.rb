@@ -31,6 +31,9 @@ module Cerbos
       # Operators whose second operand is a lambda that binds an iteration variable.
       LAMBDA_BINDING = Guards::LAMBDA_BINDING
 
+      # The macros that answer a boolean.
+      QUANTIFIERS = %w[exists all exists_one].freeze
+
       # `value OP field` is `field MIRROR(OP) value`.
       MIRRORED = {"eq" => "eq", "ne" => "ne", "lt" => "gt", "le" => "ge", "gt" => "lt", "ge" => "le"}.freeze
 
@@ -94,25 +97,37 @@ module Cerbos
         when "list"
           return Plan::Value.new(operands.map(&:value)) if operands.all? { |child| value?(child) }
         when "struct"
-          pairs = operands.map { |field|
-            next nil unless expression_with?(field, "set-field") && field.operands.length == 2
-
-            key, value = field.operands
-            next nil unless value?(key) && string?(key.value) && value?(value)
-
-            [key.value, value.value]
-          }
-          if pairs.none?(&:nil?) && pairs.map(&:first).uniq.length == pairs.length
-            return Plan::Value.new(pairs.to_h)
-          end
+          map = constant_map(operands)
+          return map if map
         when "index"
           member = map_member(*operands)
           return member if member
+        when "dyn"
+          # dyn() only loosens CEL's type check, and a list reads the same with or without it.
+          # Around a number it stays refused: the check it loosens is what types a literal
+          # beside an int, which the plan does not carry.
+          return operands[0] if operands.length == 1 && Aggregation.list_typed?(operands[0])
         when *Aggregation::COMPARISONS.keys
           truncated = sub_millisecond_comparison(operand.operator, operands)
           return truncated if truncated
         end
         Plan::Expression.new(operand.operator, operands)
+      end
+
+      # A map constructor whose every key is a distinct string constant and every value a
+      # constant, as the constant it builds; nil for any other.
+      def constant_map(fields)
+        pairs = fields.map { |field|
+          next nil unless expression_with?(field, "set-field") && field.operands.length == 2
+
+          key, value = field.operands
+          next nil unless value?(key) && string?(key.value) && value?(value)
+
+          [key.value, value.value]
+        }
+        return nil unless pairs.none?(&:nil?) && pairs.map(&:first).uniq.length == pairs.length
+
+        Plan::Value.new(pairs.to_h)
       end
 
       # `x["key"]` reads the same map entry as `x.key`, and raises in CEL where the key is missing
@@ -166,9 +181,6 @@ module Cerbos
           !Timestamp.sub_millisecond_floor(operand.operands[0].value).nil?
       end
 
-      # Whether a constant is a list or a map, which a scalar field never equals.
-      def composite?(value) = value.is_a?(Array) || value.is_a?(Hash)
-
       # Inside a collection predicate, only the iteration variable can be expressed per element.
       def assert_scoped(reference, scope)
         return unless scope.collection?
@@ -189,49 +201,96 @@ module Cerbos
         # A literal value list arrives as a macro's collection operand when the planner could not
         # unroll it over a known collection (more than 10 elements). None of the relation
         # requirements below can be satisfied by a literal, so it is folded first.
-        if LAMBDA_BINDING.include?(operator) && operands.length == 2 && value?(operands[0])
+        # Unrolled, a literal-list macro writes its body once per element, so one nested in
+        # another is written once per pair, and so on per level. The three-valued evaluation
+        # ranges over each list instead and writes every body once, so it is tried first where
+        # it can stand.
+        if QUANTIFIERS.include?(operator) && nests_literal_macros?(expression) && logic_can_stand?(expression, scope)
+          begin
+            return {"$expr" => {"$eq" => [Logic.truth(expression, mapper), true]}}
+          rescue UnsupportedError
+            # No three-valued form: unrolled below.
+          end
+        end
+        if literal_quantifier?(expression)
           return fold_literal_collection(operator, operands[0], operands[1]) { |body| build(body, mapper, scope) }
         end
 
         case operator
-        when "and" then {"$and" => operands.map { |op| build(op, mapper, scope) }}
-        when "or" then {"$or" => operands.map { |op| build(op, mapper, scope) }}
+        when "and", "or" then {"$#{operator}" => operands.map { |op| build(op, mapper, scope) }}
         when "not" then translate_not(operands, mapper, scope)
-        when *Aggregation::COMPARISONS.keys
-          with_logic_fallback(expression, mapper, scope, true) { translate_comparison(operator, operands, mapper, scope) }
-        when "in" then with_logic_fallback(expression, mapper, scope, true) { translate_in(operands, mapper, scope) }
+        when *LOGIC_FALLBACK
+          with_logic_fallback(expression, mapper, scope, true) { filter_form(expression, mapper, scope) }
         when "matches" then translate_matches(operands, mapper, scope)
         when "has" then translate_has(operands, mapper, scope, negated: false)
         when "contains", "startsWith", "endsWith" then translate_string_predicate(expression, mapper, scope)
-        when "hasIntersection"
-          with_logic_fallback(expression, mapper, scope, true) { translate_has_intersection(operands, mapper, scope) }
-        when "exists", "all"
-          with_logic_fallback(expression, mapper, scope, true) { translate_quantifier(operator, operands, mapper, scope) }
-        when "exists_one"
-          with_logic_fallback(expression, mapper, scope, true) { translate_exists_one(operands, mapper, scope, negated: false) }
         when "filter", "map", "except", "intersect"
           # A list where CEL needs a boolean is a runtime type error, which denies under either
           # polarity: `filter(...)` is not `size(filter(...)) > 0` (cerbos/query-plan-adapters#313).
-          raise UnsupportedError, "#{operator}() returns a list, not a boolean" if scope.collection?
-
-          {"$expr" => {"$eq" => [Logic.truth(expression, mapper), true]}}
-        when "isSubset"
-          if scope.collection?
-            raise UnsupportedError, "isSubset inside a collection predicate needs $expr, which MongoDB accepts only at the top level"
-          end
-
-          Guards.with_evaluation({"$expr" => {"$eq" => [Aggregation.build_expression(expression, mapper), true]}}, [expression], mapper)
+          three_valued(expression, mapper, scope, "#{operator}() returns a list, not a boolean")
+        when "isSubset" then translate_is_subset(expression, mapper, scope)
         when "lambda" then translate_lambda(operands, mapper, scope)
         when "if"
-          raise UnsupportedError, "if aggregation expressions inside collection predicates are unsupported" if scope.collection?
-
           # A ternary evaluates only the branch its condition selects, and CEL's three-valued
           # logic (Logic) says exactly which document that leaves an error.
-          {"$expr" => {"$eq" => [Logic.truth(expression, mapper), true]}}
-        when "ancestorOf", "descendentOf", "overlaps"
-          with_logic_fallback(expression, mapper, scope, true) { Hierarchy.build(operator, operands, mapper) }
+          three_valued(expression, mapper, scope, "if aggregation expressions inside collection predicates are unsupported")
         else
           raise UnsupportedError, "Unsupported operator: #{operator}"
+        end
+      end
+
+      def literal_quantifier?(expression)
+        QUANTIFIERS.include?(expression.operator) && expression.operands.length == 2 && value?(expression.operands[0])
+      end
+
+      def holds_literal_macro?(operand)
+        expression?(operand) && (literal_quantifier?(operand) || operand.operands.any? { |child| holds_literal_macro?(child) })
+      end
+
+      # Whether a macro over a literal list holds, in its body, another macro over a literal list.
+      def nests_literal_macros?(operand)
+        return false unless expression?(operand)
+        return holds_literal_macro?(operand.operands[1]) if literal_quantifier?(operand)
+
+        operand.operands.any? { |child| nests_literal_macros?(child) }
+      end
+
+      # Whether {$expr: Logic.truth(condition)} can stand where +condition+ does: MongoDB accepts
+      # $expr only at the top level, and Logic reads a null literal as the explicit convention
+      # does.
+      def logic_can_stand?(condition, scope)
+        !scope.collection? && !(@null_representation == :omitted && holds_null_literal?(condition))
+      end
+
+      # The documents CEL's three-valued logic (Logic) answers true on, which needs $expr.
+      def three_valued(expression, mapper, scope, refusal)
+        raise UnsupportedError, refusal if scope.collection?
+
+        {"$expr" => {"$eq" => [Logic.truth(expression, mapper), true]}}
+      end
+
+      def translate_is_subset(expression, mapper, scope)
+        if scope.collection?
+          raise UnsupportedError, "isSubset inside a collection predicate needs $expr, which MongoDB accepts only at the top level"
+        end
+
+        Guards.with_evaluation({"$expr" => {"$eq" => [Aggregation.build_expression(expression, mapper), true]}}, [expression], mapper)
+      end
+
+      # The operators with a query-filter form that, where it refuses, are evaluated in CEL's
+      # three-valued logic instead (with_logic_fallback).
+      LOGIC_FALLBACK = (Aggregation::COMPARISONS.keys + %w[in hasIntersection ancestorOf descendentOf overlaps] + QUANTIFIERS).freeze
+
+      def filter_form(expression, mapper, scope)
+        operator = expression.operator
+        operands = expression.operands
+        case operator
+        when "in" then translate_in(operands, mapper, scope)
+        when "hasIntersection" then translate_has_intersection(operands, mapper, scope)
+        when "exists", "all" then translate_quantifier(operator, operands, mapper, scope)
+        when "exists_one" then translate_exists_one(operands, mapper, scope, negated: false)
+        when "ancestorOf", "descendentOf", "overlaps" then Hierarchy.build(operator, operands, mapper)
+        else translate_comparison(operator, operands, mapper, scope)
         end
       end
 
@@ -303,17 +362,22 @@ module Cerbos
           return translate_exists_one(operand.operands, mapper, scope, negated: true)
         end
 
-        if (expression?(operand) && %w[exists exists_one all].include?(operand.operator)) ||
+        # A list has no negation: `!` over one raises, as a list in boolean position does.
+        if (expression?(operand) && QUANTIFIERS.include?(operand.operator)) || Aggregation.list_typed?(operand) ||
             !nullable_guard_exact?(operand, mapper, scope)
           return with_logic_fallback(operand, mapper, scope, false) {
             raise UnsupportedError, "not over nullable fields or collection macros cannot preserve Cerbos error semantics"
           }
         end
 
-        # with_evaluation ANDs its conjuncts OUTSIDE this $nor, which is where the absent-parent
-        # requirement has to sit: inside, the negation would flip it with the predicate (#315). A
-        # null or absent list is the same kind of error CEL denies, so its array requirement sits
-        # there too.
+        guarded_nor(operand, mapper, scope)
+      end
+
+      # The $nor of +operand+'s filter. with_evaluation ANDs its conjuncts OUTSIDE the $nor, which
+      # is where the absent-parent requirement has to sit: inside, the negation would flip it
+      # with the predicate (#315). A null or absent list is the same kind of error CEL denies, so
+      # its array requirement sits there too.
+      def guarded_nor(operand, mapper, scope)
         negated = {"$nor" => [build(operand, mapper, scope)]}
         # Inside a collection predicate an element's field is matched by path, as $expr cannot be.
         if scope.collection? && expression_with?(operand, "matches") && variable?(operand.operands[0])
@@ -340,8 +404,7 @@ module Cerbos
       def with_logic_fallback(condition, mapper, scope, polarity)
         yield
       rescue UnsupportedError => refusal
-        raise refusal if scope.collection? || refusal.is_a?(FinalUnsupportedError)
-        raise refusal if @null_representation == :omitted && holds_null_literal?(condition)
+        raise refusal if refusal.is_a?(FinalUnsupportedError) || !logic_can_stand?(condition, scope)
 
         begin
           {"$expr" => {"$eq" => [Logic.truth(condition, mapper), polarity]}}
@@ -419,24 +482,9 @@ module Cerbos
         both = [left, right]
         Aggregation.assert_exact_int_literals(operator, both)
 
-        # A timestamp or duration against a value of another type: no ordering overload, so an
-        # error on every document; `==` is false. The guard Aggregation declares for an ordering
-        # keeps every document out, outside any $nor a negation wraps this in.
-        if Aggregation.temporal_mismatch?(left, right, mapper)
-          if scope.collection?
-            raise UnsupportedError, "A comparison between CEL types inside a collection predicate needs $expr"
-          end
+        return temporal_mismatch(operator, both, mapper, scope) if Aggregation.temporal_mismatch?(left, right, mapper)
 
-          decided = !Aggregation::ORDERINGS.include?(operator) && operator == "ne"
-          return Guards.with_evaluation({"$expr" => decided}, [Plan::Expression.new(operator, both)], mapper)
-        end
-
-        # A null constant asks only whether the field is stored, which a Date still says.
-        if both.any? { |op| variable?(op) && mapper.value_type(op.name) == :date_time } && both.none? { |op| value?(op) && op.value.nil? }
-          raise FinalUnsupportedError,
-            "Bare temporal field comparison cannot preserve CEL string comparison: stored Dates " \
-            "discard the original lexical spelling; compare timestamp(...) values instead"
-        end
+        Aggregation.assert_no_bare_date(both, mapper)
         composite = both.find { |op| value?(op) && composite?(op.value) }
         other = composite && both.find { |op| !op.equal?(composite) }
         if composite && %w[eq ne].include?(operator) && !value?(other)
@@ -445,17 +493,9 @@ module Cerbos
         if composite && expression?(other)
           raise UnsupportedError, "An ordering against a list or map constant inside an expression is unsupported"
         end
-
         # Either operand an expression, or two fields: compare inside $expr.
-        if expression?(left) || expression?(right) || (variable?(left) && variable?(right))
-          if scope.collection?
-            raise UnsupportedError, "#{operator} aggregation expressions inside collection predicates are unsupported"
-          end
-
-          expr = Aggregation.compare(operator, Aggregation.build(left, mapper), Aggregation.build(right, mapper))
-          # The comparison itself is guarded too: an ordering between two types CEL cannot order
-          # is an error, which the guard keeps out under either polarity.
-          return Guards.with_evaluation({"$expr" => expr}, [Plan::Expression.new(operator, both)], mapper)
+        if both.any? { |op| expression?(op) } || both.all? { |op| variable?(op) }
+          return expression_comparison(operator, both, mapper, scope)
         end
 
         variable = both.find { |op| variable?(op) }
@@ -463,7 +503,11 @@ module Cerbos
         raise UnsupportedError, "#{operator} requires a field/value pair or aggregation operands" unless variable && value
 
         assert_scoped(variable.name, scope)
-        effective = variable.equal?(left) ? operator : MIRRORED.fetch(operator)
+        field_comparison(variable.equal?(left) ? operator : MIRRORED.fetch(operator), variable, value, mapper, scope)
+      end
+
+      # `field OP constant` as a query operator on the field.
+      def field_comparison(effective, variable, value, mapper, scope)
         whole = relation_against_scalar(variable, effective == "ne", mapper)
         return whole if whole
         # CEL has no ordering between types, so `aNumber < "5"` is an error that denies. A
@@ -486,6 +530,28 @@ module Cerbos
           value.value, "`#{effective}` against a null operand",
           array: array_answer(variable.name, effective == "ne", mapper, scope)
         )
+      end
+
+      # A timestamp or duration against a value of another type: no ordering overload, so an
+      # error on every document; `==` is false. The guard Aggregation declares for an ordering
+      # keeps every document out, outside any $nor a negation wraps this in.
+      def temporal_mismatch(operator, both, mapper, scope)
+        if scope.collection?
+          raise UnsupportedError, "A comparison between CEL types inside a collection predicate needs $expr"
+        end
+
+        Guards.with_evaluation({"$expr" => operator == "ne"}, [Plan::Expression.new(operator, both)], mapper)
+      end
+
+      # A comparison inside $expr. The comparison itself is guarded too: an ordering between two
+      # types CEL cannot order is an error, which the guard keeps out under either polarity.
+      def expression_comparison(operator, both, mapper, scope)
+        if scope.collection?
+          raise UnsupportedError, "#{operator} aggregation expressions inside collection predicates are unsupported"
+        end
+
+        expr = Aggregation.compare(operator, *both.map { |op| Aggregation.build(op, mapper) })
+        Guards.with_evaluation({"$expr" => expr}, [Plan::Expression.new(operator, both)], mapper)
       end
 
       def expr_inside?(node)
@@ -567,20 +633,7 @@ module Cerbos
       #
       # @return [Array(Object, Hash or nil)]
       def list_expression(operand, mapper)
-        if variable?(operand)
-          resolved = mapper.resolve_field(operand.name)
-          if resolved.relation.nil?
-            list = "$#{resolved.path.join(".")}"
-            return [mapper.object_ids?(operand.name) ? Aggregation.object_ids_as_hex(list) : list, nil]
-          end
-
-          relation = mapper.lookup(operand.name)&.relation
-          unless relation&.type == :many && relation.field && relation.requires_parent.nil?
-            raise UnsupportedError, "Whole-list comparison needs a plain field or a to-many relation's projected field"
-          end
-
-          return projected_list(relation, relation.field, mapper)
-        end
+        return field_list(operand, mapper) if variable?(operand)
         # A list the plan computes (a concatenation, intersect(), except(), a ternary between
         # lists): its value, null where CEL raises, which the caller's evaluation guards keep out.
         if Aggregation.list_typed?(operand) && %w[add intersect except if list].include?(operand.operator)
@@ -590,7 +643,26 @@ module Cerbos
           raise UnsupportedError, "Whole-list comparison needs a field, a relation projection or a map() over a relation"
         end
 
-        collection, lambda = operand.operands
+        mapped_list(*operand.operands, mapper)
+      end
+
+      def field_list(variable, mapper)
+        resolved = mapper.resolve_field(variable.name)
+        if resolved.relation.nil?
+          list = "$#{resolved.path.join(".")}"
+          return [mapper.object_ids?(variable.name) ? Aggregation.object_ids_as_hex(list) : list, nil]
+        end
+
+        relation = mapper.lookup(variable.name)&.relation
+        unless relation&.type == :many && relation.field && relation.requires_parent.nil?
+          raise UnsupportedError, "Whole-list comparison needs a plain field or a to-many relation's projected field"
+        end
+
+        projected_list(relation, relation.field, mapper)
+      end
+
+      # collection.map(e, e.field) over a to-many relation.
+      def mapped_list(collection, lambda, mapper)
         unless variable?(collection) && expression_with?(lambda, "lambda") && variable?(lambda.operands[0]) && variable?(lambda.operands[1])
           raise UnsupportedError, "map() in a whole-list comparison must project one field of each element"
         end
@@ -646,56 +718,51 @@ module Cerbos
         right = operand_at(operands, 1, "in requires a right operand")
         Aggregation.assert_exact_int_literals("in", [left, right])
 
-        if variable?(left) && value?(right)
-          raise UnsupportedError, "in with a field on the left requires an array value" unless right.value.is_a?(Array)
-
-          elements = right.value
-          if elements.any? { |element| composite?(element) }
-            # A field that declares a scalar value_type never equals a list or a map element.
-            # Undeclared, a query $in against an array field would also match the field's own
-            # elements, which CEL does not.
-            config = mapper.resolve_config(left.name)
-            unless config&.value_type && config.value_parser.nil?
-              raise UnsupportedError, "A list or map element in an `in` list needs the field's scalar value_type declared"
-            end
-
-            elements = elements.reject { |element| composite?(element) }
-          end
-
-          whole = relation_against_scalar(left, false, mapper)
-          return whole if whole
-
-          return value_comparison(
-            mapper, scope, left.name,
-            {"$in" => elements.map { |element| mapper.apply_value_parser(left.name, element) }},
-            elements, "a null element in an `in` list",
-            array: array_answer(left.name, false, mapper, scope)
-          )
-        end
-        if value?(left) && composite?(left.value)
-          return translate_composite_membership(left.value, right, mapper, scope)
-        end
-        if value?(left) && variable?(right)
-          if mapper.relation_of(right.name)&.type == :one
-            raise UnsupportedError,
-              "`in` over a to-one relation tests the related object's keys in CEL, which are the " \
-              "fields its subdocument carries, and the adapter has no filter for a subdocument's field names"
-          end
-
-          # A stored null list matches {$eq: null}, where `null in list` is an error to CEL.
-          comparison = if left.value.nil? && mapper.resolve_field(right.name).relation.nil?
-            {"$elemMatch" => {"$eq" => nil}}
-          else
-            {"$eq" => mapper.apply_value_parser(right.name, left.value)}
-          end
-          return value_comparison(
-            mapper, scope, right.name,
-            comparison,
-            left.value, "a null needle in a mapped-collection `in`"
-          )
-        end
+        return field_in_list(left, right, mapper, scope) if variable?(left) && value?(right)
+        return translate_composite_membership(left.value, right, mapper, scope) if value?(left) && composite?(left.value)
+        return value_in_field(left, right, mapper, scope) if value?(left) && variable?(right)
 
         raise UnsupportedError, "in supports only field-in-value-list or value-in-mapped-collection shapes"
+      end
+
+      def field_in_list(field, list, mapper, scope)
+        raise UnsupportedError, "in with a field on the left requires an array value" unless list.value.is_a?(Array)
+
+        elements = list.value
+        if elements.any? { |element| composite?(element) }
+          # A field that declares a scalar value_type never equals a list or a map element.
+          # Undeclared, a query $in against an array field would also match the field's own
+          # elements, which CEL does not.
+          config = mapper.resolve_config(field.name)
+          unless config&.value_type && config.value_parser.nil?
+            raise UnsupportedError, "A list or map element in an `in` list needs the field's scalar value_type declared"
+          end
+
+          elements = elements.reject { |element| composite?(element) }
+        end
+
+        relation_against_scalar(field, false, mapper) || value_comparison(
+          mapper, scope, field.name,
+          {"$in" => elements.map { |element| mapper.apply_value_parser(field.name, element) }},
+          elements, "a null element in an `in` list",
+          array: array_answer(field.name, false, mapper, scope)
+        )
+      end
+
+      def value_in_field(needle, list, mapper, scope)
+        if mapper.relation_of(list.name)&.type == :one
+          raise UnsupportedError,
+            "`in` over a to-one relation tests the related object's keys in CEL, which are the " \
+            "fields its subdocument carries, and the adapter has no filter for a subdocument's field names"
+        end
+
+        # A stored null list matches {$eq: null}, where `null in list` is an error to CEL.
+        comparison = if needle.value.nil? && mapper.resolve_field(list.name).relation.nil?
+          {"$elemMatch" => {"$eq" => nil}}
+        else
+          {"$eq" => mapper.apply_value_parser(list.name, needle.value)}
+        end
+        value_comparison(mapper, scope, list.name, comparison, needle.value, "a null needle in a mapped-collection `in`")
       end
 
       # `[..] in list`: a list needle, compared whole with each element inside $expr (see
@@ -799,7 +866,13 @@ module Cerbos
         end
 
         elements = values.value.map { |element| mapper.apply_value_parser(collection.name, element) }
-        leaf(mapper, scope, collection.name, {"$in" => elements}, nullable: false, require_exists: values.value.include?(nil))
+        membership = leaf(mapper, scope, collection.name, {"$in" => elements}, nullable: false, require_exists: values.value.include?(nil))
+        resolved = mapper.resolve_field(collection.name)
+        return membership if scope.collection? || resolved.relation&.type != :one
+
+        # A field of a to-one subdocument may hold a scalar, which $in matches as it matches an
+        # element. hasIntersection has no overload for one, so only an array may match.
+        {"$and" => [membership, {"$expr" => {"$isArray" => "$#{resolved.path.join(".")}"}}]}
       end
 
       # hasIntersection(collection.map(e, e.field), [values]): some element's field is in the list.
@@ -944,8 +1017,7 @@ module Cerbos
         value = body.operands.find { |op| value?(op) }
         return nil unless reference && value
         return nil unless reference.name == variable || reference.name.start_with?("#{variable}.")
-        scalar = string?(value.value) || boolean?(value.value) || (number?(value.value) && !(value.value.is_a?(Float) && value.value.nan?))
-        return nil unless scalar
+        return nil if value.value.nil? || !comparable_scalar?(value.value)
 
         [reference.name, value.value]
       end
@@ -968,12 +1040,6 @@ module Cerbos
       # exists/all into an or/and chain itself. Apply the same fold here, so the filter does not
       # depend on which side of that threshold the collection lands.
       def fold_literal_collection(operator, collection, lambda)
-        unless %w[exists all exists_one].include?(operator)
-          raise UnsupportedError,
-            "#{operator} over a literal collection value is not supported. " \
-            "Only exists(), all() and exists_one() can be folded into a flat filter."
-        end
-
         elements = collection.value
         raise UnsupportedError, "#{operator} over a literal collection requires a list value" unless elements.is_a?(Array)
         raise UnsupportedError, "Second operand of #{operator} must be a lambda expression" unless expression_with?(lambda, "lambda")

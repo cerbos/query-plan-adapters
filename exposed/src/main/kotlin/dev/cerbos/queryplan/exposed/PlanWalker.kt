@@ -69,17 +69,22 @@ internal class PlanWalker(private val translation: Translation) {
             "has" -> translation.presence.translate(operands, scope)
             "overlaps", "ancestorOf", "descendentOf" -> translation.hierarchy.translate(operator, operands, scope)
             "matches" -> matches(operands, scope)
-            else -> matchesComparedWithBoolean(operator, operands, scope)
-                ?: conditionComparedWithBoolean(operator, operands, scope)
-                ?: textOfConditionCompared(operator, operands, scope)
-                ?: (
-                    PlanRewrites.intersectionEmptiness(operator, operands)
-                        ?: PlanRewrites.differenceEmptiness(operator, operands, scope)
-                    )?.let { traverse(it, scope) }
-                ?: mapLiteralLookup(operator, operands, scope)
-                ?: translation.comparisons.translate(operator, operands, scope)
+            else -> comparison(operator, operands, scope)
         }
     }
+
+    /** A comparison, after the shapes that rewrite into others. */
+    private fun comparison(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean> =
+        matchesComparedWithBoolean(operator, operands, scope)
+            ?: conditionComparedWithBoolean(operator, operands, scope)
+            ?: textOfConditionCompared(operator, operands, scope)
+            ?: (
+                PlanRewrites.intersectionEmptiness(operator, operands)
+                    ?: PlanRewrites.differenceEmptiness(operator, operands, scope)
+                )?.let { traverse(it, scope) }
+            ?: mapLiteralLookup(operator, operands, scope)
+            ?: comparedWithCondition(operator, operands, scope)
+            ?: translation.comparisons.translate(operator, operands, scope)
 
     /**
      * `in`, after the shapes that rewrite into others: a ternary operand (substituted in place),
@@ -107,6 +112,10 @@ internal class PlanWalker(private val translation: Translation) {
             return overComputedList(elements, elements.map { PlanRewrites.expression("eq", operands[0], it) }, true, scope)
         }
         computedNeedle(operands[0], haystack)?.let { return traverse(it, scope) }
+        // `(a < b) in list`: the condition picks which boolean is looked for.
+        if (isCondition(operands[0]) && operands[1].nodeCase == Operand.NodeCase.VARIABLE) {
+            return selectedByCondition(operands[0], scope) { PlanRewrites.expression("in", it, operands[1]) }
+        }
         return translation.membership.translateIn(operands, scope)
     }
 
@@ -118,21 +127,26 @@ internal class PlanWalker(private val translation: Translation) {
         if (needle.nodeCase != Operand.NodeCase.EXPRESSION || haystack !is List<*>) return null
         val operator = needle.expression.operator
         val boolean = operator in BOOLEAN_OPERATORS
-        if (!boolean && operator != "size" && operator != "if") return null
+        val arithmetic = operator in ArithmeticTranslator.ARITHMETIC_OPS
+        if (!boolean && !arithmetic && operator != "size" && operator != "if") return null
+        // `+` also concatenates, and a string element is what a concatenation could equal.
+        if (arithmetic && haystack.any { it is String }) return null
         val terms = haystack.mapNotNull { element ->
             when {
                 element == null -> null
-                boolean -> when (element) {
-                    true -> needle
-                    false -> PlanRewrites.expression("not", needle)
-                    else -> null
-                }
-                operator == "size" && element !is Number -> null
+                boolean -> booleanTerm(needle, element)
+                (operator == "size" || arithmetic) && element !is Number -> null
                 else -> PlanRewrites.expression("eq", needle, PlanRewrites.constant(PlanValues.toValue(element) ?: return null))
             }
         }.distinct()
         if (terms.isEmpty()) return null
         return if (terms.size == 1) terms[0] else PlanRewrites.expression("or", *terms.toTypedArray())
+    }
+
+    private fun booleanTerm(condition: Operand, element: Any): Operand? = when (element) {
+        true -> condition
+        false -> PlanRewrites.expression("not", condition)
+        else -> null
     }
 
     /**
@@ -255,6 +269,28 @@ internal class PlanWalker(private val translation: Translation) {
         return if (expected == (operator == "eq")) translated else TriLogic.not(translated)
     }
 
+    /**
+     * `attribute == (a < b)`: the condition is a bool or an error, so it picks which boolean the
+     * attribute is compared with. `null` when the node is not that shape.
+     */
+    private fun comparedWithCondition(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean>? {
+        if ((operator != "eq" && operator != "ne") || operands.size != 2) return null
+        val condition = operands.lastOrNull(::isCondition) ?: return null
+        val other = operands.first { it !== condition }
+        if (other.nodeCase != Operand.NodeCase.VARIABLE) return null
+        return selectedByCondition(condition, scope) { PlanRewrites.expression(operator, other, it) }
+    }
+
+    /** `condition ? shape(true) : shape(false)`, UNKNOWN where the condition raises. */
+    private fun selectedByCondition(condition: Operand, scope: Scope, shape: (Operand) -> Operand): Op<Boolean> {
+        fun given(value: Boolean) =
+            traverse(shape(PlanRewrites.constant(com.google.protobuf.Value.newBuilder().setBoolValue(value).build())), scope)
+        return TriLogic.ternary(traverse(condition, scope), given(true), given(false))
+    }
+
+    private fun isCondition(operand: Operand): Boolean =
+        operand.nodeCase == Operand.NodeCase.EXPRESSION && operand.expression.operator in BOOLEAN_OPERATORS
+
     /** `string(condition) ==/!= "literal"`: the condition, its negation, or FALSE, keeping its UNKNOWN. `null` otherwise. */
     private fun textOfConditionCompared(operator: String, operands: List<Operand>, scope: Scope): Op<Boolean>? {
         if ((operator != "eq" && operator != "ne") || operands.size != 2) return null
@@ -269,7 +305,7 @@ internal class PlanWalker(private val translation: Translation) {
         val equal = when (text) {
             "true" -> condition
             "false" -> TriLogic.not(condition)
-            else -> TriLogic.baseUnlessUnknown(Op.FALSE, TriLogic.not(TriLogic.determined(condition)))
+            else -> TriLogic.falseUnlessUnknown(condition)
         }
         return if (operator == "eq") equal else TriLogic.not(equal)
     }
@@ -303,8 +339,8 @@ internal class PlanWalker(private val translation: Translation) {
 
     /**
      * Runs [body] one macro level deeper, refusing past [Options.maxMacroDepth]. Every collection
-     * macro wraps its translation in this: each level multiplies the correlated subqueries the
-     * filter carries, and the bound is what keeps that finite.
+     * macro wraps its translation in this: a fold over a literal list repeats everything under it
+     * once per element, and the bound is what keeps that finite.
      */
     fun <T> enterMacro(operator: String, body: () -> T): T {
         val limit = translation.options.maxMacroDepth

@@ -4,6 +4,7 @@ require "arel"
 
 require_relative "errors"
 require_relative "timestamps"
+require_relative "truth"
 
 module Cerbos
   module ActiveRecord
@@ -155,10 +156,12 @@ module Cerbos
       #
       # Omit ELSE on purpose: with no matching WHEN the CASE is NULL, like a CEL error, so the
       # row is excluded even under NOT. An ELSE would let those rows in.
+      #
+      # A WHEN reads NULL as FALSE, so it takes only where its condition is TRUE. See {Truth}.
       def case_node(whens, else_value: :__omitted__)
         node = Arel::Nodes::Case.new
         whens.each do |condition, result|
-          node = node.when(to_predicate(condition)).then(quote(to_predicate(result)))
+          node = node.when(Truth.true_where(to_predicate(condition))).then(quote(to_predicate(result)))
         end
         node = node.else(quote(to_predicate(else_value))) unless else_value == :__omitted__
         Arel::Nodes::Grouping.new(node)
@@ -267,10 +270,9 @@ module Cerbos
       # Inside an AND, a conjunct may be NULL only where an `IS NOT NULL` before it is false.
       def never_null?(node, known = [])
         case node
-        when Arel::Nodes::Grouping then never_null?(node.expr, known)
+        when Arel::Nodes::Grouping, Arel::Nodes::Not then never_null?(node.expr, known)
         when Arel::Nodes::SqlLiteral then node.equal?(TRUE_SQL) || node.equal?(FALSE_SQL)
         when Arel::Nodes::Exists then true
-        when Arel::Nodes::Not then never_null?(node.expr, known)
         when Arel::Nodes::And
           known = known.dup
           node.children.all? do |child|

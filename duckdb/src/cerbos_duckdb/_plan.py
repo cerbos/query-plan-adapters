@@ -1,4 +1,4 @@
-# Copyright 2021-2026 Zenauth Ltd.
+# Copyright 2021-2027 Zenauth Ltd.
 # SPDX-License-Identifier: Apache-2.0
 
 """The plan's condition tree, decoded from either SDK client's response."""
@@ -98,8 +98,17 @@ def _rewrite_set_function(n: Node) -> Node:
 
     lst, literal = n.operands
     first_literal = literal_list(lst)
-    if first_literal == literal_list(literal):
+    if first_literal and literal_list(literal):
         return n
+    if not first_literal and not literal_list(literal):
+        if n.operator == "hasAny":
+            return expr_node("hasIntersection", lst, literal)
+        if n.operator == "hasAll":
+            return expr_node("isSubset", literal, lst)
+        subset = expr_node("isSubset", lst, literal)
+        if n.operator == "hasOnly":
+            return subset
+        return expr_node("and", subset, expr_node("isSubset", literal, lst))
     if first_literal:
         lst, literal = literal, lst
     values = literal.value

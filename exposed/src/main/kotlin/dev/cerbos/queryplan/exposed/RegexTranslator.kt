@@ -73,48 +73,41 @@ internal class RegexTranslator(private val translation: Translation) {
     /** One top-level alternative, or `null` when it matches every string. */
     private fun alternative(column: Expression<*>, alternative: Node, pattern: String): Op<Boolean>? {
         val parts = (if (alternative is Node.Cat) alternative.parts else listOf(alternative)).toMutableList()
-        var start = false
-        var end = false
-        while (parts.isNotEmpty() && parts.first() is Node.Begin) {
-            parts.removeAt(0)
-            start = true
-        }
-        while (parts.isNotEmpty() && parts.last() is Node.End) {
-            parts.removeAt(parts.size - 1)
-            end = true
-        }
+        val start = stripAnchors(parts, fromEnd = false)
+        val end = stripAnchors(parts, fromEnd = true)
         if (parts.any(::containsAnchor)) throw unsupported(pattern, "an anchor inside the pattern")
         trimUnanchoredEnds(parts, start, end)
 
-        // ^.{n,m}$ and ^.{n,}$: a length in code points, on one line.
-        val run = parts.singleOrNull()
-        if (start && end && run is Node.Rep && run.node is Node.Dot && run.min > 1) {
-            val length = CountChars(column)
-            val bounds = listOfNotNull(
-                GreaterEqOp(length, intParam(run.min)),
-                if (run.max >= 0) LessEqOp(length, intParam(run.max)) else null,
-            )
-            return TriLogic.and(TriLogic.and(bounds), TriLogic.not(holdsNewline(column)))
+        val run = parts.singleOrNull() as? Node.Rep
+        if (start && end && run != null) {
+            if (run.node is Node.Dot && run.min > 1) return codePointLength(column, run)
+            if (run.max < 0 && run.node is Node.Cls && run.min <= 1) return onlyMembers(column, run.node, run.min)
         }
 
-        // ^[set]*$ and ^[set]+$: every character is a member.
-        val only = parts.singleOrNull()
-        if (start && end && only is Node.Rep && only.max < 0 && only.node is Node.Cls && only.min <= 1) {
-            var rest: Expression<*> = column
-            for (member in only.node.members) {
-                rest = CustomFunction<String>(
-                    "REPLACE",
-                    TextColumnType(),
-                    rest,
-                    ExactString.param(String(Character.toChars(member))),
-                    ExactString.param(""),
-                )
-            }
-            val onlyMembers = EqOp(rest, ExactString.param(""))
-            return if (only.min == 0) onlyMembers else TriLogic.and(onlyMembers, NeqOp(column, ExactString.param("")))
-        }
+        val (segments, wildcards) = splitAtWildcards(parts, pattern)
 
-        // Finite segments separated by .* / .+ wildcards.
+        if (wildcards.isEmpty()) {
+            val strings = segments[0]
+            if ("" in strings && !(start && end)) return null
+            if (start && end) return TriLogic.or(strings.map { EqOp(column, ExactString.param(it)) })
+            return TriLogic.or(strings.map { literalLike(column, it, leadingWildcard = !start, trailingWildcard = !end) })
+        }
+        if (!start || !end) throw unsupported(pattern, "an unanchored .* or .+")
+        return wildcardMatch(column, segments, wildcards, pattern)
+    }
+
+    /** Drops the `^`s leading [parts], or the `$`s trailing it; whether there was one. */
+    private fun stripAnchors(parts: MutableList<Node>, fromEnd: Boolean): Boolean {
+        var anchored = false
+        while (parts.isNotEmpty() && (if (fromEnd) parts.last() is Node.End else parts.first() is Node.Begin)) {
+            parts.removeAt(if (fromEnd) parts.size - 1 else 0)
+            anchored = true
+        }
+        return anchored
+    }
+
+    /** Finite segments separated by `.*` / `.+` wildcards. */
+    private fun splitAtWildcards(parts: List<Node>, pattern: String): Pair<List<Set<String>>, List<String>> {
         val segments = mutableListOf<Set<String>>()
         val wildcards = mutableListOf<String>()
         var pending = mutableListOf<Node>()
@@ -128,15 +121,42 @@ internal class RegexTranslator(private val translation: Translation) {
             }
         }
         segments += expand(Node.Cat(pending), pattern)
+        return segments to wildcards
+    }
 
-        if (wildcards.isEmpty()) {
-            val strings = segments[0]
-            if ("" in strings && !(start && end)) return null
-            if (start && end) return TriLogic.or(strings.map { EqOp(column, ExactString.param(it)) })
-            return TriLogic.or(strings.map { literalLike(column, it, leadingWildcard = !start, trailingWildcard = !end) })
+    /** `^.{n,m}$` and `^.{n,}$`: a length in code points, on one line. */
+    private fun codePointLength(column: Expression<*>, run: Node.Rep): Op<Boolean> {
+        val length = CountChars(column)
+        val bounds = listOfNotNull(
+            GreaterEqOp(length, intParam(run.min)),
+            if (run.max >= 0) LessEqOp(length, intParam(run.max)) else null,
+        )
+        return TriLogic.and(TriLogic.and(bounds), TriLogic.not(holdsNewline(column)))
+    }
+
+    /** `^[set]*$` and `^[set]+$`: every character is a member, so removing the members leaves nothing. */
+    private fun onlyMembers(column: Expression<*>, set: Node.Cls, min: Int): Op<Boolean> {
+        var rest: Expression<*> = column
+        for (member in set.members) {
+            rest = CustomFunction<String>(
+                "REPLACE",
+                TextColumnType(),
+                rest,
+                ExactString.param(String(Character.toChars(member))),
+                ExactString.param(""),
+            )
         }
+        val onlyMembers = EqOp(rest, ExactString.param(""))
+        return if (min == 0) onlyMembers else TriLogic.and(onlyMembers, NeqOp(column, ExactString.param("")))
+    }
 
-        if (!start || !end) throw unsupported(pattern, "an unanchored .* or .+")
+    /** Anchored finite [segments] with a `.*` or `.+` between each pair, as one LIKE per combination. */
+    private fun wildcardMatch(
+        column: Expression<*>,
+        segments: List<Set<String>>,
+        wildcards: List<String>,
+        pattern: String,
+    ): Op<Boolean> {
         var likePatterns = listOf("")
         segments.forEachIndexed { index, strings ->
             val next = mutableListOf<String>()

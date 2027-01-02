@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -224,6 +224,8 @@ final class Corpus {
             Map.entry("request.resource.attr.parent.inner.aString", "parent.inner.aString"),
             Map.entry("request.resource.attr.parent.inner.aNumber", "parent.inner.aNumber"),
             Map.entry("request.resource.attr.parent.inner.aOptionalString", "parent.inner.aOptionalString"),
+            // The whole peer: `null/equals/to-one-relation-against-null` reads it as a value.
+            Map.entry("request.resource.attr.peer", "peer"),
             Map.entry("request.resource.attr.peer.aBool", "peer.aBool"),
             Map.entry("request.resource.attr.peer.aString", "peer.aString"),
             Map.entry("request.resource.attr.peer.aNumber", "peer.aNumber"),
@@ -238,10 +240,19 @@ final class Corpus {
      * Attributes the corpus sends to {@code check()} as explicit nulls ({@code resources.json}
      * shows {@code "owner": null}). Every other attribute follows the omitted convention: a NULL
      * column is a missing attribute, which is this adapter's default. Elasticsearch does not index
-     * a JSON null, so declaring these makes the adapter refuse instead of answering.
+     * a JSON null, so the declaration is what tells a null attribute from a missing one.
      */
     static final Set<String> EXPLICIT_NULL_ATTRIBUTES = Set.of(
             "request.resource.attr.owner", "request.resource.attr.coOwner");
+
+    /**
+     * The collections {@code resources.json} carries on every resource as a list, {@code []} when
+     * it has no element. {@code aNumberList} is null on j4, {@code aBoolList} is a column that
+     * could be, and {@code mainCategory} is absent where a seed has no subcategory, so its lists
+     * are not declared.
+     */
+    static final Set<String> PRESENT_COLLECTIONS = Set.of(
+            "tags", "tagNames", "categories", "categories.subCategories", "categories.subCategories.labels");
 
     /** The field paths the corpus index maps as Elasticsearch {@code nested} documents. */
     static final Set<String> NESTED_PATHS = Set.of(
@@ -253,7 +264,7 @@ final class Corpus {
      * {@code size(aString)} from {@code size(tagNames)} by itself, so it refuses {@code size()} on
      * a field declared neither here nor in {@link #NESTED_PATHS}.
      */
-    static final Set<String> COLLECTION_FIELDS = Set.of("tagNames", "aNumberList", "aBoolList");
+    static final Set<String> COLLECTION_FIELDS = Set.of("tagNames", "aNumberList", "aBoolList", "mainCategory.subNames");
 
     /**
      * The CEL scalar type of every scalar field in the corpus index, keyed by Elasticsearch field
@@ -313,7 +324,8 @@ final class Corpus {
                     .withNestedPaths(NESTED_PATHS)
                     .withScalarTypes(SCALAR_TYPES)
                     .withCollectionFields(COLLECTION_FIELDS)
-                    .withExplicitNullAttributes(EXPLICIT_NULL_ATTRIBUTES);
+                    .withExplicitNullAttributes(EXPLICIT_NULL_ATTRIBUTES)
+                    .withPresentCollections(PRESENT_COLLECTIONS);
 
     /** Translates one case's current-PDP plan through {@link #OPTIONS}. */
     static ElasticsearchQueryPlanAdapter.Result translate(String caseId) {

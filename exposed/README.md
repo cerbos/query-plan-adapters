@@ -177,10 +177,11 @@ val options = Options.of(mapping)
 `maxMacroDepth` bounds how deeply collection macros may nest before a plan is refused rather than
 translated, and defaults to 5. What counts a level is exactly **one per collection macro the walk
 enters** — `exists`, `all`, `exists_one` and `size(filter(…))` — whether it ranges over a mapped
-relation or over a literal list. Both kinds multiply:
+relation or over a literal list. Only the second kind multiplies:
 
-- A macro over a **mapped relation** emits a correlated subquery, and a nested one emits that
-  subquery once per enclosing level.
+- A macro over a **mapped relation** emits one correlated subquery that holds its body once
+  (`exists_one` and `size(filter(…))` add a second that only counts the collection), so nesting
+  relation macros grows the statement linearly.
 - A macro over a **literal list** emits no subquery at all — it substitutes each element into the
   lambda body and walks the resulting `or`/`and` chain — but it duplicates everything under it once
   per element. Two three-element folds over one relation macro emit nine correlated subqueries; an
@@ -188,8 +189,9 @@ relation or over a literal list. Both kinds multiply:
 
 > [!IMPORTANT]
 > It is **not** a bound on the size of the emitted expression, and must not be read as one. A
-> single 100-element fold is one level. A ternary doubles its subtree per level and a zero-capable
-> division branches per level, and neither is counted at all. A relation **chain** is one level
+> single 100-element fold is one level. A ternary that is an operand of a comparison or of
+> arithmetic doubles that comparison, a zero-capable division branches it, and neither is counted
+> at all. A relation **chain** is one level
 > however many hops it has, and so is a `size()`, a membership test or a hierarchy relation over
 > one.
 
@@ -612,11 +614,11 @@ total but not as passed:
 | --- | --- |
 | core | 38 / 45 |
 | extended | 114 / 124 |
-| adversarial | 617 / 755 |
+| adversarial | 639 / 790 |
 
 The same cases pass on all four stores, and under both MySQL prepared-statement modes. Every case
 that does not pass is listed with its reason in [`conformance-ledger.json`](conformance-ledger.json):
-47 are `unsupported`, where the adapter throws `UnsupportedPlanShapeException`, or
+128 are `unsupported`, where the adapter throws `UnsupportedPlanShapeException`, or
 `UnmappedAttributeException` when the fix is a mapping change, rather than emit a filter. None is
 `divergent`. They fall into these families:
 
@@ -638,14 +640,15 @@ that does not pass is listed with its reason in [`conformance-ledger.json`](conf
   `-1 < x < 1`, UNKNOWN outside `±2^63`); over a text column it is the integer where the whole
   string is an optional sign and 1 to 18 ASCII digits (checked with a regular expression, or with
   `GLOB` on SQLite), and UNKNOWN otherwise, so a valid 19-digit string is an under-grant.
-  `string(int(x)) == "n"` is `int(x) == n`. int arithmetic over one `int()` and constants
-  (`int(x) / 2 == 1`, `int(x) * 2 > 0`, `int(s) + 1 > 50`) is solved for the column exactly: each
-  step is monotone, so the rows where no step overflows and the rows that satisfy the comparison
-  are intervals of `int(x)`, and a row outside the first is UNKNOWN. `int(x) % c` and
+  `string(int(x)) == "n"` is `int(x) == n`. int arithmetic over one `int()`, or one `size()` of a
+  text column, and constants (`int(x) / 2 == 1`, `int(x) * 2 > 0`, `int(s) + 1 > 50`,
+  `size(s) / 2 > 1`) is solved for the column exactly: each step is monotone, so the rows where no
+  step overflows and the rows that satisfy the comparison are intervals of `int(x)`, and a row
+  outside the first is UNKNOWN. `int(x) % c` and
   `size(s) % c` against a constant use SQL's remainder over an integer or text column. A principal
   number beside `int()` arrives as the same whole constant and is read as an int, as the corpus
   records under `plannerDivergence`. Arithmetic CEL has no overload for on any row is
-  UNKNOWN: `attr % n` (every attribute number is a double), `int(...) + attr`, a text or boolean
+  UNKNOWN: `attr % n` (every attribute number is a double), `int(...) + attr`, `size(...) + attr`, a text or boolean
   column under `+ - * /`, and `+` mixing a string with a number or null;
 - `string()` over a computed number (a conversion, a ternary of numbers) rather than a mapped
   column, and over a floating-point column compared with `"0"` or `"-0"`: SQL `CAST` prints numbers
@@ -664,8 +667,8 @@ that does not pass is listed with its reason in [`conformance-ledger.json`](conf
 - a hierarchy split on the empty delimiter anywhere but between a column and a constant (which
   translates as a code-point prefix test), a division as a divisor, and a macro over a value
   another macro computes. A macro over a literal list — a principal list, or one the planner builds
-  with `list()`/`struct()` from constants — folds per element: `exists`, `all`, `exists_one` (up to
-  32 elements, as a pairwise exclusion that stays UNKNOWN when any element errors),
+  with `list()`/`struct()` from constants — folds per element: `exists`, `all`, `exists_one` (a sum
+  of one score per element, which stays UNKNOWN when any element errors),
   `size(filter(...))` (a strict count, UNKNOWN when any element errors), and `x in list.map(...)`
   (a disjunction of equalities).
 
@@ -687,7 +690,16 @@ These translate, each by rewriting into a shape above rather than by a new lower
   `timestamp(x).timeSince()` against a duration. `timeSince()` reads the clock when the filter is
   built, so a filter kept and reused later goes stale by that much;
 - a bare attribute ordered against a `timestamp()`, and a text column ordered against a column
-  plus or minus a number, as UNKNOWN: CEL has no overload for either.
+  plus or minus a number, as UNKNOWN: CEL has no overload for either;
+- a bare attribute `==` or `!=` a `timestamp()`, answered from the types: an attribute reaches the
+  PDP as a JSON value, never a timestamp, so `==` is false and `!=` true wherever it is present;
+- a relation-mapped attribute compared with a scalar (`R.attr.tagNames == "public"`): CEL compares
+  the list whole, so `==` is false, `!=` is true and an ordering is UNKNOWN;
+- `R.attr.aBool == (R.attr.a == R.attr.b)` and `(R.attr.n > 2) in R.attr.aBoolList`, where the
+  condition picks which boolean the attribute is compared with, or looked for in the list, and an
+  erroring condition is UNKNOWN;
+- arithmetic `in` a list of numbers (`(R.attr.a - R.attr.b) in [3.25, 10]`), as a disjunction of
+  equalities. A list holding a string is refused, since `+` also concatenates.
 
 `==` and `!=` between two columns under mixed null conventions translate: the definite expansion
 over the `EXPLICIT` side, made UNKNOWN when the other side's column is NULL.

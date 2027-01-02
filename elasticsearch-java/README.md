@@ -141,7 +141,8 @@ Options options = Options.of(fieldMap)
     .withNestedPaths(Set.of("tagObjects"))          // arrays of objects mapped as `nested`
     .withCollectionFields(Set.of("tags"))           // flat scalar arrays whose size() a policy takes
     .withOperatorOverrides(overrides)
-    .withExplicitNullAttributes(Set.of("request.resource.attr.owner"));
+    .withExplicitNullAttributes(Set.of("request.resource.attr.owner"))
+    .withPresentCollections(Set.of("tagObjects", "tags"));  // sent on every resource, [] when empty
 ```
 
 | Option | Keyed by | Needed when |
@@ -149,9 +150,10 @@ Options options = Options.of(fieldMap)
 | `fieldMap` | plan attribute → ES field | Always. An unmapped plan variable throws `UnmappedAttributeException` |
 | `scalarTypes` | ES field | A policy compares the field. See [Declaring scalar types](#declaring-scalar-types) |
 | `nestedPaths` | ES field | A policy runs `exists` / `all` / `hasIntersection(map(...))` over an array of objects |
-| `collectionFields` | ES field | A policy takes `size()` of a flat scalar array, or the array holds booleans. See [Size checks](#size-checks) |
+| `collectionFields` | ES field | A policy takes `size()` of a flat scalar array, tests membership in it (`"x" in R.attr.f`, `hasIntersection`), or the array holds booleans. See [Size checks](#size-checks) |
 | `operatorOverrides` | plan operator | You need a different lowering. See [Custom operator overrides](#custom-operator-overrides) |
 | `explicitNullAttributes` | plan attribute | You send NULL columns to `check()` as explicit `null`. See [Attributes you send as explicit nulls](#attributes-you-send-as-explicit-nulls) |
+| `presentCollections` | ES field | A policy uses `all`, a negated `exists` / `in` / `hasIntersection`, `has()` or `size() == 0` over a collection you send on every resource. See [Collections you always send](#collections-you-always-send) |
 
 `toElasticsearchQuery(plan, fieldMap)` is `Options.of(fieldMap)`: everything else is empty,
 **including `scalarTypes`**, so it translates a comparison only where an operator override owns the
@@ -241,10 +243,38 @@ translate a lambda equality between the element and a literal; a negated lambda 
 `nested` mapping, because excluding an equality at document level would also exclude an array
 holding both a matching and a non-matching element.
 
-Positive `all` and negated `exists` over a document collection throw: Elasticsearch does not index
-empty arrays, so it cannot tell `[]` from a missing field, and CEL treats the first as an empty
-collection and the second as an error. Positive `exists`, positive non-empty checks, negated `all`
-and negated empty checks are safe and translate.
+Positive `all` and negated `exists` over a document collection throw unless the collection is in
+`presentCollections`: Elasticsearch does not index empty arrays, so it cannot tell `[]` from a
+missing field, and CEL treats the first as an empty collection and the second as an error. Positive
+`exists`, positive non-empty checks, negated `all` and negated empty checks are safe and translate.
+
+### Collections you always send
+
+If every resource you send to `check()` carries a collection as a list, `[]` when it has no element,
+never `null` and never left out, say so, and the adapter reads a document with no indexed element as
+the empty list:
+
+```java
+Options options = Options.of(fieldMap)
+    .withNestedPaths(Set.of("tagObjects"))
+    .withCollectionFields(Set.of("tags"))
+    .withPresentCollections(Set.of("tagObjects", "tags"));
+```
+
+| Cerbos expression | Elasticsearch query |
+|---|---|
+| `tagObjects.all(t, p)`, `!tagObjects.exists(t, p)` | `bool.must_not` of a `nested` query for an element where `p` does not hold (or is not false) |
+| `!("a" in tags)`, `!hasIntersection(tags, [...])`, `!tags.exists(t, t == "a")`, `tags.all(t, t != "a")` | `bool.must_not` + `terms` |
+| `!hasIntersection(tagObjects.map(t, t.name), [...])`, `!("a" in tagObjects.map(t, t.name))` | `bool.must_not` + `nested` + `terms`, and no element without the projected field |
+| `size(tagObjects) == 0`, `size(tagObjects) >= 0` | `bool.must_not` + `nested` + `match_all`; `match_all` |
+| `has(R.attr.tags)` | `match_all` (`match_none` negated) |
+
+A nested path is declared by its full Elasticsearch path, so `categories.subCategories` says every
+category carries its subcategories. Its elements must be objects: CEL errors on a `null` element,
+and Elasticsearch indexes none. Emptiness of a flat array stays refused, because an array holding
+only nulls has a size and no indexed value. A collection that is `null` or absent on some resource
+(a list below an optional object, a nullable column) must stay undeclared, or the negated shapes
+return its documents.
 
 ### Size checks
 
@@ -279,9 +309,10 @@ it. That is the safe direction.
 
 ### Attributes you send as explicit nulls
 
-Elasticsearch does not index a JSON `null`, so an explicitly-null value and a missing field are the
-same document to every query the DSL can express. If you send NULL columns to `check()` as explicit
-`null` attributes, name them and the adapter **refuses** the comparisons it cannot answer:
+Elasticsearch does not index a JSON `null`, so a document holds an explicitly-null value and a
+missing field the same way. The plan does not say which one a NULL column is: `R.attr.x == null`
+plans identically whether you send the attribute to `check()` as explicit `null` (allowed) or leave
+it out (a CEL error, denied). So you declare it, per attribute:
 
 ```java
 Options options = Options.of(fieldMap)
@@ -289,24 +320,25 @@ Options options = Options.of(fieldMap)
     .withExplicitNullAttributes(Set.of("request.resource.attr.owner"));
 ```
 
-Under that convention `null != "x"` is true in CEL, and every Elasticsearch spelling of `!= "x"`
-either drops that row or over-grants another shape, so `eq`, `ne` and `in` over a declared attribute
-throw. Ordering and string operators are unaffected: CEL raises a no-overload error on a null
-receiver, which denies exactly as a missing field does.
+| | Left out when NULL (the default) | In `explicitNullAttributes` |
+|---|---|---|
+| A document without the field | a missing attribute: an error CEL denies under both polarities | the attribute is `null`, a value CEL compares |
+| `x == null` | `match_none` | the documents without the field |
+| `x != "a"`, `!(x == "a")`, `!(x in [...])` | `exists` + `bool.must_not` | `bool.must_not` alone, so the null rows match |
+| `x in ["a", null]` | `terms` on `"a"` | `terms` on `"a"`, or no field |
+| `has(x)` | `exists` | every document |
+| `x != null` | `exists` | `exists` |
 
-Leave the set empty (the default) if you omit attributes for NULL columns — that is the convention
-Elasticsearch's storage already matches. See [#308](https://github.com/cerbos/query-plan-adapters/issues/308)
-and [ADR 0004](../docs/adr/0004-the-null-convention-is-a-property-of-the-attribute.md).
-
-### NULL attribute representation
-
-Other adapters take a NULL-representation option, because `R.attr.x == null` plans identically
-whether a NULL column is sent as explicit `null` (allowed) or omitted (a CEL error, denied). **This
-adapter needs none.** Every null-*selecting* direction (`x == null`, `!(x != null)`, positive
-membership in a list containing `null`) already throws, and the directions that translate
-(`x != null`, `!(x == null)`) lower to `exists`, which denies a document without the field under
-either convention. `null/equals/null-literal` and `null/equals/null-literal-on-missing-attribute` are fail-closed for the same reason
-([#302](https://github.com/cerbos/query-plan-adapters/issues/302)).
+Declaring an attribute says you send it with **every** resource, `null` where the column is NULL.
+Only `eq`, `ne`, `in` and `has()` read the declaration: an ordering or a string operator raises a
+no-overload error on a null receiver, which denies exactly as a missing field does. A declared
+attribute below another one (`R.attr.parent.owner`) is refused in those four shapes, since a missing
+parent is an error where a null is a value, and so is one compared under an `eq`, `ne` or `in`
+[operator override](#custom-operator-overrides). A null-selecting query also leaves out a document
+whose value Elasticsearch kept in `_source` but did not index (`ignore_above`, `ignore_malformed`),
+which `_ignored` lists. See [#308](https://github.com/cerbos/query-plan-adapters/issues/308),
+[#302](https://github.com/cerbos/query-plan-adapters/issues/302) and
+[ADR 0004](../docs/adr/0004-the-null-convention-is-a-property-of-the-attribute.md).
 
 `ne`, negated leaf queries and safe negated membership containing `null` carry an `exists` guard, so
 a document missing the field is never authorized by a `must_not` matching it — Cerbos treats a
@@ -398,10 +430,10 @@ silently by returning documents the PDP denies.
 |---|---|
 | `and`, `or`, `not` | `bool.must`, `bool.should` (`minimum_should_match: 1`), `bool.must_not` |
 | bare boolean variable (`R.attr.isPublic`) | `term` on `true` (`false` when negated) |
-| `eq` | `term`; negated `eq null` maps to `exists` |
-| `ne` | `exists` + `bool.must_not` + `term`; positive `ne null` maps to `exists` |
+| `eq` | `term`; `eq null` follows the attribute's [null convention](#attributes-you-send-as-explicit-nulls), and its negation maps to `exists` |
+| `ne` | `exists` + `bool.must_not` + `term` (no `exists` for an explicit-null attribute); positive `ne null` maps to `exists` |
 | `lt`, `gt`, `le`, `ge` | `range` |
-| `in` | `terms`; a negated list containing `null` adds an `exists` guard |
+| `in` | `terms`; a `null` in the list is the attribute's value only under the explicit-null convention, and the negated form adds an `exists` guard otherwise |
 | `contains` / `startsWith` / `endsWith` | `wildcard` (`*value*`) / `prefix` / `wildcard` (`*value`) |
 | `matches` | `prefix` for `^literal`; `regexp` (`flags: NONE`) for fully anchored patterns in the safe subset |
 | `timestamp()` in comparisons | `term` / `range` against a `date` field, millisecond-exact values only |
@@ -417,6 +449,7 @@ silently by returning documents the PDP denies.
 | `exists_one(t, t == field)` over a literal list | `terms` over the elements that occur once |
 | `size(L.filter(t, t == field)) > 0` over a literal list | the `exists` fold; `== 0` its negation |
 | `exists` / negated `all` over a nested collection | `nested` + inner query / `nested` + definitely-false inner query |
+| `all` / negated `exists`, negated `in` / `hasIntersection`, `has()` and `size() == 0` over a `presentCollections` field | see [Collections you always send](#collections-you-always-send) |
 | `hasIntersection` + `map` | `nested` + `terms` |
 | `exists` / `all` over a literal value list | `bool.should` / `bool.must` of the substituted body |
 | `exists` / `all` over a list built from scalar fields or map literals (`[R.attr.a, {"name": "x"}].exists(s, …)`) | the same fold, plus an `exists` on every field element |
@@ -502,19 +535,19 @@ would change the security and performance profile of every filter.
 - list concatenation (`R.attr.tagNames + ["x"]`), a list literal holding a computed element, and
   `timeSince()`, which is measured from the PDP's request time the plan does not carry
 - counts other than emptiness, and a string length other than zero; `size()` over an undeclared
-  field; collection-empty checks
+  field; collection-empty checks outside `presentCollections`
 - a collection or object field compared with a scalar (`R.attr.tagNames == "a"`): CEL compares the
   whole value, where a `term` matches any element
 - ordered array indexing (`R.attr.tagNames[0] == "public"`) — a `term` matches any position
-- positive `all` and negated `exists` over a document collection; negated membership in, or
-  negated `hasIntersection` over, a document collection
+- positive `all` and negated `exists` over a document collection, and negated membership in, or
+  negated `hasIntersection` over, one, unless it is in `presentCollections`
 - negated strict hierarchy relations; paths built from a field
 - list/map literals where a scalar is expected; non-finite numbers; unsupported regex syntax;
   sub-millisecond timestamps
-- positive comparisons with `null`, and membership or intersection that would need an explicit null
-  value or array element told apart from a missing field
-- `has()` under `explicitNullAttributes`, on an object field other mapped fields sit below, and
-  negated below a mapped object: each needs a present null told apart from a missing field
+- membership or intersection that would need a null array element told apart from no element, and
+  `eq`, `ne`, `in` or `has()` over an `explicitNullAttributes` attribute below another attribute
+- `has()` on an object field other mapped fields sit below, and negated below a mapped object:
+  each needs a present null told apart from a missing field
 
 ## Conformance contract
 
@@ -525,11 +558,11 @@ the current PDP (0.58.0), where the total is every golden case in the tier:
 
 | Tier | Passed / total |
 | --- | --- |
-| core | 43 / 45 |
-| extended | 55 / 124 |
-| adversarial | 283 / 755 |
+| core | 44 / 45 |
+| extended | 56 / 124 |
+| adversarial | 336 / 790 |
 
-The adapter refuses 529 of the 924 cases on 0.58.0, 57%, most of them shapes the Query DSL
+The adapter refuses 480 of the 924 cases on 0.58.0, 52%, most of them shapes the Query DSL
 cannot express without scripts (field-to-field comparison, arithmetic, string length). Every case
 that does not pass is either refused with `UnsupportedPlanShapeException`, never answered with a
 wrong filter, or skipped as a planner divergence. The refused shapes are those in
@@ -688,7 +721,7 @@ JDK 17+; sources compile with `options.release = 17`. Gradle comes from the comm
 | Suite | What it asserts | Needs |
 |---|---|---|
 | `ElasticsearchAdversarialConformanceTest` | the conformance harness: every recorded golden plan, for both pinned PDPs, returns exactly the documents `check()` allowed, or throws `UnsupportedPlanShapeException` where the ledger says `unsupported` | Elasticsearch (Testcontainers); no PDP |
-| `ElasticsearchTranslatorTest` | what can be asked without a store: the null-convention and timestamp-precision refusals, that an unmapped field is not a refusal, and rules over every emitted query (fields mapped, nested scopes, no null literal, escaped wildcards, plain JDK values) | nothing — plans come from `conformance/golden/` |
+| `ElasticsearchTranslatorTest` | what can be asked without a store: the null convention a caller declares, the timestamp-precision refusals, that an unmapped field is not a refusal, and rules over every emitted query (fields mapped, nested scopes, no null literal, escaped wildcards, plain JDK values) | nothing — plans come from `conformance/golden/` |
 | `ElasticsearchSurfaceTest` | what a real server does with emitted clauses, and the store facts the corpus reasons cite — unindexed empty arrays (nested and flat), JSON nulls and null elements, an indexed empty string, analyzed fields, Lucene regex including whole-field alternation, wildcard escaping, `date` vs `date_nanos` precision | Elasticsearch (Testcontainers) |
 | `ElasticsearchQueryPlanAdapterTest` | shapes no policy can produce — malformed operands, caller-supplied arguments, literal validation — plus a few labelled shapes the corpus does not carry yet | nothing |
 

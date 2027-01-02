@@ -1,9 +1,10 @@
-# Copyright 2021-2026 Zenauth Ltd.
+# Copyright 2021-2027 Zenauth Ltd.
 # SPDX-License-Identifier: Apache-2.0
 
 """Operand values: plan constants, symbolic values the translator folds, and their lowering."""
 
 import math
+import operator
 import re
 import time
 from dataclasses import dataclass
@@ -27,8 +28,12 @@ from cerbos_duckdb._expr import (
     FromItem,
     InList,
     IsNull,
+    Let,
     Lit,
+    Logic,
     Not,
+    NotDistinct,
+    Regex,
     StrMatch,
     Subquery,
     SubqueryKind,
@@ -36,7 +41,11 @@ from cerbos_duckdb._expr import (
     TruthTest,
     and_,
     or_,
+    share,
+    ternary,
+    unshared,
     when,
+    within,
 )
 from cerbos_duckdb.errors import UnsupportedPlanError as Unsupported
 from cerbos_duckdb.mapping import ValueType
@@ -74,6 +83,8 @@ class CondValue(Symbolic):
     cond: Expr
     then: Any
     els: Any
+    #: The operands the condition and the arms all read, which a comparison evaluates once.
+    shared: tuple[Expr, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -98,6 +109,14 @@ class Scope:
     def count(self, where: Expr | None) -> Subquery:
         return Subquery(SubqueryKind.COUNT, self.from_, self.correlate, where)
 
+    def any(self, body: Expr) -> Subquery:
+        """``body`` OR-ed over the rows in three-valued logic, reading it once a row."""
+        return Subquery(SubqueryKind.ANY, self.from_, self.correlate, None, body)
+
+    def tally(self, body: Expr) -> Subquery:
+        """How many rows ``body`` is TRUE on, and NULL where it is NULL on any row."""
+        return Subquery(SubqueryKind.TALLY, self.from_, self.correlate, None, body)
+
 
 @dataclass(frozen=True)
 class PositionalElement(Symbolic):
@@ -114,10 +133,9 @@ class PositionalElement(Symbolic):
         )
 
     def decided(self, body: Expr) -> Expr:
-        return when(
-            self.scope.exists(TruthTest(body, Truth.TRUE)),
-            BoolConst(True),
-            (self.scope.exists(TruthTest(body, Truth.FALSE)), BoolConst(False)),
+        """``body`` over the one element at this position, and NULL where the list has none."""
+        return Subquery(
+            SubqueryKind.SCALAR, self.scope.from_, self.scope.correlate, None, body
         )
 
 
@@ -152,8 +170,14 @@ class DeferredCollection(Symbolic):
     def exists(self, where: Expr | None) -> Subquery:
         return self.scope.exists(where)
 
-    def count(self, where: Expr | None) -> Subquery:
-        return self.scope.count(where)
+    def tally(self, body: Expr) -> Subquery:
+        return self.scope.tally(body)
+
+    def some(self, read: Expr, witness: Expr) -> Expr:
+        """Whether ``witness`` is TRUE on some element, and NULL where ``read`` is NULL on any:
+        the macro raises there, whatever the other elements match."""
+        verdict = when(IsNull(read, True), TruthTest(witness, Truth.TRUE))
+        return Cmp(CmpOp.GT, self.tally(share(read, verdict)), Lit(0.0))
 
 
 @dataclass(frozen=True)
@@ -183,41 +207,64 @@ def is_constant(v: Any) -> bool:
 # -- scalar kinds ------------------------------------------------------------------------------
 
 
+_CONSTANT_KIND = {
+    bool: "bool",
+    str: "string",
+    float: "number",
+    list: "list",
+    dict: "map",
+}
+_COLUMN_KIND = {
+    ValueType.STRING: "string",
+    ValueType.BOOL: "bool",
+    ValueType.NUMBER: "number",
+    ValueType.FLOAT: "number",
+}
+
+
 def scalar_kind(v: Any) -> str:
-    if isinstance(v, bool):
-        return "bool"
-    if isinstance(v, str):
-        return "string"
-    if isinstance(v, float):
-        return "number"
-    if isinstance(v, list):
-        return "list"
-    if isinstance(v, dict):
-        return "map"
-    if isinstance(v, Subquery):
-        return scalar_kind(v.select) if v.kind == SubqueryKind.SCALAR else ""
-    if isinstance(v, PositionalElement):
-        return scalar_kind(v.element)
-    if isinstance(v, Col):
-        return {
-            ValueType.STRING: "string",
-            ValueType.BOOL: "bool",
-            ValueType.NUMBER: "number",
-            ValueType.FLOAT: "number",
-        }.get(v.type, "")
-    if isinstance(v, Lit):
-        return scalar_kind(v.v)
-    if isinstance(v, Concat):
-        return "string"
-    if isinstance(v, Arith):
-        if scalar_kind(v.l) == "number" or scalar_kind(v.r) == "number":
-            return "number"
-        return ""
-    if isinstance(v, Case):
-        kinds = case_arm_kinds(v)
-        if kinds is not None and len(kinds) == 1:
-            return next(iter(kinds))
-    return ""
+    if type(v) in _CONSTANT_KIND:
+        return _CONSTANT_KIND[type(v)]
+    kind = _EXPR_KIND.get(type(v))
+    return kind(v) if kind is not None else ""
+
+
+def _arith_kind(v: Arith) -> str:
+    kinds = (scalar_kind(v.l), scalar_kind(v.r))
+    return "number" if "number" in kinds else ""
+
+
+def _case_kind(v: Case) -> str:
+    kinds = case_arm_kinds(v)
+    return next(iter(kinds)) if kinds is not None and len(kinds) == 1 else ""
+
+
+_CAST_KIND = {"DOUBLE": "number", "BIGINT": "number", "HUGEINT": "number"}
+_CALL_KIND = {
+    "len": "number",
+    "length": "number",
+    "trunc": "number",
+    "translate": "string",
+}
+_SUBQUERY_KIND: dict[SubqueryKind, Any] = {
+    SubqueryKind.SCALAR: lambda v: scalar_kind(v.select),
+    SubqueryKind.COUNT: lambda v: "number",
+    SubqueryKind.EXISTS: lambda v: "",
+    SubqueryKind.ANY: lambda v: "",
+    SubqueryKind.TALLY: lambda v: "number",
+}
+_EXPR_KIND: dict[type, Any] = {
+    Subquery: lambda v: _SUBQUERY_KIND[v.kind](v),
+    Call: lambda v: _CALL_KIND.get(v.name, ""),
+    PositionalElement: lambda v: scalar_kind(v.element),
+    Col: lambda v: _COLUMN_KIND.get(v.type, ""),
+    Lit: lambda v: scalar_kind(v.v),
+    Concat: lambda v: "string",
+    Cast: lambda v: _CAST_KIND.get(v.to, ""),
+    Arith: _arith_kind,
+    Case: _case_kind,
+    Let: lambda v: scalar_kind(v.body),
+}
 
 
 def case_arm_kinds(c: Case) -> set[str] | None:
@@ -300,6 +347,52 @@ def as_float_expr(v: Any) -> Expr:
     return Cast(as_expr(v), "DOUBLE")
 
 
+def is_boolean(e: Expr) -> bool:
+    if isinstance(e, Col):
+        return e.type == ValueType.BOOL
+    if isinstance(e, Subquery):
+        if e.kind in (SubqueryKind.EXISTS, SubqueryKind.ANY):
+            return True
+        return (
+            e.kind == SubqueryKind.SCALAR
+            and e.select is not None
+            and _is_boolean_arm(e.select)
+        )
+    if isinstance(e, Let):
+        return is_boolean(e.body)
+    if isinstance(e, Case):
+        arms = [then for _, then in e.whens] + (
+            [e.else_] if e.else_ is not None else []
+        )
+        return all(_is_boolean_arm(a) for a in arms)
+    return isinstance(
+        e,
+        (
+            Cmp,
+            Logic,
+            Not,
+            IsNull,
+            TruthTest,
+            StrMatch,
+            Regex,
+            NotDistinct,
+            InList,
+            BoolConst,
+        ),
+    )
+
+
+def _is_boolean_arm(e: Expr) -> bool:
+    if isinstance(e, Lit):
+        return isinstance(e.v, bool)
+    return is_boolean(e)
+
+
+def boolean(e: Expr) -> Expr:
+    """``e`` as a BOOLEAN, for a position that reads its truth value as a number."""
+    return e if is_boolean(e) else Cast(e, "BOOLEAN")
+
+
 def negate(e: Expr, negated: bool) -> Expr:
     if not negated:
         return e
@@ -361,19 +454,19 @@ def fold_ieee(c: IEEEConst, f) -> Any:
     raise Unsupported(_ERR_UNKNOWN_ZERO_SIGN)
 
 
+_FOLD = {
+    ArithOp.ADD: operator.add,
+    ArithOp.SUB: operator.sub,
+    ArithOp.MULT: operator.mul,
+}
+
+
 def apply_ieee(op: ArithOp, l: float, r: float) -> float:
+    fold = ieee_div if op == ArithOp.DIV else _FOLD.get(op)
     try:
-        if op == ArithOp.ADD:
-            return l + r
-        if op == ArithOp.SUB:
-            return l - r
-        if op == ArithOp.MULT:
-            return l * r
-        if op == ArithOp.DIV:
-            return ieee_div(l, r)
+        return fold(l, r) if fold is not None else math.nan
     except (OverflowError, ValueError):
         return math.nan
-    return math.nan
 
 
 def ieee_div(l: float, r: float) -> float:
@@ -385,12 +478,8 @@ def ieee_div(l: float, r: float) -> float:
 
 
 def fold_arithmetic(op: ArithOp, l: float, r: float) -> float | None:
-    if op == ArithOp.ADD:
-        return l + r
-    if op == ArithOp.SUB:
-        return l - r
-    if op == ArithOp.MULT:
-        return l * r
+    if op in _FOLD:
+        return _FOLD[op](l, r)
     if op == ArithOp.MOD:
         if l != math.trunc(l) or r != math.trunc(r):
             raise Unsupported(f"modulus requires integer operands, got {l} % {r}")
@@ -403,20 +492,17 @@ def fold_arithmetic(op: ArithOp, l: float, r: float) -> float | None:
 
 def float_div(l: Any, r: Any) -> Any:
     if is_float(l) and is_float(r):
-        if r == 0:
-            if l == 0 or math.isnan(l):
-                return IEEEConst(math.nan)
-            return IEEEConst(
-                math.copysign(math.inf, math.copysign(1, l) * math.copysign(1, r))
-            )
-        return l / r
+        return IEEEConst(ieee_div(l, r)) if r == 0 else l / r
 
     numerator = as_float_expr(l)
     denominator = as_float_expr(r)
     zero = Lit(0.0)
     finite = Arith(ArithOp.DIV, numerator, Call("nullif", (denominator, zero)))
+    operands = (numerator, denominator)
     if numerator == denominator:
-        return CondValue(Cmp(CmpOp.EQ, denominator, zero), IEEEConst(math.nan), finite)
+        return CondValue(
+            Cmp(CmpOp.EQ, denominator, zero), IEEEConst(math.nan), finite, operands
+        )
 
     sign = -1.0 if is_float(r) and math.copysign(1, r) < 0 else 1.0
     unknown = not is_float(r)
@@ -432,11 +518,12 @@ def float_div(l: Any, r: Any) -> Any:
             ),
         ),
         finite,
+        operands,
     )
 
 
 def _map_arms(cv: CondValue, f) -> CondValue:
-    return CondValue(cv.cond, f(cv.then), f(cv.els))
+    return CondValue(cv.cond, f(cv.then), f(cv.els), cv.shared)
 
 
 def arith_over_conditional(op: ArithOp, l: Any, r: Any) -> tuple[Any, bool]:
@@ -473,18 +560,18 @@ def arith_over_conditional(op: ArithOp, l: Any, r: Any) -> tuple[Any, bool]:
 # -- comparisons -------------------------------------------------------------------------------
 
 
+_ORDERED = {
+    CmpOp.EQ: operator.eq,
+    CmpOp.NE: operator.ne,
+    CmpOp.LT: operator.lt,
+    CmpOp.LE: operator.le,
+    CmpOp.GT: operator.gt,
+    CmpOp.GE: operator.ge,
+}
+
+
 def compare_ordered(op: CmpOp, l: Any, r: Any) -> bool:
-    if op == CmpOp.EQ:
-        return l == r
-    if op == CmpOp.NE:
-        return l != r
-    if op == CmpOp.LT:
-        return l < r
-    if op == CmpOp.LE:
-        return l <= r
-    if op == CmpOp.GT:
-        return l > r
-    return l >= r
+    return _ORDERED[op](l, r)
 
 
 def compare(op: CmpOp, l: Any, r: Any) -> Expr:
@@ -505,7 +592,7 @@ def _distribute(op: CmpOp, cv: CondValue, other: Any, cond_on_left: bool) -> Exp
     def build(arm: Any) -> Expr:
         return compare(op, arm, other) if cond_on_left else compare(op, other, arm)
 
-    return when(cv.cond, build(cv.then), (Not(cv.cond), build(cv.els)))
+    return share(cv.shared, ternary(cv.cond, build(cv.then), build(cv.els)))
 
 
 def compare_leaf(op: CmpOp, l: Any, r: Any) -> Expr:
@@ -524,7 +611,7 @@ def compare_leaf(op: CmpOp, l: Any, r: Any) -> Expr:
         if is_float(other) or other is None:
             return result
         if isinstance(other, Expr):
-            return when(IsNull(other), Lit(None), (IsNull(other, True), result))
+            return when(IsNull(other, True), result)
         raise Unsupported(
             "NaN can only be compared with numeric constants or column expressions"
         )
@@ -669,7 +756,7 @@ def definite_equality(op: CmpOp, l: Expr, r: Expr) -> Expr | None:
     if op == CmpOp.NE:
         equality = Not(equality)
     if missable is not None:
-        return when(IsNull(missable, True), equality)
+        return share(missable, when(IsNull(missable, True), equality))
     return equality
 
 
@@ -681,7 +768,23 @@ def null_comparison(op: CmpOp, l: Any, r: Any) -> Expr | None:
     other = l if r is None else r
     if other is None:
         return BoolConst(op == CmpOp.EQ)
-    return IsNull(as_expr(other), op == CmpOp.NE)
+    return _equals_null(op, as_expr(other))
+
+
+def _equals_null(op: CmpOp, x: Expr) -> Expr:
+    if isinstance(x, Let):
+        return within(x, lambda body: _equals_null(op, body))
+    if isinstance(x, Case):
+        else_ = None if x.else_ is None else _equals_null(op, x.else_)
+        return Case(tuple((c, _equals_null(op, t)) for c, t in x.whens), else_)
+    scalar = isinstance(x, Subquery) and x.kind == SubqueryKind.SCALAR
+    col = x.select if scalar else x
+    if isinstance(col, Col) and col.omitted:
+        return omitted_null_comparison(op, x)
+    if isinstance(x, (Col, Lit)) or scalar:
+        return IsNull(x, op == CmpOp.NE)
+    # A computed value is never CEL's null: where SQL gives NULL, CEL raised.
+    return when(IsNull(x, True), BoolConst(op == CmpOp.NE))
 
 
 def omitted_null_comparison(op: CmpOp, x: Expr) -> Expr:
@@ -689,6 +792,15 @@ def omitted_null_comparison(op: CmpOp, x: Expr) -> Expr:
 
 
 def distribute_mixed_case(op: CmpOp, l: Any, r: Any) -> Expr | None:
+    for shared, on_left in ((l, True), (r, False)):
+        if isinstance(shared, Let) and isinstance(unshared(shared), Case):
+            case = unshared(shared)
+            out = (
+                distribute_mixed_case(op, case, r)
+                if on_left
+                else distribute_mixed_case(op, l, case)
+            )
+            return None if out is None else within(shared, lambda _, out=out: out)
     if isinstance(l, Case):
         c, other, on_left = l, r, True
     elif isinstance(r, Case):
@@ -1029,8 +1141,10 @@ def _matching(l: Any, r: Any) -> tuple[HierarchyValue, HierarchyValue]:
 
 
 def _hierarchy_defined(result: Expr, *values: Any) -> Expr:
-    present = [IsNull(as_expr(v), True) for v in values if not isinstance(v, str)]
-    return when(and_(*present), result) if present else result
+    read = tuple(as_expr(v) for v in values if not isinstance(v, str))
+    if not read:
+        return result
+    return share(read, when(and_(*(IsNull(v, True) for v in read)), result))
 
 
 def ancestor_of(l: Any, r: Any) -> Expr:
@@ -1107,11 +1221,10 @@ def positional_comparison(op: CmpOp, l: Any, r: Any) -> tuple[Expr | None, bool]
 
 
 def strict_count(parts: list[Expr]) -> Expr:
+    """How many of ``parts`` are TRUE, and NULL where one is NULL: a NULL term makes the sum NULL."""
     if not parts:
         return Lit(0.0)
-    unknown = [TruthTest(p, Truth.UNKNOWN) for p in parts]
-    ones = [when(p, Lit(1.0), else_=Lit(0.0)) for p in parts]
-    return when(or_(*unknown), Lit(None), else_=_sum(ones))
+    return _sum([Cast(boolean(p), "DOUBLE") for p in parts])
 
 
 def _sum(xs: list[Expr]) -> Expr:
@@ -1124,10 +1237,4 @@ def _sum(xs: list[Expr]) -> Expr:
 def strictly_one(parts: list[Expr]) -> Expr:
     if not parts:
         return BoolConst(False)
-    unknown = [TruthTest(p, Truth.UNKNOWN) for p in parts]
-    return when(
-        or_(*unknown),
-        Lit(None),
-        (Cmp(CmpOp.EQ, strict_count(parts), Lit(1.0)), BoolConst(True)),
-        else_=BoolConst(False),
-    )
+    return Cmp(CmpOp.EQ, strict_count(parts), Lit(1.0))

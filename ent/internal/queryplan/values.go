@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 package queryplan
@@ -430,11 +430,26 @@ func distribute(op CmpOp, cv condValue, other value, condOnLeft bool) (Expr, err
 		return nil, err
 	}
 
-	// Both arms are guarded rather than using ELSE: an UNKNOWN condition must yield NULL, not
-	// the else-branch, so the row stays excluded under both polarities.
+	return ternary(cv.cond, thenExpr, elseExpr), nil
+}
+
+// compareNaN lowers a comparison of NaN with other, nil when both operands are NaN. Cerbos 0.55
+// follows IEEE: NaN is unequal to everything and ordered comparisons are false, so negation is
+// true. A missing attribute still propagates UNKNOWN.
+func compareNaN(op CmpOp, other value) (Expr, error) {
+	result := BoolConst{V: op == OpNe}
+	if _, ok := asFloat(other); ok || other == nil {
+		return result, nil
+	}
+	otherExpr, ok := other.(Expr)
+	if !ok {
+		return nil, fmt.Errorf("NaN can only be compared with numeric constants or column expressions")
+	}
+	// Preserve a CEL missing-attribute error as SQL UNKNOWN while folding every present numeric
+	// value dialect-independently.
 	return Case{Whens: []When{
-		{Cond: cv.cond, Then: thenExpr},
-		{Cond: Not{X: cv.cond}, Then: elseExpr},
+		{Cond: IsNull{X: otherExpr}, Then: Lit{V: nil}},
+		{Cond: IsNull{X: otherExpr, Negate: true}, Then: result},
 	}}, nil
 }
 
@@ -457,23 +472,7 @@ func compareLeaf(op CmpOp, l, r value) (Expr, error) {
 		if lNaN && rNaN {
 			other = nil
 		}
-
-		// Cerbos 0.55 follows IEEE: NaN is unequal to everything; ordered comparisons
-		// are false, so negation is true. Missing attributes still propagate UNKNOWN below.
-		result := BoolConst{V: op == OpNe}
-
-		if _, ok := asFloat(other); ok || other == nil {
-			return result, nil
-		}
-		if otherExpr, ok := other.(Expr); ok {
-			// Preserve a CEL missing-attribute error as SQL UNKNOWN while folding every
-			// present numeric value dialect-independently.
-			return Case{Whens: []When{
-				{Cond: IsNull{X: otherExpr}, Then: Lit{V: nil}},
-				{Cond: IsNull{X: otherExpr, Negate: true}, Then: result},
-			}}, nil
-		}
-		return nil, fmt.Errorf("NaN can only be compared with numeric constants or column expressions")
+		return compareNaN(op, other)
 	}
 
 	lv, lok := asFloat(l)
@@ -531,47 +530,14 @@ func applyComparison(op CmpOp, l, r value) (Expr, error) {
 	if mixed, ok := compareMixedTypes(op, l, r); ok {
 		return mixed, nil
 	}
-	if ll, list := l.([]any); list {
-		if rl, list := r.([]any); list && (op == OpEq || op == OpNe) {
-			equal, err := constantListsEqual(ll, rl)
-			if err != nil {
-				return nil, err
-			}
-			return BoolConst{V: equal == (op == OpEq)}, nil
-		}
-		return nil, errListOperand
-	}
-	if _, list := r.([]any); list {
-		return nil, errListOperand
+	if lists, ok, err := compareListConstants(op, l, r); err != nil || ok {
+		return lists, err
 	}
 	if nullTest, ok, err := nullComparison(op, l, r); err != nil || ok {
 		return nullTest, err
 	}
-
-	// Both sides constant: fold rather than round-tripping through the database.
-	if lf, ok := asFloat(l); ok {
-		if rf, ok := asFloat(r); ok {
-			return BoolConst{V: compareOrdered(op, lf, rf)}, nil
-		}
-	}
-	if ls, ok := l.(string); ok {
-		if rs, ok := r.(string); ok {
-			return BoolConst{V: compareOrdered(op, ls, rs)}, nil
-		}
-	}
-	if lb, ok := l.(bool); ok {
-		if rb, ok := r.(bool); ok {
-			switch op {
-			case OpEq:
-				return BoolConst{V: lb == rb}, nil
-			case OpNe:
-				return BoolConst{V: lb != rb}, nil
-			default:
-				// CEL does not order booleans, so an ordered comparison between two of them is
-				// not a shape the planner can emit. Fall through to the expression path rather
-				// than inventing an ordering here.
-			}
-		}
+	if folded, ok := foldComparison(op, l, r); ok {
+		return folded, nil
 	}
 
 	if coercedAgainstUndeclared(l, r) {
@@ -590,6 +556,44 @@ func applyComparison(op CmpOp, l, r value) (Expr, error) {
 		return definite, nil
 	}
 	return Cmp{Op: op, L: lExpr, R: rExpr, Untyped: undeclaredColumn(lExpr) && undeclaredColumn(rExpr)}, nil
+}
+
+// compareListConstants lowers a comparison with a list constant on either side: two fold under
+// == and !=, and anything else is a list operand SQL does not have.
+func compareListConstants(op CmpOp, l, r value) (Expr, bool, error) {
+	ll, leftList := l.([]any)
+	rl, rightList := r.([]any)
+	if !leftList && !rightList {
+		return nil, false, nil
+	}
+	if !leftList || !rightList || (op != OpEq && op != OpNe) {
+		return nil, true, errListOperand
+	}
+	equal, err := constantListsEqual(ll, rl)
+	if err != nil {
+		return nil, true, err
+	}
+	return BoolConst{V: equal == (op == OpEq)}, true, nil
+}
+
+// foldComparison folds a comparison between two constants of one type rather than round-tripping
+// it through the database. CEL does not order booleans, so only their equality folds.
+func foldComparison(op CmpOp, l, r value) (Expr, bool) {
+	switch lt := l.(type) {
+	case float64:
+		if rf, ok := r.(float64); ok {
+			return BoolConst{V: compareOrdered(op, lt, rf)}, true
+		}
+	case string:
+		if rs, ok := r.(string); ok {
+			return BoolConst{V: compareOrdered(op, lt, rs)}, true
+		}
+	case bool:
+		if rb, ok := r.(bool); ok && (op == OpEq || op == OpNe) {
+			return BoolConst{V: (lt == rb) == (op == OpEq)}, true
+		}
+	}
+	return nil, false
 }
 
 func undeclaredColumn(e Expr) bool {
@@ -765,6 +769,30 @@ func explicitNullColumn(e Expr) (Expr, bool) {
 // `x in [null, "a"]` must match the rows where x IS NULL as well as those equal to "a", because
 // the corpus's explicit-null convention sends a NULL column as a real null attribute. SQL's
 // `IN (NULL, 'a')` never matches a NULL row, so the null members become an explicit IS NULL arm.
+// comparableMembers is the members that can equal a value of xKind, and whether one is null.
+//
+// CEL's equality is heterogeneous: a member whose type differs from x's declared type is unequal
+// to it, where SQL would coerce ('2' onto a numeric column, 'true' onto a boolean one) and match.
+// Such a member can never witness the membership, so it is dropped. A list or map member never
+// equals a scalar x whatever its declared type, and has no parameter to bind anyway.
+func comparableMembers(xKind string, members []any) (nonNull []Expr, hasNull bool) {
+	nonNull = make([]Expr, 0, len(members))
+	for _, m := range members {
+		switch m.(type) {
+		case nil:
+			hasNull = true
+			continue
+		case []any, map[string]any:
+			continue
+		}
+		if kind := scalarKind(m); xKind != "" && kind != "" && kind != xKind {
+			continue
+		}
+		nonNull = append(nonNull, Lit{V: m})
+	}
+	return nonNull, hasNull
+}
+
 func membership(x, values value) (Expr, error) {
 	if _, list := x.([]any); list {
 		return nil, fmt.Errorf("membership with a list-valued element cannot be represented by scalar SQL IN")
@@ -789,28 +817,7 @@ func membership(x, values value) (Expr, error) {
 		return nil, err
 	}
 
-	// CEL's equality is heterogeneous: a member whose type differs from x's declared type is
-	// unequal to it, where SQL would coerce ('2' onto a numeric column, 'true' onto a boolean
-	// one) and match. Such a member can never witness the membership, so it is dropped. A list
-	// or map member never equals a scalar x whatever its declared type, and has no parameter to
-	// bind anyway.
-	xKind := scalarKind(x)
-	nonNull := make([]Expr, 0, len(members))
-	hasNull := false
-	for _, m := range members {
-		if m == nil {
-			hasNull = true
-			continue
-		}
-		switch m.(type) {
-		case []any, map[string]any:
-			continue
-		}
-		if kind := scalarKind(m); xKind != "" && kind != "" && kind != xKind {
-			continue
-		}
-		nonNull = append(nonNull, Lit{V: m})
-	}
+	nonNull, hasNull := comparableMembers(scalarKind(x), members)
 
 	var predicates []Expr
 	if len(nonNull) > 0 {
@@ -1020,29 +1027,34 @@ func hierarchyOverlaps(l, r value) (Expr, error) {
 	return or(eq, lAnc, rAnc), nil
 }
 
-// upperASCII lowers CEL's upperAscii(), which folds the 26 ASCII letters and leaves every other
-// character as it is. SQL's UPPER() is not that function — MySQL's and PostgreSQL's fold Unicode
-// letters under most collations — so a column is folded letter by letter with REPLACE, which is
-// byte-exact on every dialect.
-func upperASCII(v value) (value, error) {
+// asciiFold lowers CEL's upperAscii() and lowerAscii(), which fold the 26 ASCII letters and leave
+// every other character as it is. SQL's UPPER() and LOWER() are not those functions (MySQL's and
+// PostgreSQL's fold Unicode letters under most collations), so a column is folded letter by letter
+// with REPLACE, which is byte-exact on every dialect.
+func asciiFold(v value, upper bool) (value, error) {
+	const letters = 26
+	from, to := 'A', 'a'
+	if upper {
+		from, to = to, from
+	}
 	if s, ok := v.(string); ok {
 		return strings.Map(func(r rune) rune {
-			if r >= 'a' && r <= 'z' {
-				return r - 'a' + 'A'
+			if r >= from && r < from+letters {
+				return r - from + to
 			}
 			return r
 		}, s), nil
 	}
 	if v == nil || knownNonString(v) {
-		// upperAscii() over a null or a non-string is a CEL no-overload error: UNKNOWN.
+		// Folding a null or a non-string is a CEL no-overload error: UNKNOWN.
 		return Lit{V: nil}, nil
 	}
 	x, err := asExpr(v)
 	if err != nil {
 		return nil, err
 	}
-	for letter := 'a'; letter <= 'z'; letter++ {
-		x = Call{Name: FuncReplace, Args: []Expr{x, Lit{V: string(letter)}, Lit{V: string(letter - 'a' + 'A')}}}
+	for i := range rune(letters) {
+		x = Call{Name: FuncReplace, Args: []Expr{x, Lit{V: string(from + i)}, Lit{V: string(to + i)}}}
 	}
 	return x, nil
 }

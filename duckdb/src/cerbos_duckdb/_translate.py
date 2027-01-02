@@ -1,4 +1,4 @@
-# Copyright 2021-2026 Zenauth Ltd.
+# Copyright 2021-2027 Zenauth Ltd.
 # SPDX-License-Identifier: Apache-2.0
 
 """Walks the plan's condition tree and lowers it into the expression tree in ``_expr``."""
@@ -30,19 +30,17 @@ from cerbos_duckdb._expr import (
     InList,
     IsNull,
     Lit,
-    Logic,
     Not,
     NotDistinct,
     Regex,
-    StrMatch,
     Subquery,
     SubqueryKind,
     TableItem,
-    Truth,
-    TruthTest,
     UnnestItem,
     and_,
     or_,
+    share,
+    ternary,
     when,
 )
 from cerbos_duckdb._plan import Node, expr_node, value_node, variable_node
@@ -60,6 +58,7 @@ from cerbos_duckdb._values import (
     arith_over_conditional,
     as_expr,
     as_float_expr,
+    boolean,
     compare,
     constants_equal,
     descendent_of,
@@ -67,6 +66,7 @@ from cerbos_duckdb._values import (
     float_div,
     fold_arithmetic,
     hierarchy_overlaps,
+    is_boolean,
     is_constant,
     is_float,
     known_non_string,
@@ -243,6 +243,7 @@ def _element_col(alias: str, e: Entry) -> Col:
         ("v", *e.path),
         e.null_convention == NullConvention.EXPLICIT,
         e.value_type,
+        e.null_convention == NullConvention.OMITTED,
     )
 
 
@@ -289,6 +290,9 @@ class Builder:
         self.null_representation = null_representation
         self._aliases = 0
         self._admitted_floats: set[int] = set()
+        #: The value of a node already translated, for a rewrite that reads the node more than
+        #: once: each reading is then the one expression, which ``share`` evaluates once.
+        self._translated: dict[int, Any] = {}
 
     def new_alias(self) -> str:
         self._aliases += 1
@@ -356,6 +360,7 @@ class Builder:
             entry.path,
             entry.null_convention == NullConvention.EXPLICIT,
             entry.value_type,
+            entry.null_convention == NullConvention.OMITTED,
         )
         return Subquery(SubqueryKind.SCALAR, s.from_, s.correlate, None, select)
 
@@ -405,17 +410,10 @@ class Builder:
     def tri_state_exists(
         self, coll: _Coll, alias: str, body: Expr, exists: bool, negated: bool
     ) -> Expr:
+        # all() is exists() under De Morgan, which three-valued logic keeps.
         s = self.scope(coll, alias)
-        witness, witness_result, default = (
-            (Truth.TRUE, True, False) if exists else (Truth.FALSE, False, True)
-        )
-        tri = when(
-            s.exists(TruthTest(body, witness)),
-            BoolConst(witness_result),
-            (s.exists(TruthTest(body, Truth.UNKNOWN)), Lit(None)),
-            else_=BoolConst(default),
-        )
-        return negate(self.require_list(coll, tri), negated)
+        tri = s.any(boolean(negate(body, not exists)))
+        return negate(self.require_list(coll, negate(tri, not exists)), negated)
 
     # -- predicates ----------------------------------------------------------------------------
 
@@ -432,45 +430,37 @@ class Builder:
                 )
             return BoolConst(n.value != negated)
 
-        op = n.operator
-        if op in ("and", "or"):
-            if not n.operands:
-                raise Unsupported(f"'{op}' requires at least one operand")
-            parts = [self.predicate(c, m, negated) for c in n.operands]
-            return and_(*parts) if (op == "and") != negated else or_(*parts)
-        if op == "not":
-            if len(n.operands) != 1:
-                raise Unsupported("'not' requires exactly one operand")
-            return self.predicate(n.operands[0], m, not negated)
-        if op == "if":
-            return self.ternary_predicate(n, m, negated)
-        if op in _COLLECTION_VALUED:
-            if op in ("filter", "map"):
-                self.value(n, m)
-            return Lit(None)
-        if op in _LAMBDA_BINDING:
-            return self.collection_macro(n, m, negated)
-        if op in _COMPARISON or op in _BINARY:
-            return self.binary_predicate(n, m, negated)
-        if op == "has":
-            return self.presence(n, m, negated)
-        if op == "hasIntersection":
-            return self.has_intersection(n, m, negated)
-        if op in ("index", "get-field"):
-            v = self.value(n, m)
-            if isinstance(v, PositionalElement):
-                kind = scalar_kind(v.element)
-                if kind not in ("", "bool"):
-                    return Lit(None)
-                return negate(v.decided(v.element), negated)
-            return negate(as_expr(v), negated)
-        if op == "isSubset":
-            return self.is_subset(n, m, negated)
-        if op == "matches":
-            return self.matches(n, m, negated)
-        if op == "lambda":
-            raise Unsupported("lambda expression outside a collection macro")
-        raise Unsupported(f"unsupported operator: {op}")
+        handler = _PREDICATES.get(n.operator)
+        if handler is None:
+            raise Unsupported(f"unsupported operator: {n.operator}")
+        return handler(self, n, m, negated)
+
+    def _connective(self, n: Node, m: _Mapper, negated: bool) -> Expr:
+        if not n.operands:
+            raise Unsupported(f"'{n.operator}' requires at least one operand")
+        parts = [self.predicate(c, m, negated) for c in n.operands]
+        return and_(*parts) if (n.operator == "and") != negated else or_(*parts)
+
+    def _negation(self, n: Node, m: _Mapper, negated: bool) -> Expr:
+        if len(n.operands) != 1:
+            raise Unsupported("'not' requires exactly one operand")
+        return self.predicate(n.operands[0], m, not negated)
+
+    def _collection_valued(self, n: Node, m: _Mapper, negated: bool) -> Expr:
+        if n.operator in ("filter", "map"):
+            self.value(n, m)
+        return Lit(None)
+
+    def _read_predicate(self, n: Node, m: _Mapper, negated: bool) -> Expr:
+        v = self.value(n, m)
+        if isinstance(v, PositionalElement):
+            if scalar_kind(v.element) not in ("", "bool"):
+                return Lit(None)
+            return negate(v.decided(v.element), negated)
+        return negate(as_expr(v), negated)
+
+    def _bare_lambda(self, n: Node, m: _Mapper, negated: bool) -> Expr:
+        raise Unsupported("lambda expression outside a collection macro")
 
     def ternary_predicate(self, n: Node, m: _Mapper, negated: bool) -> Expr:
         if len(n.operands) != 3:
@@ -478,7 +468,7 @@ class Builder:
         cond = self.predicate(n.operands[0], m, False)
         then = self.predicate(n.operands[1], m, negated)
         els = self.predicate(n.operands[2], m, negated)
-        return when(cond, then, (Not(cond), els))
+        return ternary(cond, then, els)
 
     def binary_predicate(self, n: Node, m: _Mapper, negated: bool) -> Expr:
         if len(n.operands) != 2:
@@ -488,7 +478,20 @@ class Builder:
 
         if any(map(_yields_int, n.operands)):
             _refuse_inexact_int_literal(n)
+            _refuse_int_beside_double(n)
         self._admit_float_comparison(n, m)
+        out = self._list_comparison(n, m, negated)
+        if out is not None:
+            return out
+        left, right = n.operands
+        if n.operator == "in":
+            return self._in(left, right, m, negated)
+        if n.operator in _COMPARISON:
+            return self._comparison(_COMPARISON[n.operator], left, right, m, negated)
+        out = _BINARY[n.operator](self.value(left, m), self.value(right, m))
+        return negate(out, negated)
+
+    def _list_comparison(self, n: Node, m: _Mapper, negated: bool) -> Expr | None:
         lifted = _lift_list_ternary(n)
         if lifted is not None:
             return self.ternary_predicate(lifted, m, negated)
@@ -514,12 +517,12 @@ class Builder:
             out = self._map_literal_lookup(_COMPARISON[n.operator], n, m)
             if out is not None:
                 return negate(out, negated)
+        return None
 
-        left, right = n.operands
-        operator = n.operator
-        comparison = operator in _COMPARISON
-        cmp_op = _COMPARISON.get(operator, CmpOp.EQ)
-        if comparison and left.is_variable and right.is_variable:
+    def _comparison(
+        self, op: CmpOp, left: Node, right: Node, m: _Mapper, negated: bool
+    ) -> Expr:
+        if left.is_variable and right.is_variable:
             le, re_ = m.resolve(left.variable), m.resolve(right.variable)
             if (
                 le is not None
@@ -530,63 +533,62 @@ class Builder:
                     "bare temporal attributes compare RFC 3339 strings in CEL; stored timestamps lose "
                     "the original spelling; use timestamp() on both operands"
                 )
-
-        if operator == "in":
-            parts = self._concatenated_haystack(m, right)
-            if parts is not None:
-                out = self.predicate(
-                    expr_node("or", *(expr_node("in", left, p) for p in parts)),
-                    m,
-                    negated,
-                )
-                for part in parts:
-                    if not part.is_value:
-                        out = self.require_list(self.relation_for(m, part), out)
-                return out
-            coll = self.relation_for(m, right)
-            if coll is not None:
-                return self.membership_over_relation(left, coll, m, negated)
-            coll = self.relation_for(m, left)
-            if coll is not None:
-                return self.membership_over_relation(right, coll, m, negated)
-            if _is_scalar_column(m, right):
-                return Lit(None)
-
-        if left.is_value and right.is_variable and (comparison or operator == "in"):
-            left, right = right, left
-            cmp_op = cmp_op.mirror()
-
-        if comparison and isinstance(right.value, str) and left.is_variable:
+        if left.is_value and right.is_variable:
+            left, right, op = right, left, op.mirror()
+        if isinstance(right.value, str) and left.is_variable:
             entry = m.resolve(left.variable)
             if entry is not None and entry.value_type == ValueType.TIMESTAMP:
                 raise Unsupported(
                     "a bare timestamp attribute compares as its RFC 3339 string in CEL, and a stored "
                     "timestamp has lost that spelling; use timestamp() on both operands"
                 )
-        if comparison:
-            out = self._bare_temporal_against_timestamp(cmp_op, left, right, m)
-            if out is not None:
-                return negate(out, negated)
-            if _omitted_null_operand(cmp_op, left, right, m):
-                x = as_expr(self.value(left, m))
-                return negate(omitted_null_comparison(cmp_op, x), negated)
+        out = self._bare_temporal_against_timestamp(op, left, right, m)
+        if out is None and _omitted_null_operand(op, left, right, m):
+            out = omitted_null_comparison(op, as_expr(self.value(left, m)))
+        if out is None:
+            out = compare(op, self.value(left, m), self.value(right, m))
+        return negate(out, negated)
 
-        if operator == "in" and _never_null(left):
+    def _in(self, left: Node, right: Node, m: _Mapper, negated: bool) -> Expr:
+        parts = self._concatenated_haystack(m, right)
+        if parts is not None:
+            in_any = expr_node("or", *(expr_node("in", left, p) for p in parts))
+            if left.is_expr:
+                needle = self.value(left, m)
+                self._translated[id(left)] = needle
+                try:
+                    out = self.predicate(in_any, m, negated)
+                finally:
+                    del self._translated[id(left)]
+                if isinstance(needle, Expr):
+                    out = share(needle, out)
+            else:
+                out = self.predicate(in_any, m, negated)
+            for part in parts:
+                if not part.is_value:
+                    out = self.require_list(self.relation_for(m, part), out)
+            return out
+        coll = self.relation_for(m, right)
+        if coll is not None:
+            return self.membership_over_relation(left, coll, m, negated)
+        coll = self.relation_for(m, left)
+        if coll is not None:
+            return self.membership_over_relation(right, coll, m, negated)
+        if _is_scalar_column(m, right):
+            return Lit(None)
+        if _never_null(left):
             right, emptied = _without_null_members(right)
             if emptied:
                 x = as_expr(self.value(left, m))
                 return negate(when(IsNull(x, True), BoolConst(False)), negated)
-
         lv = self.value(left, m)
         rv = self.value(right, m)
-        if comparison:
-            out = compare(cmp_op, lv, rv)
-        elif operator == "in" and isinstance(rv, DeferredCollection):
+        if isinstance(rv, DeferredCollection):
             out = self.membership_in_deferred(lv, rv)
-        elif operator == "in" and isinstance(rv, ListValue):
+        elif isinstance(rv, ListValue):
             out = _membership_in_list(lv, rv)
         else:
-            out = _BINARY[operator](lv, rv)
+            out = membership(lv, rv)
         return negate(out, negated)
 
     def membership_over_relation(
@@ -610,9 +612,10 @@ class Builder:
         body = _element_matches(element, needle_value, null_safe)
         result = self.tri_state_exists(coll, alias, body, True, negated)
         if isinstance(needle_value, Expr) and omitted:
-            return when(IsNull(needle_value, True), result)
+            return share(needle_value, when(IsNull(needle_value, True), result))
         if not needle.is_variable and not is_constant(needle_value):
-            return when(IsNull(as_expr(needle_value), True), result)
+            read = as_expr(needle_value)
+            return share(read, when(IsNull(read, True), result))
         return result
 
     def collection_macro(self, n: Node, m: _Mapper, negated: bool) -> Expr:
@@ -620,14 +623,10 @@ class Builder:
             raise Unsupported(f"'{n.operator}' requires exactly two operands")
         collection, lam = n.operands
         if collection.is_value:
-            return self._fold_value_list_macro(
-                n.operator, collection.value, lam, m, negated
-            )
+            return self._fold_macro(n.operator, collection.value, lam, m, negated)
         if collection.is_expr and collection.operator == "list":
             v = self.list_constructor(collection, m)
-            if isinstance(v, ListValue):
-                return self._fold_list_constructor_macro(n.operator, v, lam, m, negated)
-            return self._fold_value_list_macro(n.operator, v, lam, m, negated)
+            return self._fold_macro(n.operator, v, lam, m, negated)
         if not collection.is_variable:
             raise Unsupported(
                 f"'{n.operator}' requires a collection attribute or a literal list"
@@ -645,63 +644,50 @@ class Builder:
         if n.operator == "all":
             return self.tri_state_exists(coll, alias, body_expr, False, negated)
         if n.operator == "exists_one":
-            s = self.scope(coll, alias)
-            count = s.count(TruthTest(body_expr, Truth.TRUE))
-            tri = when(
-                s.exists(TruthTest(body_expr, Truth.UNKNOWN)),
-                Lit(None),
-                (Cmp(CmpOp.EQ, count, Lit(1.0)), BoolConst(True)),
-                else_=BoolConst(False),
-            )
+            count = self.scope(coll, alias).tally(boolean(body_expr))
+            tri = Cmp(CmpOp.EQ, count, Lit(1.0))
             return negate(self.require_list(coll, tri), negated)
         raise Unsupported(
             f"'{n.operator}' produces a collection rather than a boolean; it only translates inside "
             "size() or hasIntersection(), which give the collection a scalar meaning"
         )
 
-    def _fold_value_list_macro(
+    def _fold_macro(
         self, operator: str, elements: Any, lam: Node, m: _Mapper, negated: bool
     ) -> Expr:
+        lv = elements if isinstance(elements, ListValue) else None
         if operator not in _FOLDABLE:
+            what = (
+                "a literal collection value"
+                if lv is None
+                else "a list() of computed elements"
+            )
             raise Unsupported(
-                f"{operator} over a literal collection value is not supported; only exists(), all() "
+                f"{operator} over {what} is not supported; only exists(), all() "
                 "and exists_one() fold into a flat filter"
             )
-        if not isinstance(elements, list):
+        if lv is None and not isinstance(elements, list):
             raise Unsupported(
                 f"{operator} over a literal collection requires a list value"
             )
         body, variable = _lambda_parts(lam, operator)
-        inner_negated = negated and operator != "exists_one"
-        parts = [
-            self.predicate(
-                _substitute_lambda_variable(body, variable, e), m, inner_negated
-            )
-            for e in elements
-        ]
-        if operator == "exists_one":
-            return negate(strictly_one(parts), negated)
-        return or_(*parts) if (operator == "exists") != negated else and_(*parts)
-
-    def _fold_list_constructor_macro(
-        self, operator: str, lv: ListValue, lam: Node, m: _Mapper, negated: bool
-    ) -> Expr:
-        if operator not in _FOLDABLE:
-            raise Unsupported(
-                f"{operator} over a list() of computed elements is not supported; only exists(), "
-                "all() and exists_one() fold into a flat filter"
-            )
-        body, variable = _lambda_parts(lam, operator)
-        inner_negated = negated and operator != "exists_one"
-        parts = [
-            self.predicate(_substitute_lambda_node(body, variable, e), m, inner_negated)
-            for e in lv.nodes
-        ]
-        if operator == "exists_one":
-            return negate(lv.when_defined(strictly_one(parts)), negated)
-        if (operator == "exists") != negated:
-            return lv.when_defined(or_(*parts))
-        return lv.when_defined(and_(*parts))
+        if lv is None:
+            bodies = [
+                _substitute(body, variable, _constant(variable, e)) for e in elements
+            ]
+        else:
+            bodies = [
+                _substitute(body, variable, _computed(variable, e)) for e in lv.nodes
+            ]
+        one = operator == "exists_one"
+        parts = [self.predicate(b, m, negated and not one) for b in bodies]
+        if one:
+            out = strictly_one(parts)
+        else:
+            out = or_(*parts) if (operator == "exists") != negated else and_(*parts)
+        if lv is not None:
+            out = lv.when_defined(out)
+        return negate(out, negated and one)
 
     def has_intersection(self, n: Node, m: _Mapper, negated: bool) -> Expr:
         if len(n.operands) != 2:
@@ -715,10 +701,16 @@ class Builder:
         left, right = sides
         list_node, other = (left, right) if left.is_value else (right, left)
         if not list_node.is_value:
-            raise Unsupported(
-                "hasIntersection between two stored collections requires a set-valued join that SQL "
-                "cannot express as a row filter; one side must be a literal list"
-            )
+            if right.is_expr and right.operator == "map":
+                left, right = right, left
+            out = self._set_macro("exists", left, right, m, negated)
+            if out is None:
+                raise Unsupported(
+                    "hasIntersection translates between stored lists, list() values, literal "
+                    "lists and one map() projection: SQL has no list to read from two map() "
+                    "results, a filter() result or a value that is no list"
+                )
+            return out
         values = list_node.value
         if not isinstance(values, list):
             raise Unsupported("hasIntersection requires a list value")
@@ -740,13 +732,7 @@ class Builder:
                 raise Unsupported(
                     "hasIntersection() over filter() is not supported; project with map() instead"
                 )
-            member = membership(ov.body, values)
-            tri = when(
-                ov.exists(IsNull(ov.body)),
-                Lit(None),
-                (ov.exists(TruthTest(member, Truth.TRUE)), BoolConst(True)),
-                else_=BoolConst(False),
-            )
+            tri = ov.some(ov.body, membership(ov.body, values))
             return negate(self.require_list(ov.coll, tri), negated)
         return negate(membership(ov, values), negated)
 
@@ -756,10 +742,14 @@ class Builder:
         sub, sup = n.operands
         coll = self.relation_for(m, sub)
         if coll is None or not sup.is_value:
-            raise Unsupported(
-                "isSubset translates only a stored list against a literal list: SQL has no set "
-                "containment between two stored collections or over a computed list"
-            )
+            out = self._set_macro("all", sub, sup, m, negated)
+            if out is None:
+                raise Unsupported(
+                    "isSubset translates a stored list, a list() value, a literal list or a map() "
+                    "projection within a stored list, a list() value or a literal list: SQL has "
+                    "no list to read from a map() or filter() result on the right"
+                )
+            return out
         if not isinstance(sup.value, list):
             raise Unsupported("isSubset requires a list value")
         if coll.of.element is None:
@@ -770,6 +760,38 @@ class Builder:
         body = membership(_element_col(alias, coll.of.element), sup.value)
         return self.tri_state_exists(coll, alias, body, False, negated)
 
+    def _set_macro(
+        self, macro: str, iterated: Node, haystack: Node, m: _Mapper, negated: bool
+    ) -> Expr | None:
+        """``hasIntersection`` as ``exists(e, e in haystack)`` and ``isSubset`` as ``all``."""
+        guards: list[Callable[[Expr], Expr]] = []
+        if haystack.is_expr and haystack.operator == "list":
+            v = self.list_constructor(haystack, m)
+            if isinstance(v, ListValue):
+                guards.append(v.when_defined)
+        elif not _is_list_node(haystack):
+            coll = self.relation_for(m, haystack)
+            if coll is None:
+                return None
+            # CEL reads the haystack even where no element is there to look for.
+            guards.append(functools.partial(self.require_list, coll))
+        element = needle = variable_node(_LIST_ELEMENT)
+        if iterated.is_expr and iterated.operator == "map":
+            d = self.deferred_collection(iterated, m)
+            needle, name = _lambda_parts(iterated.operands[1], "map")
+            element, iterated = variable_node(name), iterated.operands[0]
+            # map() raises where one element has no value, whatever the others match.
+            unread = d.exists(IsNull(d.body))
+            guards.append(lambda e: when(unread, Lit(None), else_=e))
+            guards.append(functools.partial(self.require_list, d.coll))
+        elif not _is_list_node(iterated) and self.relation_for(m, iterated) is None:
+            return None
+        body = expr_node("lambda", expr_node("in", needle, haystack), element)
+        out = self.predicate(expr_node(macro, iterated, body), m, negated)
+        for guard in guards:
+            out = guard(out)
+        return out
+
     def membership_in_deferred(self, needle: Any, d: DeferredCollection) -> Expr:
         if not isinstance(needle, (str, float, bool)):
             raise Unsupported(
@@ -777,24 +799,14 @@ class Builder:
                 "or boolean needle"
             )
         if d.is_map:
-            match = compare(CmpOp.EQ, d.body, needle)
-            unknown: Expr = IsNull(d.body)
-            witness: Expr = TruthTest(match, Truth.TRUE)
+            witness = compare(CmpOp.EQ, d.body, needle)
         else:
             if d.element is None:
                 raise Unsupported(
                     "membership in a filter() result requires the list's element to be mapped"
                 )
-            match = compare(CmpOp.EQ, d.element, needle)
-            unknown = TruthTest(d.body, Truth.UNKNOWN)
-            witness = and_(TruthTest(d.body, Truth.TRUE), TruthTest(match, Truth.TRUE))
-        tri = when(
-            d.exists(unknown),
-            Lit(None),
-            (d.exists(witness), BoolConst(True)),
-            else_=BoolConst(False),
-        )
-        return self.require_list(d.coll, tri)
+            witness = and_(d.body, compare(CmpOp.EQ, d.element, needle))
+        return self.require_list(d.coll, d.some(d.body, witness))
 
     def presence(self, n: Node, m: _Mapper, negated: bool) -> Expr:
         if len(n.operands) != 1 or not n.operands[0].is_variable:
@@ -881,6 +893,8 @@ class Builder:
         self._admitted_floats.update(id(o) for o in floats)
 
     def value(self, n: Node, m: _Mapper) -> Any:
+        if id(n) in self._translated:
+            return self._translated[id(n)]
         if n.is_value:
             return n.value
         if n.is_variable:
@@ -891,82 +905,76 @@ class Builder:
                     "exactly reproduces"
                 )
             return self.resolve_variable(n.variable, m)
-        op = n.operator
-        if op in ("and", "or", "not"):
-            return self.predicate(n, m, False)
-        if op == "if":
-            return self.ternary_value(n, m)
-        if op == "hierarchy":
-            if not 1 <= len(n.operands) <= 2:
-                raise Unsupported("'hierarchy' requires one or two operands")
-            target = self.value(n.operands[0], m)
-            delimiter = self.value(n.operands[1], m) if len(n.operands) == 2 else None
-            refuse_bare_timestamp("hierarchy()", target, delimiter)
-            return new_hierarchy(target, delimiter)
-        if op == "size":
-            return self.size(n, m)
-        if op in ("index", "get-field"):
-            return self.index(n, m)
-        if op == "list":
-            return self.list_constructor(n, m)
-        if op == "struct":
-            return _struct_literal(n)
-        if op == "upperAscii":
-            _arity(n, 1)
-            return upper_ascii(self.value(n.operands[0], m))
-        if op == "duration":
-            _arity(n, 1)
-            return parse_duration(self.value(n.operands[0], m))
-        if op == "timeSince":
-            _arity(n, 1)
-            operand = n.operands[0]
-            return time_since(
-                operand.is_expr and operand.operator == "timestamp",
-                self.value(operand, m),
-            )
-        if op in ("except", "intersect"):
-            raise Unsupported(
-                f"'{op}' produces a collection rather than a plain value; it translates inside size(), "
-                "compared with an empty list, or (except) compared with a one-element list"
-            )
-        if op in ("filter", "map"):
-            if len(n.operands) == 2 and n.operands[0].is_value:
-                if not isinstance(n.operands[0].value, list):
-                    raise Unsupported(
-                        f"'{op}' over a literal collection requires a list value"
-                    )
-                return self._fold_literal_projection(
-                    n, n.operands[0].value, n.operands[1], m
-                )
-            return self.deferred_collection(n, m)
-        if op == "timestamp":
-            _arity(n, 1)
-            operand = n.operands[0]
-            temporal = False
-            if operand.is_variable:
-                entry = m.resolve(operand.variable)
-                temporal = entry is not None and entry.value_type == ValueType.TIMESTAMP
-            return parse_timestamp(self.value(operand, m), temporal)
-        if op in ("double", "int"):
-            raise Unsupported(
-                f"'{op}()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects "
-                "('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() "
-                "truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)"
-            )
-        if op == "string":
-            _arity(n, 1)
-            if _renders_numeric_constant(n.operands[0]):
-                raise Unsupported(
-                    "string() over a numeric constant cannot be lowered: the plan ships an int and a "
-                    'double constant as the same number, which CEL renders differently ("1000000" '
-                    'and "1e+06")'
-                )
-            return _cast_value(self.value(n.operands[0], m))
-        if op in _ARITHMETIC:
-            return self.arithmetic(n, m)
-        if op in _LAMBDA_BINDING:
+        return _VALUES.get(n.operator, Builder._boolean_value)(self, n, m)
+
+    def _boolean_value(self, n: Node, m: _Mapper) -> Any:
+        if n.operator in _FOLDABLE:
             return self.collection_macro(n, m, False)
         return self.predicate(n, m, False)
+
+    def _hierarchy(self, n: Node, m: _Mapper) -> Any:
+        if not 1 <= len(n.operands) <= 2:
+            raise Unsupported("'hierarchy' requires one or two operands")
+        target = self.value(n.operands[0], m)
+        delimiter = self.value(n.operands[1], m) if len(n.operands) == 2 else None
+        refuse_bare_timestamp("hierarchy()", target, delimiter)
+        return new_hierarchy(target, delimiter)
+
+    def _unary(self, n: Node, m: _Mapper) -> Any:
+        _arity(n, 1)
+        return _UNARY[n.operator](self.value(n.operands[0], m))
+
+    def _time_since(self, n: Node, m: _Mapper) -> Any:
+        _arity(n, 1)
+        operand = n.operands[0]
+        return time_since(
+            operand.is_expr and operand.operator == "timestamp", self.value(operand, m)
+        )
+
+    def _set_value(self, n: Node, m: _Mapper) -> Any:
+        raise Unsupported(
+            f"'{n.operator}' produces a collection rather than a plain value; it translates inside "
+            "size(), compared with an empty list, or (except) compared with a one-element list"
+        )
+
+    def _projection(self, n: Node, m: _Mapper) -> Any:
+        if len(n.operands) == 2 and n.operands[0].is_value:
+            if not isinstance(n.operands[0].value, list):
+                raise Unsupported(
+                    f"'{n.operator}' over a literal collection requires a list value"
+                )
+            return self._fold_literal_projection(
+                n, n.operands[0].value, n.operands[1], m
+            )
+        return self.deferred_collection(n, m)
+
+    def _timestamp(self, n: Node, m: _Mapper) -> Any:
+        _arity(n, 1)
+        operand = n.operands[0]
+        temporal = False
+        if operand.is_variable:
+            entry = m.resolve(operand.variable)
+            temporal = entry is not None and entry.value_type == ValueType.TIMESTAMP
+        return parse_timestamp(self.value(operand, m), temporal)
+
+    def _conversion(self, n: Node, m: _Mapper) -> Any:
+        _arity(n, 1)
+        return _convert(
+            n.operator, _yields_int(n.operands[0]), self.value(n.operands[0], m)
+        )
+
+    def _string(self, n: Node, m: _Mapper) -> Any:
+        _arity(n, 1)
+        if _yields_int(n.operands[0]):
+            v = self.value(n.operands[0], m)
+            return Cast(Cast(as_expr(v), "BIGINT"), "VARCHAR")
+        if _renders_numeric_constant(n.operands[0]):
+            raise Unsupported(
+                "string() over a numeric constant cannot be lowered: the plan ships an int and a "
+                'double constant as the same number, which CEL renders differently ("1000000" '
+                'and "1e+06")'
+            )
+        return _cast_value(self.value(n.operands[0], m))
 
     def ternary_value(self, n: Node, m: _Mapper) -> Any:
         if len(n.operands) != 3:
@@ -978,7 +986,7 @@ class Builder:
             els, (IEEEConst, CondValue)
         ):
             return CondValue(cond, then, els)
-        return when(cond, as_expr(then), (Not(cond), as_expr(els)))
+        return ternary(cond, as_expr(then), as_expr(els))
 
     def index(self, n: Node, m: _Mapper) -> Any:
         if len(n.operands) != 2:
@@ -1061,14 +1069,7 @@ class Builder:
                 raise Unsupported(
                     "size() over map() is not supported; project with filter() instead"
                 )
-            return self.require_list(
-                v.coll,
-                when(
-                    v.exists(TruthTest(v.body, Truth.UNKNOWN)),
-                    Lit(None),
-                    else_=v.count(TruthTest(v.body, Truth.TRUE)),
-                ),
-            )
+            return self.require_list(v.coll, v.tally(boolean(v.body)))
         if isinstance(v, str):
             return float(len(v))
         if isinstance(v, list):
@@ -1106,13 +1107,12 @@ class Builder:
             )
         if any(map(_yields_int, n.operands)):
             _refuse_inexact_int_literal(n)
-            if not all(_yields_int(o) or o.is_value for o in n.operands):
+            if not all(map(_int_operand, n.operands)):
                 raise Unsupported(
                     "arithmetic between an int, such as size(), and a double is a CEL no-overload error, "
                     "and Cerbos sends every attribute number as a double"
                 )
-            if op == ArithOp.DIV:
-                return _int_div(lv, rv)
+            return _int_arith(op, lv, rv)
         if op == ArithOp.DIV:
             return float_div(lv, rv)
         if op == ArithOp.ADD:
@@ -1184,6 +1184,7 @@ class Builder:
             entry.path,
             entry.null_convention == NullConvention.EXPLICIT,
             entry.value_type,
+            entry.null_convention == NullConvention.OMITTED,
         )
 
     # -- list shapes ---------------------------------------------------------------------------
@@ -1338,7 +1339,9 @@ class Builder:
         self, n: Node, elements: list, lam: Node, m: _Mapper
     ) -> Any:
         body, variable = _lambda_parts(lam, n.operator)
-        substituted = [_substitute_lambda_variable(body, variable, e) for e in elements]
+        substituted = [
+            _substitute(body, variable, _constant(variable, e)) for e in elements
+        ]
         if n.operator == "map":
             return self.list_constructor(expr_node("list", *substituted), m)
         return CountedList(
@@ -1363,13 +1366,8 @@ class Builder:
                 )
             alias = self.new_alias()
             member = membership(_element_col(alias, coll.of.element), right.value)
-            s = self.scope(coll, alias)
-            count = when(
-                s.exists(TruthTest(member, Truth.UNKNOWN)),
-                Lit(None),
-                else_=s.count(TruthTest(member, Truth.FALSE)),
-            )
-            return self.require_list(coll, count)
+            kept = self.scope(coll, alias).tally(negate(member, True))
+            return self.require_list(coll, kept)
         lv = self.value(left, m)
         if not isinstance(lv, list):
             raise Unsupported(
@@ -1429,12 +1427,7 @@ class Builder:
 
         alias = self.new_alias()
         member_expr = membership(_element_col(alias, coll.of.element), members)
-        s = self.scope(coll, alias)
-        stored_walk = when(
-            s.exists(TruthTest(member_expr, Truth.UNKNOWN)),
-            Lit(None),
-            else_=s.count(TruthTest(member_expr, Truth.TRUE)),
-        )
+        stored_walk = self.scope(coll, alias).tally(member_expr)
         size = Call("len", (coll.source,))
         op = CmpOp.LE if stored is left else CmpOp.LT
         walk_stored = Cmp(op, size, Lit(float(len(members))))
@@ -1463,6 +1456,47 @@ class Builder:
             return result
         return when(IsNull(as_expr(v), True), result)
 
+
+_PREDICATES: dict[str, Callable[[Builder, Node, _Mapper, bool], Expr]] = {
+    "and": Builder._connective,
+    "or": Builder._connective,
+    "not": Builder._negation,
+    "if": Builder.ternary_predicate,
+    **dict.fromkeys(_COLLECTION_VALUED, Builder._collection_valued),
+    **dict.fromkeys(_FOLDABLE, Builder.collection_macro),
+    **dict.fromkeys((*_COMPARISON, *_BINARY), Builder.binary_predicate),
+    "has": Builder.presence,
+    "hasIntersection": Builder.has_intersection,
+    "index": Builder._read_predicate,
+    "get-field": Builder._read_predicate,
+    "isSubset": Builder.is_subset,
+    "matches": Builder.matches,
+    "lambda": Builder._bare_lambda,
+}
+_UNARY: dict[str, Callable[[Any], Any]] = {
+    "upperAscii": upper_ascii,
+    "duration": parse_duration,
+}
+_VALUES: dict[str, Callable[[Builder, Node, _Mapper], Any]] = {
+    "if": Builder.ternary_value,
+    "hierarchy": Builder._hierarchy,
+    "size": Builder.size,
+    "index": Builder.index,
+    "get-field": Builder.index,
+    "list": Builder.list_constructor,
+    "struct": lambda _, n, m: _struct_literal(n),
+    **dict.fromkeys(_UNARY, Builder._unary),
+    "timeSince": Builder._time_since,
+    "except": Builder._set_value,
+    "intersect": Builder._set_value,
+    "filter": Builder._projection,
+    "map": Builder._projection,
+    "timestamp": Builder._timestamp,
+    "double": Builder._conversion,
+    "int": Builder._conversion,
+    "string": Builder._string,
+    **dict.fromkeys(_ARITHMETIC, Builder.arithmetic),
+}
 
 # -- free helpers ------------------------------------------------------------------------------
 
@@ -1527,22 +1561,23 @@ def _check_pattern(pattern: str) -> None:
         i += 1
 
 
+def _is_list_node(n: Node) -> bool:
+    if n.is_value:
+        return isinstance(n.value, list)
+    return n.is_expr and n.operator == "list"
+
+
 def _is_scalar_column(m: _Mapper, n: Node) -> bool:
     if not n.is_variable:
         return False
     entry = m.resolve(n.variable)
-    return (
-        entry is not None
-        and entry.list is None
-        and entry.join is None
-        and entry.column is not None
-    )
+    return entry is not None and entry.list is None and entry.column is not None
 
 
 def _element_matches(element: Col, needle: Any, null_safe: bool) -> Expr:
     if needle is None:
         return IsNull(element)
-    if not isinstance(needle, Col):
+    if not isinstance(needle, Col) or scalar_kind(needle) != scalar_kind(element):
         return compare(CmpOp.EQ, element, needle)
     if not null_safe:
         return Cmp(CmpOp.EQ, element, needle)
@@ -1606,55 +1641,47 @@ def _rebinds(n: Node, variable: str) -> bool:
     return v.is_variable and v.variable == variable
 
 
-def _substitute_lambda_variable(n: Node, variable: str, element: Any) -> Node:
+def _substitute(n: Node, variable: str, bind: Callable[[Node], Node]) -> Node:
     if n.is_value:
         return n
     if n.is_variable:
-        if n.variable == variable:
-            return value_node(element)
-        prefix = variable + "."
-        if n.variable.startswith(prefix) and len(n.variable) > len(prefix):
-            current = element
-            for segment in n.variable[len(prefix) :].split("."):
-                if not isinstance(current, dict) or segment not in current:
-                    raise Unsupported(
-                        f'cannot resolve "{n.variable}": collection element has no field "{segment}"'
-                    )
-                current = current[segment]
-            return value_node(current)
-        return n
+        bound = n.variable == variable or n.variable.startswith(variable + ".")
+        return bind(n) if bound else n
     if _rebinds(n, variable):
         return expr_node(
-            n.operator,
-            _substitute_lambda_variable(n.operands[0], variable, element),
-            n.operands[1],
+            n.operator, _substitute(n.operands[0], variable, bind), n.operands[1]
         )
-    return expr_node(
-        n.operator,
-        *(_substitute_lambda_variable(c, variable, element) for c in n.operands),
-    )
+    return expr_node(n.operator, *(_substitute(c, variable, bind) for c in n.operands))
 
 
-def _substitute_lambda_node(n: Node, variable: str, element: Node) -> Node:
-    if n.is_value:
-        return n
-    if n.is_variable:
+def _constant(variable: str, element: Any) -> Callable[[Node], Node]:
+    def bind(n: Node) -> Node:
         if n.variable == variable:
-            return element
-        if n.variable.startswith(variable + "."):
+            return value_node(element)
+        path = n.variable[len(variable) + 1 :]
+        if not path:
+            return n
+        current = element
+        for segment in path.split("."):
+            if not isinstance(current, dict) or segment not in current:
+                raise Unsupported(
+                    f'cannot resolve "{n.variable}": collection element has no field "{segment}"'
+                )
+            current = current[segment]
+        return value_node(current)
+
+    return bind
+
+
+def _computed(variable: str, element: Node) -> Callable[[Node], Node]:
+    def bind(n: Node) -> Node:
+        if n.variable != variable:
             raise Unsupported(
                 f'cannot select "{n.variable}" from a computed list element'
             )
-        return n
-    if _rebinds(n, variable):
-        return expr_node(
-            n.operator,
-            _substitute_lambda_node(n.operands[0], variable, element),
-            n.operands[1],
-        )
-    return expr_node(
-        n.operator, *(_substitute_lambda_node(c, variable, element) for c in n.operands)
-    )
+        return element
+
+    return bind
 
 
 def _struct_literal(n: Node) -> dict[str, Any]:
@@ -1803,6 +1830,12 @@ def _is_attribute(v: Any) -> bool:
     return isinstance(v, Subquery) and v.kind == SubqueryKind.SCALAR
 
 
+def _holds_double(v: Any) -> bool:
+    if isinstance(v, Case):
+        return any(_holds_double(arm) for _, arm in v.whens) or _holds_double(v.else_)
+    return _is_attribute(v) or isinstance(v, (Arith, Cast))
+
+
 def _add_value(lv: Any, rv: Any) -> Any:
     if lv is None or rv is None:
         raise Unsupported("`+` with a null operand is a CEL no-overload error")
@@ -1829,7 +1862,7 @@ def _numeric_arith(op: ArithOp, lv: Any, rv: Any) -> Any:
         folded = fold_arithmetic(op, lv, rv)
         if folded is not None:
             return folded
-    if op == ArithOp.MOD and (_is_attribute(lv) or _is_attribute(rv)):
+    if op == ArithOp.MOD and (_holds_double(lv) or _holds_double(rv)):
         raise Unsupported(
             "modulus over an attribute is a CEL no-overload error: Cerbos sends every attribute number "
             "as a double and CEL's % is integer-only, so the PDP denies every row"
@@ -1852,9 +1885,30 @@ def _yields_int(n: Node) -> bool:
         return False
     if n.operator in ("size", "int"):
         return True
-    return n.operator in ("add", "sub", "mult", "div", "mod") and any(
-        map(_yields_int, n.operands)
-    )
+    if n.operator == "if":
+        return len(n.operands) == 3 and any(map(_yields_int, n.operands[1:]))
+    return n.operator in _ARITHMETIC and any(map(_yields_int, n.operands))
+
+
+def _converts_to_int(n: Node) -> bool:
+    if not n.is_expr or n.operator == "size":
+        return False
+    return n.operator == "int" or any(map(_converts_to_int, n.operands))
+
+
+def _exact_int(v: Any) -> bool:
+    return is_float(v) and v == math.trunc(v) and abs(v) < 2**53
+
+
+def _int_operand(n: Node) -> bool:
+    if n.is_value:
+        return True
+    if n.is_expr and n.operator == "if" and len(n.operands) == 3:
+        return all(
+            _exact_int(arm.value) if arm.is_value else _int_operand(arm)
+            for arm in n.operands[1:]
+        )
+    return _yields_int(n)
 
 
 def _refuse_inexact_int_literal(n: Node) -> None:
@@ -1868,17 +1922,93 @@ def _refuse_inexact_int_literal(n: Node) -> None:
                 )
 
 
-def _int_div(lv: Any, rv: Any) -> Any:
-    lv, rv = _integral(lv), _integral(rv)
-    if rv == 0:
-        raise Unsupported("integer division by zero is a CEL error")
-    if isinstance(lv, int) and isinstance(rv, int):
-        q = abs(lv) // abs(rv)
-        return float(q if (lv < 0) == (rv < 0) else -q)
-    divisor = Cast(as_expr(rv), "BIGINT")
-    if not isinstance(rv, int):
-        divisor = Call("nullif", (divisor, Lit(0)))
-    return Arith(ArithOp.INT_DIV, Cast(as_expr(lv), "BIGINT"), divisor)
+def _refuse_int_beside_double(n: Node) -> None:
+    if any(map(_converts_to_int, n.operands)) and not all(
+        map(_int_operand, n.operands)
+    ):
+        raise Unsupported(
+            "an int() value is compared only with an int or a constant: DuckDB compares a BIGINT "
+            "with a DOUBLE as doubles, which cannot tell integers past 2^53 apart"
+        )
+
+
+_INT64_MIN = -(2**63)
+_INT_ERROR = Cast(Lit(None), "BIGINT", True)
+
+
+def _convert(op: str, from_int: bool, v: Any) -> Any:
+    if from_int:
+        return v if op == "int" or is_float(v) else Cast(as_expr(v), "DOUBLE")
+    kind = scalar_kind(v)
+    if kind == "number" and op == "double":
+        return v
+    if kind == "number" and is_float(v):
+        if not math.isfinite(v) or abs(v) >= 2**53:
+            raise Unsupported(f"int({v!r}) is past 2^53 or is a CEL range error")
+        return float(math.trunc(v))
+    if kind == "number":
+        d = as_float_expr(v)
+        # CEL raises at or below -2^63 and at or above 2^63; TRY_CAST rejects only the latter.
+        in_range = Cmp(CmpOp.GT, d, Lit(float(_INT64_MIN)))
+        return Cast(when(in_range, Call("trunc", (d,))), "BIGINT", True)
+    if kind == "string" and op == "int":
+        s = Cast(as_expr(v), "VARCHAR")
+        # TRY_CAST alone reads ' 12 ', which CEL rejects.
+        digits = Call("regexp_full_match", (s, Lit("[+-]?[0-9]+")))
+        return Cast(when(digits, s), "BIGINT", True)
+    if kind == "string":
+        raise Unsupported(
+            "double() over a string has no exact lowering: DuckDB's CAST reads ' 12 ', which CEL "
+            "rejects"
+        )
+    raise Unsupported(
+        f"'{op}()' translates only over an operand declared ValueType.NUMBER"
+        + (" or ValueType.STRING" if op == "int" else "")
+    )
+
+
+def _int_arith(op: ArithOp, lv: Any, rv: Any) -> Any:
+    """CEL int arithmetic: exact in 64 bits, and an error on overflow or a zero divisor."""
+    divides = op in (ArithOp.DIV, ArithOp.MOD)
+    if divides and is_float(rv) and rv == 0:
+        return _INT_ERROR
+    if is_float(lv) and is_float(rv):
+        l, r = _integral(lv), _integral(rv)
+        return float(_integral(float(_INT_FOLD[op](l, r))))
+    le, re_ = (Cast(_int_expr(v), "HUGEINT") for v in (lv, rv))
+    if not divides:
+        return Cast(Arith(op, le, re_), "BIGINT", True)
+    # DuckDB evaluates nullif's first operand twice, so a divisor is read through one evaluation.
+    divisor = re_ if is_float(rv) else Call("nullif", (re_, Lit(0)))
+    if op == ArithOp.DIV:
+        return Cast(Arith(ArithOp.INT_DIV, le, share(re_, divisor)), "BIGINT", True)
+    out: Expr = Arith(op, le, divisor)
+    if not is_float(rv) or rv == -1:
+        # CEL raises on the one modulus whose quotient overflows.
+        overflows = and_(
+            Cmp(CmpOp.EQ, le, Lit(_INT64_MIN)), Cmp(CmpOp.EQ, re_, Lit(-1))
+        )
+        out = share((le, re_), when(Not(overflows), out))
+    return Cast(out, "BIGINT", True)
+
+
+_INT_FOLD: dict[ArithOp, Callable[[int, int], Any]] = {
+    ArithOp.ADD: lambda l, r: l + r,
+    ArithOp.SUB: lambda l, r: l - r,
+    ArithOp.MULT: lambda l, r: l * r,
+    ArithOp.DIV: lambda l, r: abs(l) // abs(r) * (1 if (l < 0) == (r < 0) else -1),
+    ArithOp.MOD: math.fmod,
+}
+
+
+def _int_expr(v: Any) -> Expr:
+    if is_float(v):
+        return Lit(_integral(v))
+    if not isinstance(v, Expr):
+        raise Unsupported(
+            "int arithmetic over a string, boolean, null or list operand is a CEL no-overload error"
+        )
+    return v
 
 
 def _integral(v: Any) -> Any:
@@ -1886,7 +2016,8 @@ def _integral(v: Any) -> Any:
         return v
     if v != math.trunc(v) or abs(v) >= 2**53:
         raise Unsupported(
-            f"integer division and modulus require an integer operand, got {v}"
+            f"int arithmetic requires an integer operand below 2^53, got {v}: CEL has no overload "
+            "between an int and a double, and the plan carries a larger int inexactly"
         )
     return int(v)
 
@@ -1895,48 +2026,10 @@ def _cast_value(v: Any) -> Any:
     e = as_expr(v)
     if not is_float(v) and scalar_kind(v) == "number":
         return NumberText(e)
-    if _bool_operand(e):
-        e = when(IsNull(e), Lit(None), (e, Lit("true")), else_=Lit("false"))
+    if is_boolean(e):
+        spelled = when(IsNull(e), Lit(None), (e, Lit("true")), else_=Lit("false"))
+        e = share(e, spelled)
     return Cast(e, "VARCHAR")
-
-
-def _bool_operand(e: Expr) -> bool:
-    if isinstance(e, Col):
-        return e.type == ValueType.BOOL
-    if isinstance(e, Subquery):
-        if e.kind == SubqueryKind.EXISTS:
-            return True
-        return (
-            e.kind == SubqueryKind.SCALAR
-            and isinstance(e.select, Col)
-            and e.select.type == ValueType.BOOL
-        )
-    if isinstance(e, Case):
-        arms = [then for _, then in e.whens] + (
-            [e.else_] if e.else_ is not None else []
-        )
-        return all(_bool_arm(a) for a in arms)
-    return isinstance(
-        e,
-        (
-            Cmp,
-            Logic,
-            Not,
-            IsNull,
-            TruthTest,
-            StrMatch,
-            Regex,
-            NotDistinct,
-            InList,
-            BoolConst,
-        ),
-    )
-
-
-def _bool_arm(e: Expr) -> bool:
-    if isinstance(e, Lit):
-        return isinstance(e.v, bool)
-    return _bool_operand(e)
 
 
 # -- null operands -----------------------------------------------------------------------------

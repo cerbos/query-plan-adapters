@@ -1,4 +1,4 @@
-# Copyright 2021-2026 Zenauth Ltd.
+# Copyright 2021-2027 Zenauth Ltd.
 # SPDX-License-Identifier: Apache-2.0
 
 """``get_query``: the public entry point, its types and argument validation."""
@@ -195,7 +195,7 @@ def _require_table_mapping(
         )
         attributes = [
             (variable, attr_map[variable])
-            for variable in variables
+            for variable in sorted(variables)
             if variable in attr_map
         ]
     # Declared collection columns must also be on the queried or a joined table.

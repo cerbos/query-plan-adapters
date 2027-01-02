@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -36,60 +36,57 @@ final class ChainSubqueries {
     }
 
     /**
-     * Scores each element ({@code CASE WHEN body THEN t WHEN NOT body THEN f ELSE 1 END}) and selects
-     * {@code NULLIF(COALESCE(MAX(score), 0), 1)}, so an undetermined element that dominates is NULL. The
-     * body is translated once per polarity, so nesting grows as {@code 2^depth}.
+     * Scores each element {@code trueScore}, {@code falseScore} or 1 by its body and selects
+     * {@code NULLIF(COALESCE(MAX(score), 0), 1)}, so an undetermined element that dominates is
+     * NULL.
      */
     Subquery<Integer> macroScoreSubquery(Scope scope, Scope.ResolvedRelation ref,
                                          SubqueryBodyBuilder bodyBuilder,
                                          int trueScore, int falseScore) {
         ChainSubquery<Integer> cs = chainSubquery(Integer.class, scope, ref);
-        Expression<Integer> score = cb.<Integer>selectCase()
-                .when(readsElement(cs), 1)
-                .when(cs.body(bodyBuilder), trueScore)
-                .when(tri.not(cs.body(bodyBuilder)), falseScore)
-                .otherwise(1);
+        Expression<Integer> score = perElement(cs, bodyBuilder, 1, trueScore, falseScore, 1);
         cs.sub().select(cb.nullif(cb.coalesce(cb.max(score), 0), 1));
         return cs.sub();
     }
 
-    /** Counts elements whose body is true, NULL when any body is UNKNOWN ({@link #undeterminedPoisonTerm}). */
+    /** More elements than a collection holds: the weight of one UNKNOWN body in the strict count. */
+    private static final long UNDETERMINED = 1L << 32;
+
+    /**
+     * Counts elements whose body is true, NULL when any body is UNKNOWN: such an element
+     * weighs {@link #UNDETERMINED}, and a sum that reaches it is NULL.
+     */
     Subquery<Long> strictMatchCountSubquery(Scope scope, Scope.ResolvedRelation ref,
                                             SubqueryBodyBuilder bodyBuilder) {
         ChainSubquery<Long> cs = chainSubquery(Long.class, scope, ref);
-        Expression<Long> match = cb.<Long>selectCase()
-                .when(readsElement(cs), 0L)
-                .when(cs.body(bodyBuilder), 1L)
-                .otherwise(0L);
-        cs.sub().select(cb.sum(
-                cb.coalesce(cb.sum(match), 0L),
-                undeterminedPoisonTerm(cs, bodyBuilder)));
+        Expression<Long> matches = cb.coalesce(
+                cb.sum(perElement(cs, bodyBuilder, 0L, 1L, 0L, UNDETERMINED)), 0L);
+        cs.sub().select(cb.nullif(
+                cb.function("least", Long.class, matches, cb.literal(UNDETERMINED)), UNDETERMINED));
         return cs.sub();
     }
 
     /**
-     * Selects only the poison term, for a {@code size(filter(...))} comparison that is decided
-     * statically but must still deny when a body is UNKNOWN.
+     * Selects {@code NULLIF(COALESCE(MAX(undetermined), 0), 1)}: 0 when every body is
+     * determined or the collection is empty, NULL when any is UNKNOWN. For a
+     * {@code size(filter(...))} comparison that is decided statically but must still deny then.
      */
     Subquery<Long> undeterminedPoisonSubquery(Scope scope, Scope.ResolvedRelation ref,
                                               SubqueryBodyBuilder bodyBuilder) {
         ChainSubquery<Long> cs = chainSubquery(Long.class, scope, ref);
-        cs.sub().select(undeterminedPoisonTerm(cs, bodyBuilder));
+        Expression<Long> undetermined = perElement(cs, bodyBuilder, 0L, 0L, 0L, 1L);
+        cs.sub().select(cb.nullif(cb.coalesce(cb.max(undetermined), 0L), 1L));
         return cs.sub();
     }
 
     /**
-     * {@code NULLIF(COALESCE(MAX(CASE WHEN body THEN 0 WHEN NOT body THEN 0 ELSE 1 END), 0), 1)}:
-     * 0 when every body is determined or the collection is empty, NULL when any is UNKNOWN.
+     * One value per element by the state of its body. The leading branch never matches but
+     * reads the subquery's own row ({@link #readsElement}).
      */
-    private Expression<Long> undeterminedPoisonTerm(
-            ChainSubquery<?> cs, SubqueryBodyBuilder bodyBuilder) {
-        Expression<Long> determined = cb.<Long>selectCase()
-                .when(readsElement(cs), 0L)
-                .when(cs.body(bodyBuilder), 0L)
-                .when(tri.not(cs.body(bodyBuilder)), 0L)
-                .otherwise(1L);
-        return cb.nullif(cb.coalesce(cb.max(determined), 0L), 1L);
+    private <R> Expression<R> perElement(ChainSubquery<?> cs, SubqueryBodyBuilder bodyBuilder,
+                                         R never, R whenTrue, R whenFalse, R whenUnknown) {
+        return tri.byTruth(cb.<R>selectCase().when(readsElement(cs), never),
+                () -> cs.body(bodyBuilder), whenTrue, whenFalse, whenUnknown);
     }
 
     /**
@@ -230,7 +227,7 @@ final class ChainSubqueries {
         ChainSubquery<Integer> cs = chainSubquery(Integer.class, scope, ref);
         cs.sub().select(cb.literal(1));
         restrict(cs, cs.body(bodyBuilder));
-        return cb.exists(cs.sub());
+        return tri.neverUnknown(cb.exists(cs.sub()));
     }
 
     /**
@@ -246,7 +243,6 @@ final class ChainSubqueries {
         }
         ChainSubquery<Long> cs = countSubquery(scope, ref);
         restrict(cs, cs.body(bodyBuilder));
-        return cb.greaterThan(
-                requireLeadingHops(scope, ref, cs.sub(), Long.class), 0L);
+        return tri.compare("gt", requireLeadingHops(scope, ref, cs.sub(), Long.class), 0L);
     }
 }

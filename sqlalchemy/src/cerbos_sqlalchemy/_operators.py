@@ -1,4 +1,4 @@
-# Copyright 2021-2026 Zenauth Ltd.
+# Copyright 2021-2027 Zenauth Ltd.
 # SPDX-License-Identifier: Apache-2.0
 
 """Default SQL lowering for each plan operator.
@@ -61,6 +61,7 @@ from cerbos_sqlalchemy._regex import (
     PrefixSuffix,
     compile_regex,
 )
+from cerbos_sqlalchemy._truth import conditional
 from cerbos_sqlalchemy.errors import UnsupportedPlanError
 
 _LIKE_ESCAPE_CHAR = "\\"
@@ -264,7 +265,7 @@ def exact(value: Any, *, ordering: bool = False) -> Any:
     if isinstance(value, str):
         return (_ExactOrderedBound if ordering else _ExactBound)(literal(value, String))
     type_ = getattr(value, "type", None)
-    if isinstance(type_, _UpperAsciiString) or not isinstance(
+    if isinstance(type_, _AsciiFoldedString) or not isinstance(
         _base_type(type_), String
     ):
         return value
@@ -323,23 +324,17 @@ def cel_literal_equal(left: Any, right: Any) -> bool:
     Values of different types are unequal rather than coerced (``1 == true`` is false),
     while ints and doubles compare numerically.
     """
-    if left is None or right is None:
-        return left is None and right is None
-    if isinstance(left, bool) or isinstance(right, bool):
-        return isinstance(left, bool) and isinstance(right, bool) and left == right
-    if _is_number(left) or _is_number(right):
-        return _is_number(left) and _is_number(right) and left == right
-    if isinstance(left, list) and isinstance(right, list):
-        return len(left) == len(right) and all(
-            cel_literal_equal(a, b) for a, b in zip(left, right)
-        )
-    if isinstance(left, dict) and isinstance(right, dict):
+    if _is_number(left) and _is_number(right):
+        return left == right
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, list):
+        return len(left) == len(right) and all(map(cel_literal_equal, left, right))
+    if isinstance(left, dict):
         return left.keys() == right.keys() and all(
             cel_literal_equal(value, right[key]) for key, value in left.items()
         )
-    if isinstance(left, str) and isinstance(right, str):
-        return left == right
-    return False
+    return left == right
 
 
 def _is_temporal_column(value: Any) -> bool:
@@ -683,26 +678,11 @@ def _matches(receiver: Any, pattern: Any) -> Any:
 _ASCII_LOWER = "abcdefghijklmnopqrstuvwxyz"
 
 
-def _upper_ascii(value: Any, _: Any) -> Any:
-    """CEL's ``upperAscii()``: only ``a``-``z`` change, every other character is kept.
+class _AsciiUpper(FunctionElement):
+    """``a``-``z`` replaced by ``A``-``Z``, every other character kept.
 
     ``UPPER`` folds non-ASCII letters too (``é`` to ``É``) on PostgreSQL and MySQL, so
     each ASCII letter is replaced on its own. ``REPLACE`` is exact on every dialect.
-    """
-    if isinstance(value, str):
-        return "".join(ch.upper() if ch in _ASCII_LOWER else ch for ch in value)
-    kind = scalar_kind(value)
-    if kind and kind != "string":
-        return null()
-    if not isinstance(value, (ColumnElement, InstrumentedAttribute)):
-        raise UnsupportedPlanError(
-            "upperAscii() needs a string attribute or literal as its receiver"
-        )
-    return type_coerce(_AsciiUpper(value), _UpperAsciiString(value))
-
-
-class _AsciiUpper(FunctionElement):
-    """``a``-``z`` replaced by ``A``-``Z``, every other character kept.
 
     SQLite before 3.46 overflows its parser stack on 26 nested ``REPLACE`` calls under a
     subquery, so SQLite uses its ASCII-only ``upper()``. An ICU build folds more than
@@ -712,28 +692,64 @@ class _AsciiUpper(FunctionElement):
     name = "cerbos_ascii_upper"
     type = String()
     inherit_cache = True
+    cel_name = "upperAscii"
+    sql_name = "upper"
+    #: The letters this function changes.
+    source = _ASCII_LOWER
+    #: A letter outside ASCII that only a wider fold changes.
+    probe = "\u00e9"
+
+
+class _AsciiLower(_AsciiUpper):
+    """``A``-``Z`` replaced by ``a``-``z``: CEL's ``lowerAscii()``, as ``_AsciiUpper``."""
+
+    name = "cerbos_ascii_lower"
+    inherit_cache = True
+    cel_name = "lowerAscii"
+    sql_name = "lower"
+    source = _ASCII_LOWER.upper()
+    probe = "\u00c9"
 
 
 @compiles(_AsciiUpper)
-def _ascii_upper(element, compiler, **kw):
+def _ascii_fold(element, compiler, **kw):
     (value,) = element.clauses.clauses
-    return compiler.process(_replace_ascii_letters(value, _ASCII_LOWER), **kw)
+    return compiler.process(_replace_ascii_letters(value, element.source), **kw)
 
 
 @compiles(_AsciiUpper, "sqlite")
-def _sqlite_ascii_upper(element, compiler, **kw):
+def _sqlite_ascii_fold(element, compiler, **kw):
     value = compiler.process(element.clauses, **kw)
-    return f"CASE WHEN upper('\u00e9') = '\u00e9' THEN upper({value}) END"
+    fold, probe = element.sql_name, element.probe
+    return f"CASE WHEN {fold}('{probe}') = '{probe}' THEN {fold}({value}) END"
+
+
+def _ascii_fold_fn(fold: type[_AsciiUpper]) -> Callable[[Any, Any], Any]:
+    """CEL's ``upperAscii()`` or ``lowerAscii()``: only ASCII letters change."""
+
+    def apply(value: Any, _: Any) -> Any:
+        if isinstance(value, str):
+            return value.translate(str.maketrans(fold.source, fold.source.swapcase()))
+        kind = scalar_kind(value)
+        if kind and kind != "string":
+            return null()
+        if not isinstance(value, (ColumnElement, InstrumentedAttribute)):
+            raise UnsupportedPlanError(
+                f"{fold.cel_name}() needs a string attribute or literal as its receiver"
+            )
+        return type_coerce(fold(value), _AsciiFoldedString(value, fold))
+
+    return apply
 
 
 def _replace_ascii_letters(value: Any, letters: str) -> Any:
     result: Any = value
     for ch in letters:
-        result = func.replace(result, ch, ch.upper(), type_=String)
+        result = func.replace(result, ch, ch.swapcase(), type_=String)
     return result
 
 
-def _upper_ascii_equals(receiver: Any, text: str) -> Any:
+def _ascii_fold_equals(receiver: Any, text: str, fold: type[_AsciiUpper]) -> Any:
     """``upperAscii(receiver) == text``, replacing only the letters ``text`` holds.
 
     ``upperAscii()`` never yields a lowercase ASCII letter, so a ``text`` holding one
@@ -741,34 +757,35 @@ def _upper_ascii_equals(receiver: Any, text: str) -> Any:
     hold in upper case cannot match whether or not it is replaced, so replacing only
     ``text``'s own letters answers the same. That keeps the nesting shallow: SQLite
     before 3.46 overflows its parser stack on all 26 nested ``REPLACE`` calls under a
-    subquery.
+    subquery. ``lowerAscii()`` is the mirror image.
     """
-    if any(ch in _ASCII_LOWER for ch in text):
+    if any(ch in fold.source for ch in text):
         return case((is_not_null(receiver), false()))
-    letters = "".join(sorted({ch.lower() for ch in text} & set(_ASCII_LOWER)))
+    letters = "".join(ch for ch in fold.source if ch.swapcase() in text)
     return _eq(_replace_ascii_letters(receiver, letters), text)
 
 
-class _UpperAsciiString(String):
-    """The type of an ``upperAscii()`` result, which remembers its receiver.
+class _AsciiFoldedString(String):
+    """The type of an ``upperAscii()`` or ``lowerAscii()`` result, which remembers its receiver.
 
     Equality and membership against string literals, and the NULL tests, read the
-    receiver directly (see :func:`_upper_ascii_equals`); anything else compares the
+    receiver directly (see :func:`_ascii_fold_equals`); anything else compares the
     full 26-letter ``REPLACE`` chain.
     """
 
-    def __init__(self, receiver: Any) -> None:
+    def __init__(self, receiver: Any, fold: type[_AsciiUpper] = _AsciiUpper) -> None:
         super().__init__()
         self.receiver = receiver
+        self.fold = fold
 
     class comparator_factory(String.Comparator):
         def operate(self, op: Any, *other: Any, **kwargs: Any) -> Any:
-            receiver = self.type.receiver
+            receiver, fold = self.type.receiver, self.type.fold
             target = other[0] if other else None
             if op is operators.eq and isinstance(target, str):
-                return _upper_ascii_equals(receiver, target)
+                return _ascii_fold_equals(receiver, target, fold)
             if op is operators.ne and isinstance(target, str):
-                return not_(_upper_ascii_equals(receiver, target))
+                return not_(_ascii_fold_equals(receiver, target, fold))
             if (
                 op is operators.in_op
                 and isinstance(target, (list, tuple))
@@ -776,7 +793,7 @@ class _UpperAsciiString(String):
                 and all(isinstance(member, str) for member in target)
             ):
                 return or_(
-                    *(_upper_ascii_equals(receiver, member) for member in target)
+                    *(_ascii_fold_equals(receiver, member, fold) for member in target)
                 )
             if op in (operators.is_, operators.is_not) and target is None:
                 return (
@@ -1008,7 +1025,7 @@ def _apply_comparison(operator: str, left: Any, right: Any) -> Any:
 
 def _apply_exact_comparison(operator: str, left: Any, right: Any) -> Any:
     upper = any(
-        isinstance(getattr(value, "type", None), _UpperAsciiString)
+        isinstance(getattr(value, "type", None), _AsciiFoldedString)
         for value in (left, right)
     )
     if not upper and "string" in (scalar_kind(left), scalar_kind(right)):
@@ -1064,30 +1081,81 @@ def _compare_shifted(operator: str, left: Any, right: Any) -> Any:
     return case((in_range, comparison))
 
 
+def _compare_literal_collections(operator: str, left: Any, right: Any) -> Any:
+    """Two list or map literals, e.g. a list concatenation folded per ternary branch."""
+    if operator not in ("eq", "ne"):
+        raise UnsupportedPlanError(
+            "CEL does not order lists or maps, so there is no comparison to lower"
+        )
+    equal = cel_literal_equal(left, right)
+    return true() if equal == (operator == "eq") else false()
+
+
+def _compare_mismatched(operator: str, left: Any, right: Any) -> Any:
+    """Operands of two different types: CEL's ``==`` is false, an ordering is an error, and
+    a missing attribute is an error either way."""
+    result = literal(operator == "ne") if operator in ("eq", "ne") else _unknown()
+    for value in (left, right):
+        if hasattr(value, "is_"):
+            result = case((is_not_null(value), result))
+    return result
+
+
+def _compare_nan(operator: str, other: Any) -> Any:
+    """IEEE: NaN is unequal and unordered, even under NOT (as in Cerbos 0.55)."""
+    if isinstance(other, (int, float)):
+        return operator == "ne"
+    if hasattr(other, "is_"):
+        # NULL stays UNKNOWN, as CEL errors on a missing attribute.
+        return case((is_null(other), null()), else_=(operator == "ne"))
+    raise UnsupportedPlanError(
+        "NaN can only be compared with numeric constants or SQLAlchemy expressions"
+    )
+
+
+def _compare_ieee(operator: str, left: Any, right: Any) -> Any:
+    """A comparison with a non-finite constant on either side."""
+    left_value = left.value if isinstance(left, IEEEConstant) else left
+    right_value = right.value if isinstance(right, IEEEConstant) else right
+    if isinstance(left, IEEEConstant) and math.isnan(left_value):
+        return _compare_nan(operator, right_value)
+    if isinstance(right, IEEEConstant) and math.isnan(right_value):
+        return _compare_nan(operator, left_value)
+    if not isinstance(left_value, (int, float)) or not isinstance(
+        right_value, (int, float)
+    ):
+        raise UnsupportedPlanError(
+            "Non-finite numeric constants can only be compared with numeric constants"
+        )
+    return _apply_comparison(operator, left_value, right_value)
+
+
+def _is_duration(value: Any) -> bool:
+    return isinstance(value, timedelta)
+
+
+def _is_collection(value: Any) -> bool:
+    return isinstance(value, (list, dict))
+
+
 def _compare_leaf(operator: str, left: Any, right: Any) -> Any:
-    if is_uuid(left) or is_uuid(right):
+    operands = (left, right)
+    if any(map(is_uuid, operands)):
         return compare_uuid(operator, left, right)
-    if isinstance(left, ShiftedInstant) or isinstance(right, ShiftedInstant):
+    if any(isinstance(operand, ShiftedInstant) for operand in operands):
         return _compare_shifted(operator, left, right)
-    if isinstance(left, timedelta) or isinstance(right, timedelta):
-        if not (isinstance(left, timedelta) and isinstance(right, timedelta)):
+    if any(map(_is_duration, operands)):
+        if not all(map(_is_duration, operands)):
             raise UnsupportedPlanError(
                 "a duration can only be compared with a duration literal: SQL has no "
                 "portable interval type to compare a column with"
             )
         return _apply_comparison(operator, left, right)
-    if isinstance(left, (list, dict)) and isinstance(right, (list, dict)):
-        # Two literals, e.g. a list concatenation folded per ternary branch.
-        if operator not in ("eq", "ne"):
-            raise UnsupportedPlanError(
-                "CEL does not order lists or maps, so there is no comparison to lower"
-            )
-        equal = cel_literal_equal(left, right)
-        return true() if equal == (operator == "eq") else false()
+    if all(map(_is_collection, operands)):
+        return _compare_literal_collections(operator, left, right)
     left_kind, right_kind = scalar_kind(left), scalar_kind(right)
-    if isinstance(left, (list, dict)) or isinstance(right, (list, dict)):
-        # A scalar of known type against a list or map literal: CEL's == across
-        # types is false, and a missing attribute is still an error.
+    if any(map(_is_collection, operands)):
+        # A scalar of known type against a list or map literal.
         if not (left_kind or right_kind) or operator not in ("eq", "ne"):
             raise UnsupportedPlanError(
                 "comparison with a list or map literal cannot be lowered: a SQL "
@@ -1097,64 +1165,33 @@ def _compare_leaf(operator: str, left: Any, right: Any) -> Any:
             )
         left_kind, right_kind = left_kind or "list", right_kind or "list"
     if left_kind and right_kind and left_kind != right_kind:
-        result = literal(operator == "ne") if operator in ("eq", "ne") else _unknown()
-        for value in (left, right):
-            if hasattr(value, "is_"):
-                result = case((is_not_null(value), result))
-        return result
-    left_is_ieee = isinstance(left, IEEEConstant)
-    right_is_ieee = isinstance(right, IEEEConstant)
-    if left_is_ieee or right_is_ieee:
-        left_value = left.value if left_is_ieee else left
-        right_value = right.value if right_is_ieee else right
-        left_is_nan = left_is_ieee and math.isnan(left_value)
-        right_is_nan = right_is_ieee and math.isnan(right_value)
-        if left_is_nan or right_is_nan:
-            # IEEE: NaN is unequal and unordered, even under NOT (as in Cerbos 0.55).
-            other = right_value if left_is_nan else left_value
-            if isinstance(other, (int, float)):
-                return operator == "ne"
-            if hasattr(other, "is_"):
-                # NULL stays UNKNOWN, as CEL errors on a missing attribute.
-                return case(
-                    (is_null(other), null()),
-                    else_=(operator == "ne"),
-                )
-            raise UnsupportedPlanError(
-                "NaN can only be compared with numeric constants or SQLAlchemy "
-                "expressions"
-            )
-        if not isinstance(left_value, (int, float)) or not isinstance(
-            right_value, (int, float)
-        ):
-            raise UnsupportedPlanError(
-                "Non-finite numeric constants can only be compared with numeric "
-                "constants"
-            )
-        return _apply_comparison(operator, left_value, right_value)
-
+        return _compare_mismatched(operator, left, right)
+    if any(isinstance(operand, IEEEConstant) for operand in operands):
+        return _compare_ieee(operator, left, right)
     if operator not in ("eq", "ne"):
         # CEL orders bools, false before true, and so does SQL's boolean (SQLite and
         # MySQL store 0/1). SQLAlchemy refuses to order against a bare Python bool, so
         # bind it as a typed parameter instead.
-        if isinstance(left, bool):
-            left = literal(left, Boolean)
-        if isinstance(right, bool):
-            right = literal(right, Boolean)
+        left, right = (
+            literal(operand, Boolean) if isinstance(operand, bool) else operand
+            for operand in operands
+        )
     return _apply_comparison(operator, left, right)
 
 
 def _compare(operator: str, left: Any, right: Any) -> Any:
     """Compare values without leaking PostgreSQL's non-IEEE NaN ordering."""
     if isinstance(left, ConditionalValue):
-        return case(
-            (left.condition, _compare(operator, left.then_value, right)),
-            (not_(left.condition), _compare(operator, left.else_value, right)),
+        return conditional(
+            left.condition,
+            _compare(operator, left.then_value, right),
+            _compare(operator, left.else_value, right),
         )
     if isinstance(right, ConditionalValue):
-        return case(
-            (right.condition, _compare(operator, left, right.then_value)),
-            (not_(right.condition), _compare(operator, left, right.else_value)),
+        return conditional(
+            right.condition,
+            _compare(operator, left, right.then_value),
+            _compare(operator, left, right.else_value),
         )
     return _compare_leaf(operator, left, right)
 
@@ -1199,7 +1236,7 @@ def _in(c: Any, values: Any) -> Any:
     predicates = []
     if comparable:
         if any(isinstance(member, str) for member in comparable) and not isinstance(
-            getattr(c, "type", None), _UpperAsciiString
+            getattr(c, "type", None), _AsciiFoldedString
         ):
             predicates.append(_exact_in(c, comparable))
         else:
@@ -1389,7 +1426,8 @@ OPERATOR_FNS = MappingProxyType(
         "timestamp": _timestamp,
         "duration": _duration,
         "timeSince": _time_since,
-        "upperAscii": _upper_ascii,
+        "upperAscii": _ascii_fold_fn(_AsciiUpper),
+        "lowerAscii": _ascii_fold_fn(_AsciiLower),
         "hierarchy": _hierarchy,
         "ancestorOf": _ancestor_of,
         "descendentOf": _descendent_of,
@@ -1408,6 +1446,7 @@ UNARY_VALUE_OPERATORS = frozenset(
         "duration",
         "timeSince",
         "upperAscii",
+        "lowerAscii",
     }
 )
 

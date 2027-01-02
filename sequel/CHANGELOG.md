@@ -2,8 +2,29 @@
 
 ## Unreleased
 
+### Added
+
+- `Cerbos::Sequel.association(..., order_field:)` names the member column that orders a list's
+  elements. With it `R.attr.tags[0]`, `R.attr.tags[0].name`, a whole list compared with `==` or
+  `!=` against a list of constants, and the two-variable macros (`tags.exists(i, t, ...)`) are
+  translated instead of refused; a position past the end is UNKNOWN, as CEL's error denies the
+  row.
+- `int()` over a string column is translated: a string spelled as CEL reads one (an optional
+  sign and ASCII digits, within int64) is cast, and any other is UNKNOWN. It was refused.
+- A `timestamp()` literal finer than a microsecond, as the planner folds `now()` into, is
+  compared at the microsecond next to it on the side the comparison needs. It was refused.
+- `lowerAscii()`, and `timestamp(x).getFullYear()` over a datetime column that holds UTC.
+- Shapes that are a CEL error on every row are UNKNOWN instead of refused: a string function or
+  `matches()` with a list operand, `hasIntersection` over a scalar, a ternary whose condition is
+  not a boolean or with such an error in one arm, and a list where a condition belongs behind
+  `dyn()`. `hasIntersection` against an empty list and the deprecated `has_intersection`
+  spelling are translated.
+
 ### Fixed
 
+- Fixed an under-grant: a ternary whose arm can be null, compared with null (`(R.attr.aBool ?
+  R.attr.owner : "b") == null`), matched no row. The comparison is now made arm by arm, so a row
+  that selects a null arm is returned and one whose condition is missing stays denied.
 - **Breaking:** a column under the `enum` or `serialization` plugin (and so `column_encryption`)
   raises `Cerbos::Sequel::UnmappedAttributeError`. The filter compared the stored integer or
   encoded text with the name or decoded value the application sends, so `!=` and negated `in`
@@ -48,6 +69,17 @@
 
 ### Changed
 
+- Nesting no longer multiplies the SQL. A macro inside a macro was written once for each question
+  the outer macro asks of an element, so every level doubled the statement, and so did a ternary
+  in a ternary's condition, `string()` of a boolean and chained int arithmetic (tripled). Each is
+  now written once and the SQL grows linearly with the depth:
+  `R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))`
+  goes from 15 subqueries (8 over `labels`) to 7 (2 over `labels`), at any depth. The rows
+  returned are unchanged. A ternary is now
+  `CASE (NOT c) WHEN FALSE THEN a WHEN TRUE THEN b ELSE NULL END`. A macro whose body is a
+  ternary or a comparison over another macro, and int arithmetic over guarded arithmetic, read
+  the nested value as a column of a derived table that refers to the outer row, which MySQL
+  accepts from 8.0.14.
 - `exists`, `all` and `exists_one` over an association whose body cannot be NULL (comparisons and
   `in` between columns the schema reports `allow_null: false` and constants, joined by `&&`, `||`
   and `!`) are a plain `EXISTS`, `NOT EXISTS` or count, without the subquery that looked for an

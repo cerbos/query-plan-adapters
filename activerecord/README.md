@@ -394,10 +394,15 @@ instead of collapsing it to a boolean. You will see this in the SQL:
   only when its matches are a finite set of literals under its anchors (`=`, or `LIKE` prefix,
   suffix or substring), every character drawn from a small set (`REPLACE` each one away until
   nothing is left), or a prefix and suffix around a run of non-newline characters. `(?i)` folds
-  as RE2 does, including KELVIN SIGN and LONG S. A pattern RE2 rejects is CEL's error, UNKNOWN.
+  as RE2 does, including KELVIN SIGN and LONG S. A repeated anchor is the anchor, or nothing when
+  it may repeat zero times (`^*a$` is `a$`), and an alternative whose anchor has text on the wrong
+  side (`a$b`) matches nothing. A pattern RE2 rejects is CEL's error, UNKNOWN.
   Any other pattern raises; use an operator override for it.
 - Each collection macro becomes a `CASE` with its own error guard: `exists` ignores errors if any
-  element is true, `all` if any element is false, `exists_one` never does.
+  element is true, `all` if any element is false, `exists_one` never does. An `exists` or `all`
+  inside another macro's body, or as a ternary's condition, is read there as the condition under
+  which it is true or false, not as its whole `CASE`, so each level of nesting adds two
+  subqueries where embedding the `CASE` would double them.
 - `string()` over a boolean — a boolean column, or any comparison, logical operator, `in` or
   string predicate — becomes `CASE WHEN b THEN 'true' WHEN NOT (b) THEN 'false' END`, again with
   no `ELSE`, so a NULL stays NULL (a plain `CAST` gives `"1"` on SQLite and MySQL). Any other
@@ -408,10 +413,17 @@ instead of collapsing it to a boolean. You will see this in the SQL:
 Most of the corpus translates directly: `LIKE … ESCAPE` for string operators, correlated `COUNT`
 subqueries for relation sizes and `exists_one`, arithmetic and string length computed in the
 database, and plain correlated predicates for model-to-model comparisons. `intersect`, `except`
-and `isSubset` over a relation of scalar members become `EXISTS` and `COUNT` subqueries; `in` over a
+and `isSubset` over a relation of scalar members become `EXISTS` and `COUNT` subqueries;
+`hasIntersection`, `isSubset`, `hasAny`, `hasAll`, `hasOnly` and `hasExactly` between two lists (a
+relation of scalar members, a `map()` projection to a scalar, or a list literal that may hold
+columns) become nested `EXISTS` subqueries that compare member with member; `size()` counts a
+`map()` projection, a list literal and a list built with `+`; a list compared with a scalar is
+false under `==`, true under `!=` and an error under an ordering, as CEL decides it; `in` over a
 list built with `+`, `filter()` or `map()` tests each part; a duration (`timeSince()`,
-`timestamp(x) + duration(...)`) moves onto the constant side, as `x < now - d`; and `upperAscii()`
-replaces each ASCII letter on its own, since SQL `UPPER` also folds `é`.
+`timestamp(x) + duration(...)`) moves onto the constant side, as `x < now - d`;
+`timestamp(x).getFullYear()` compared with a whole number becomes the instants that bound the year,
+as `x >= <January 1> AND x < <next January 1>`; and `upperAscii()` and `lowerAscii()` replace each
+ASCII letter on its own, since SQL `UPPER` and `LOWER` also fold `é`.
 
 Three shapes need a word on how they stay exact:
 
@@ -466,7 +478,7 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 | --- | --- |
 | core | 44 / 45 |
 | extended | 117 / 124 |
-| adversarial | 654 / 755 |
+| adversarial | 705 / 790 |
 
 Every other case is either refused with a `Cerbos::ActiveRecord::Error`, which the harness
 asserts, or listed as a known wrong result. [`conformance-ledger.json`](conformance-ledger.json)

@@ -1,8 +1,7 @@
 /**
  * The error `queryPlanToConvex` raises when a plan holds a shape this adapter cannot translate
- * without returning documents the PDP would deny: an operator it does not know, a `matches`
- * pattern that is not a constant, a division whose result it cannot
- * reproduce, a list-valued condition, a null operand under `nullAttributeRepresentation:
+ * without returning documents the PDP would deny: an operator it does not know, a division whose
+ * result it cannot reproduce, a list-valued condition, a null operand under `nullAttributeRepresentation:
  * "omitted"`, or a plan that is malformed.
  *
  * It extends `Error`, so existing `catch` blocks keep working. Two failures are deliberately NOT

@@ -8,16 +8,27 @@
   `FLOAT`, a constant no float reads as equals nothing, and an ordering against one throws
   `UnsupportedPlanShapeException`. Re-declare `float` fields as `FLOAT`.
 
+### Fixed
+
+- **Breaking.** Fixed an over-grant: `"x" in R.attr.f` and `hasIntersection(R.attr.f, [...])` over a field that holds a scalar returned the documents whose value matched, where CEL has no such overload and the PDP denies them. A term query cannot tell a scalar from an array, so both now throw `UnsupportedPlanShapeException` unless the field is declared in `collectionFields`, `nestedPaths` or `presentCollections`, or sits below a nested path. Declare every flat array a policy tests membership in with `withCollectionFields`. An operator override and an empty literal list are unaffected.
+- `matches()` with a lazy repetition (`^a+?$`, `^a{2}?$`) no longer returns documents whose value is shorter than the repetition allows. Lucene has no lazy repetition and read the trailing `?` as "or nothing", so `^a+?$` matched the empty string. The marker is now dropped: it never changes whether the whole value matches.
+
 ### Changed
 
 - Conditional plans now resolve string indexes and list functions in one traversal, reducing translation overhead.
 
 ### Added
 
+- `lowerAscii()` of a field compared with a literal translates, as `upperAscii()` does: the planner-operator list did not name it, so it threw `UnsupportedPlanShapeException`.
 - Translates `hasAny` and `hasAll` (CEL list functions from Cerbos 0.58) against a literal list,
   as `hasIntersection`, in positive position only. `hasOnly` and `hasExactly` lower to `isSubset`, which the adapter does not
   translate, so they are refused.
 - `ScalarType.INTEGER`, for a number in an `integer`, `short` or `byte` field. A comparison against a constant outside the 32-bit range (`R.attr.count < 3000000000`) is refused with `UnsupportedPlanShapeException`, where Elasticsearch rejected the query; such an element of an `in` list is dropped, as no document holds it. A `switch` over `ScalarType` needs the new case.
+
+- Comparisons with `null` and over `explicitNullAttributes` now translate instead of throwing `UnsupportedPlanShapeException`. For an attribute left out when NULL (the default), `x == null` matches no document and a `null` in an `in` list is inert. For one declared in `explicitNullAttributes`, a document without the field is the null: `x == null` selects it, `x != "a"`, `!(x == "a")` and `!(x in [...])` include it, and `has(x)` holds for every document. Declare an attribute only if every resource carries it, `null` where the column is NULL. A declared attribute below another one, or compared under an `eq`, `ne` or `in` override, is still refused.
+
+- `Options.withPresentCollections` declares the `nestedPaths` and `collectionFields` every resource carries as a list, `[]` when empty. Over one, `all`, a negated `exists`, `in` or `hasIntersection` (flat or over a `map()` projection), `has()`, and `size() == 0` of a nested path translate, where they threw `UnsupportedPlanShapeException` because Elasticsearch cannot tell an empty array from a missing one. Leave a collection that can be `null` or absent undeclared. `Options` gains a seventh record component; the six-argument constructor remains.
+- `!R.attr.tags.exists(t, t == "a")` and `R.attr.tags.all(t, t != "a")` over a flat array in `presentCollections` translate to `bool.must_not` + `terms`.
 
 ### Fixed
 

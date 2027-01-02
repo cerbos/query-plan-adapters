@@ -4,6 +4,10 @@
 
 ### Changed
 
+- Through the jpa core, a collection macro or ternary nested in another is rendered once: a
+  depth-`d` chain of macros over relations emits `d` correlated subqueries where it emitted
+  `2^d − 1`. The rows are unchanged.
+
 - Through the jpa core, on MySQL `==` and `in` against string constants put `utf8mb4_0900_bin` on
   the constant instead of the column, so an index on the column serves them.
 
@@ -12,6 +16,10 @@
   are a plain `EXISTS`, `NOT EXISTS` or count, not an aggregate run once per outer row (#801).
 
 ### Added
+
+- Through the jpa core, `size()` of a `String` column or of a whole collection translates as an
+  operand of int arithmetic (`size(R.attr.aString) / 2 > 1`), and `double(column)` over a numeric
+  column translates when compared with a number. Both were refused.
 
 - `hasAll`, `hasAny`, `hasOnly` and `hasExactly` (CEL list functions from Cerbos 0.58) translate
   through the jpa core, which lowers them to `hasIntersection` and `isSubset`.

@@ -28,6 +28,7 @@ import {
   parseRfc3339Timestamp,
   splitHierarchy,
   timeSince,
+  utcYear,
   valuesEqual,
 } from "./cel";
 import type { ArithmeticOperator } from "./cel";
@@ -42,7 +43,7 @@ import {
 } from "./operands";
 import { compileRe2 } from "./regex";
 import { isBigint, isNumber, isString, lookup, triple } from "./narrowing";
-import type { CelMap, CelValue } from "./cel";
+import type { CelMap, CelValue, EvaluationError } from "./cel";
 
 /**
  * The adapter's own CEL evaluator: the post-filter that answers, one document at a time, every
@@ -89,23 +90,9 @@ export const evaluate = (
 
   if (isVariable(operand)) return lookUp(operand.name, scope);
 
-  if (!isExpression(operand)) {
-    throw new UnsupportedQueryPlanError("Invalid Cerbos expression structure");
-  }
+  const { operator, operands } = expressionOf(operand);
 
-  const operator = operatorFor(operand.operator);
-
-  if (!operator) {
-    throw new UnsupportedQueryPlanError(
-      `Unsupported operator: ${operand.operator}`,
-    );
-  }
-
-  return operator.evaluate({
-    operator: operand.operator,
-    operands: operand.operands,
-    scope,
-  });
+  return operatorOf(operator).evaluate({ operator, operands, scope });
 };
 
 /**
@@ -372,6 +359,29 @@ const quantifier = (call: Call): CelValue => {
   return true;
 };
 
+/**
+ * `filter` and `map`: the list of what `emit` gives for each item and its lambda result, in order.
+ * An error for any item is the macro's.
+ */
+const listMacro =
+  (emit: (item: CelValue, result: CelValue) => CelValue[] | EvaluationError) =>
+  (call: Call): CelValue => {
+    const collection = macroItems(arg(call, 0, "collection"));
+
+    if (collection === undefined) return EVALUATION_ERROR;
+    const { body } = lambdaOf(call);
+    const list: CelValue[] = [];
+
+    for (const item of collection) {
+      const emitted = emit(item, body(item));
+
+      if (isEvaluationError(emitted)) return EVALUATION_ERROR;
+      list.push(...emitted);
+    }
+
+    return list;
+  };
+
 // IEEE-754 keeps the sign of a zero, so `n / -0.0` is the OPPOSITE infinity from `n / 0.0`.
 // The planner does ship the sign — the wire operand for -0.0 is `-0` — but a plan reaching a
 // Convex function is JSON-encoded on the way in, and `JSON.stringify(-0)` is `"0"`, so the sign
@@ -414,29 +424,21 @@ const arithmetic = (call: Call): CelValue => {
     return EVALUATION_ERROR;
   }
 
-  // CEL overloads `+` on strings, and JavaScript's `+` concatenates identically. Only `add`
-  // has the overload — `sub`/`mult`/`div`/`mod` over strings stay a CEL error, which is what
-  // falling through to the numeric guard below already produces. Before this, a string `add`
-  // was an evaluation error too, so a concatenation the PDP allowed returned no rows at all
-  // (cerbos/query-plan-adapters#376).
-  if (
-    operator === "add" &&
-    isString(left) &&
-    isString(right)
-  ) {
-    return left + right;
-  }
+  if (isNumber(left) && isNumber(right)) return doubleArithmetic(call, left, right);
 
-  // `+` over two lists concatenates them, in order.
-  if (operator === "add" && Array.isArray(left) && Array.isArray(right)) {
-    return [...left, ...right];
-  }
+  // CEL overloads `+` on strings and on lists, and only `+`: `sub`/`mult`/`div`/`mod` over either
+  // stay a CEL error (cerbos/query-plan-adapters#376).
+  if (operator !== "add") return EVALUATION_ERROR;
 
-  if (!isNumber(left) || !isNumber(right)) {
-    return EVALUATION_ERROR;
-  }
+  if (isString(left) && isString(right)) return left + right;
 
-  switch (operator) {
+  return Array.isArray(left) && Array.isArray(right)
+    ? [...left, ...right]
+    : EVALUATION_ERROR;
+};
+
+const doubleArithmetic = (call: Call, left: number, right: number): CelValue => {
+  switch (call.operator) {
     case "add":
       return left + right;
     case "sub":
@@ -549,25 +551,28 @@ const temporalArithmetic = (call: Call): CelValue => {
     : checkedDuration(nanos);
 };
 
-/** Convex preserves the sign of a stored float64. Subtracting a nonzero offset from
- * a field can yield zero only by exact cancellation, which gives +0. A zero offset
- * could itself have lost its sign when the plan passed through JSON. */
-const hasKnownZeroSign = ({ operands, scope }: Call): boolean => {
-  const divisor = operands[1];
+/**
+ * Whether a zero the operand evaluates to carries the sign CEL computed. Convex preserves the sign
+ * of a stored float64 and JavaScript's arithmetic is the IEEE arithmetic CEL's doubles use, so the
+ * only zero whose sign is lost is a constant one: the plan passed through JSON, which has no -0.
+ */
+const keepsZeroSign = (
+  operand: PlanExpressionOperand,
+  isField: (variable: PlanExpressionVariable) => boolean,
+): boolean => {
+  if (isValue(operand)) return isNumber(operand.value) && operand.value !== 0;
 
-  if (!divisor) return false;
-
-  if (isDocumentField(divisor, scope)) return true;
-
-  if (!isExpression(divisor) || divisor.operator !== "sub") return false;
-
-  const [field, offset] = divisor.operands;
+  if (isVariable(operand)) return isField(operand);
 
   return (
-    field !== undefined && isDocumentField(field, scope) &&
-    offset !== undefined && isValue(offset) && isNumber(offset.value) && offset.value !== 0
+    ["add", "sub", "mult", "div"].includes(operand.operator) &&
+    operand.operands.every((inner) => keepsZeroSign(inner, isField))
   );
 };
+
+const hasKnownZeroSign = ({ operands: [, divisor], scope }: Call): boolean =>
+  divisor !== undefined &&
+  keepsZeroSign(divisor, (variable) => isDocumentField(variable, scope));
 
 const isDocumentField = (
   operand: PlanExpressionOperand,
@@ -672,6 +677,7 @@ const isIntExpression = (operand: PlanExpressionOperand): boolean => {
   switch (operand.operator) {
     case "int":
     case "size":
+    case "getFullYear":
       return true;
     case "if":
       return (
@@ -844,37 +850,29 @@ const validateDivision = (expression: PlanExpression): void => {
   validateIntArithmetic(expression);
   const [numerator, denominator] = expression.operands;
 
+  if (denominator === undefined) return;
+
+  // A quotient as the denominator: computed, unless a zero in it could have lost its sign.
   if (
-    denominator !== undefined &&
     isExpression(denominator) &&
-    denominator.operator === "div"
+    denominator.operator === "div" &&
+    !isIntExpression(denominator) &&
+    !keepsZeroSign(denominator, ({ name }) => name.startsWith("request."))
   ) {
     throw new UnsupportedQueryPlanError(
-      "division requires a constant denominator: the plan does not preserve numeric types needed to distinguish integer errors from floating-point infinity",
+      "division by a quotient whose zero may have lost its sign: a query plan is JSON-encoded " +
+        "on its way into a Convex function and JSON has no -0, so the adapter cannot tell " +
+        "+Infinity from -Infinity",
     );
   }
 
   if (
-    denominator !== undefined &&
     isValue(denominator) &&
     denominator.value === 0 &&
     !(numerator !== undefined && isValue(numerator) && numerator.value === 0)
   ) {
     throw new UnsupportedQueryPlanError(INDETERMINATE_ZERO_DIVISOR_MESSAGE);
   }
-};
-
-// A pattern RE2 rejects passes: CEL raises on every row, which the evaluator reproduces.
-const validatePattern = ({ operands }: PlanExpression): void => {
-  const pattern = operands[1];
-
-  if (!pattern || !isValue(pattern) || !isString(pattern.value)) {
-    throw new UnsupportedQueryPlanError(
-      "matches requires a constant string pattern: the post-filter compiles it at translation",
-    );
-  }
-
-  compileRe2(pattern.value);
 };
 
 const hierarchyRelation = (call: Call): CelValue => {
@@ -906,6 +904,18 @@ const listOperation =
       ? operation(left, right)
       : EVALUATION_ERROR;
   };
+
+const asciiFold =
+  (letters: RegExp, fold: (letter: string) => string) =>
+  (call: Call): CelValue => {
+    const value = arg(call, 0, "operand");
+
+    return isString(value) ? value.replace(letters, fold) : EVALUATION_ERROR;
+  };
+
+const hasIntersection = listOperation((left, right) => left.some(listMembership(right)));
+
+const isSubset = (left: CelValue[], right: CelValue[]): boolean => left.every(listMembership(right));
 
 /** A struct literal's entries: `set-field` nodes, each a constant string key and a value. */
 const validateStruct = ({ operands }: PlanExpression): void => {
@@ -981,6 +991,7 @@ const OPERATORS = {
       receiver.endsWith(suffix),
     ),
   },
+  // A pattern RE2 rejects, or one that is not a string, is a CEL error on every row.
   matches: {
     evaluate: (call) => {
       const receiver = arg(call, 0, "receiver");
@@ -992,11 +1003,17 @@ const OPERATORS = {
 
       return compileRe2(pattern)?.test(receiver) ?? EVALUATION_ERROR;
     },
-    validate: validatePattern,
   },
 
-  hasIntersection: {
-    evaluate: listOperation((left, right) => left.some(listMembership(right))),
+  hasIntersection: { evaluate: hasIntersection },
+  // The deprecated spelling, which the planner passes through unchanged.
+  has_intersection: { evaluate: hasIntersection },
+  // CEL's list extensions (Cerbos 0.58): set tests between two lists.
+  hasAny: { evaluate: hasIntersection },
+  hasAll: { evaluate: listOperation((left, right) => isSubset(right, left)) },
+  hasOnly: { evaluate: listOperation(isSubset) },
+  hasExactly: {
+    evaluate: listOperation((left, right) => isSubset(right, left) && isSubset(left, right)),
   },
   // Cerbos's `except`: the elements of the first list absent from the second, duplicates kept.
   except: {
@@ -1017,9 +1034,7 @@ const OPERATORS = {
     }),
   },
   // `isSubset(a, b)`: every element of `a` is in `b`. An empty `a` is a subset of anything.
-  isSubset: {
-    evaluate: listOperation((left, right) => left.every(listMembership(right))),
-  },
+  isSubset: { evaluate: listOperation(isSubset) },
   // A list literal holding an expression; any element's error is the list's.
   list: {
     evaluate: (call) => {
@@ -1091,42 +1106,15 @@ const OPERATORS = {
   exists_one: { evaluate: quantifier, validate: validateMacro(2) },
   all: { evaluate: quantifier, validate: validateMacro(2) },
   filter: {
-    evaluate: (call) => {
-      const collection = macroItems(arg(call, 0, "collection"));
+    evaluate: listMacro((item, result) => {
+      const keep = asBoolean(result);
 
-      if (collection === undefined) return EVALUATION_ERROR;
-      const { body } = lambdaOf(call);
-      const filtered: CelValue[] = [];
-
-      for (const item of collection) {
-        const value = asBoolean(body(item));
-
-        if (isEvaluationError(value)) return EVALUATION_ERROR;
-
-        if (value) filtered.push(item);
-      }
-
-      return filtered;
-    },
+      return isEvaluationError(keep) ? keep : keep ? [item] : [];
+    }),
     validate: validateMacro(1),
   },
   map: {
-    evaluate: (call) => {
-      const collection = macroItems(arg(call, 0, "collection"));
-
-      if (collection === undefined) return EVALUATION_ERROR;
-      const { body } = lambdaOf(call);
-      const mapped: CelValue[] = [];
-
-      for (const item of collection) {
-        const value = body(item);
-
-        if (isEvaluationError(value)) return EVALUATION_ERROR;
-        mapped.push(value);
-      }
-
-      return mapped;
-    },
+    evaluate: listMacro((_item, result) => (isEvaluationError(result) ? result : [result])),
     validate: validateMacro(1),
   },
   lambda: {
@@ -1213,16 +1201,9 @@ const OPERATORS = {
   },
   double: { evaluate: (call) => convertToDouble(arg(call, 0, "operand")) },
   int: { evaluate: (call) => convertToInt(arg(call, 0, "operand")) },
-  // CEL's strings-extension `upperAscii()`: only the ASCII letters a-z are folded.
-  upperAscii: {
-    evaluate: (call) => {
-      const value = arg(call, 0, "operand");
-
-      return isString(value)
-        ? value.replace(/[a-z]/g, (letter) => letter.toUpperCase())
-        : EVALUATION_ERROR;
-    },
-  },
+  // CEL's strings-extension `upperAscii()` and `lowerAscii()`: only the ASCII letters are folded.
+  upperAscii: { evaluate: asciiFold(/[a-z]/g, (letter) => letter.toUpperCase()) },
+  lowerAscii: { evaluate: asciiFold(/[A-Z]/g, (letter) => letter.toLowerCase()) },
   duration: {
     evaluate: (call) => {
       const value = arg(call, 0, "operand");
@@ -1255,6 +1236,28 @@ const OPERATORS = {
       if (!isString(value)) return EVALUATION_ERROR;
 
       return parseRfc3339Timestamp(value);
+    },
+  },
+  // The timestamp's year in UTC, an int. The overload taking a time zone is refused.
+  getFullYear: {
+    evaluate: (call) => {
+      const value = arg(call, 0, "operand");
+
+      if (
+        temporalKindOf(operandAt(call.operands, 0, "getFullYear operand")) !== "timestamp" ||
+        !isBigint(value)
+      ) {
+        return EVALUATION_ERROR;
+      }
+
+      return utcYear(value);
+    },
+    validate: ({ operands }) => {
+      if (operands.length !== 1) {
+        throw new UnsupportedQueryPlanError(
+          "getFullYear in a named time zone: the post-filter reads a timestamp in UTC only",
+        );
+      }
     },
   },
 
@@ -1300,8 +1303,22 @@ const OPERATORS = {
   overlaps: { evaluate: hierarchyRelation },
 } satisfies Record<string, Operator>;
 
-/** The operator's entry, or undefined for one the adapter does not know. */
-export const operatorFor = (name: string): Operator | undefined =>
-  Object.prototype.hasOwnProperty.call(OPERATORS, name)
-    ? lookup(OPERATORS, name)
-    : undefined;
+/** The operand as an operator node; any other shape is a malformed plan. */
+export const expressionOf = (operand: PlanExpressionOperand): PlanExpression => {
+  if (!isExpression(operand)) {
+    throw new UnsupportedQueryPlanError("Invalid Cerbos expression structure");
+  }
+
+  return operand;
+};
+
+/** The operator's entry in the roster; one the adapter does not know throws. */
+export const operatorOf = (name: string): Operator => {
+  const operator: Operator | undefined = lookup(OPERATORS, name);
+
+  if (!operator) {
+    throw new UnsupportedQueryPlanError(`Unsupported operator: ${name}`);
+  }
+
+  return operator;
+};

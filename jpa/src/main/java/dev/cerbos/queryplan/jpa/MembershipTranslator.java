@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -129,7 +129,7 @@ final class MembershipTranslator {
             default -> throw Refusals.malformed(
                     "in requires a list or map, got " + collection.getKindCase());
         };
-        return holds ? cb.conjunction() : cb.disjunction();
+        return tri.constant(holds);
     }
 
     private static boolean celEquals(Object left, Object right) {

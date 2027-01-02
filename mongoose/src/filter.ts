@@ -1,9 +1,14 @@
-import type { PlanExpression, PlanExpressionOperand, PlanExpressionValue, Value } from "@cerbos/core";
+import type {
+  PlanExpression,
+  PlanExpressionOperand,
+  PlanExpressionValue,
+  PlanExpressionVariable,
+  Value,
+} from "@cerbos/core";
 
 import { FinalUnsupportedQueryPlanError, UnsupportedQueryPlanError } from "./errors";
 import {
   COMPARISON_OPERATORS,
-  ORDERINGS,
   buildAggregationExpression,
   buildAggregationExpressionFromExpression,
   buildEvaluationGuards,
@@ -284,7 +289,10 @@ const FILTER_OPERATORS = {
       throw new UnsupportedQueryPlanError("isSubset requires exactly two operands");
     }
 
-    return buildFilter(everyElementIn("all", subset, superset, false), ctx);
+    return (
+      wholeListSubset({ operator: "isSubset", operands }, ctx, true) ??
+      buildFilter(everyElementIn("all", subset, superset, false), ctx)
+    );
   },
   exists_one: () => {
     throw new UnsupportedQueryPlanError(
@@ -319,10 +327,42 @@ const FILTER_OPERATORS = {
 const buildFilter = (
   expression: PlanExpressionOperand,
   ctx: TranslateContext,
-): MongooseFilter =>
-  isExpression(expression) && LOGIC_FALLBACK_OPERATORS.has(expression.operator)
-    ? withLogicFallback(expression, ctx, true, () => buildFilterDirect(expression, ctx))
-    : buildFilterDirect(expression, ctx);
+): MongooseFilter => {
+  if (!isExpression(expression) || !LOGIC_FALLBACK_OPERATORS.has(expression.operator)) {
+    return buildFilterDirect(expression, ctx);
+  }
+
+  // Unrolled, a literal-list macro writes its body once per element, so one nested in another is
+  // written once per pair, and so on per level. The three-valued evaluation ranges over each list
+  // instead and writes every body once, so it is tried first where it can stand.
+  if (QUANTIFIERS.has(expression.operator) && nestsLiteralMacros(expression) && logicCanStand(expression, ctx)) {
+    try {
+      return { $expr: { $eq: [truth(expression, ctx.mapper), true] } };
+    } catch (refusal) {
+      if (!(refusal instanceof UnsupportedQueryPlanError)) throw refusal;
+    }
+  }
+
+  return withLogicFallback(expression, ctx, true, () => buildFilterDirect(expression, ctx));
+};
+
+const QUANTIFIERS = new Set(["exists", "all", "exists_one"]);
+
+const isLiteralMacro = (operand: PlanExpression): boolean => {
+  const [collection] = operand.operands;
+
+  return QUANTIFIERS.has(operand.operator) && operand.operands.length === 2 && collection !== undefined && isValue(collection);
+};
+
+const holdsLiteralMacro = (operand: PlanExpressionOperand): boolean =>
+  isExpression(operand) && (isLiteralMacro(operand) || operand.operands.some(holdsLiteralMacro));
+
+/** Whether a macro over a literal list holds, in its body, another macro over a literal list. */
+const nestsLiteralMacros = (operand: PlanExpressionOperand): boolean =>
+  isExpression(operand) &&
+  (isLiteralMacro(operand)
+    ? operand.operands.slice(1).some(holdsLiteralMacro)
+    : operand.operands.some(nestsLiteralMacros));
 
 const buildFilterDirect = (
   expression: PlanExpressionOperand,
@@ -336,46 +376,42 @@ const buildFilterDirect = (
     throw new UnsupportedQueryPlanError("Invalid Cerbos expression structure");
   }
 
-  const { operator, operands } = expression;
+  const folded = foldListMacro(expression, ctx);
 
-  // A literal value list arrives as a macro's collection operand when the
-  // planner could not unroll it over a known collection (more than 10
-  // elements). Dispatch before the operator table: every collection macro
-  // needs the same treatment, and none of their relation-mapping requirements
-  // can be satisfied by a literal.
-  const [collectionOperand, lambdaOperand] = operands;
+  if (folded) return folded;
 
-  if (
-    LAMBDA_BINDING_OPERATORS.has(operator) &&
-    operands.length === 2 &&
-    collectionOperand !== undefined &&
-    lambdaOperand !== undefined &&
-    isValue(collectionOperand)
-  ) {
-    return foldLiteralCollection(
-      operator,
-      collectionOperand,
-      lambdaOperand,
-      (body) => buildFilter(body, ctx),
-    );
+  const translate: FilterOperator | undefined = lookup(FILTER_OPERATORS, expression.operator);
+
+  if (!translate) {
+    throw new UnsupportedQueryPlanError(`Unsupported operator: ${expression.operator}`);
   }
 
-  if (
-    (operator === "exists" || operator === "all") &&
-    operands.length === 2 &&
-    collectionOperand !== undefined &&
-    lambdaOperand !== undefined &&
-    isExpression(collectionOperand) &&
-    collectionOperand.operator === "list"
-  ) {
-    return foldConstructedList(operator, collectionOperand, lambdaOperand, ctx);
+  return translate(expression, ctx);
+};
+
+/**
+ * A macro over a list the plan itself holds, unrolled before the operator table: a literal value
+ * list arrives as a macro's collection operand when the planner could not unroll it over a known
+ * collection (more than 10 elements), and none of a macro's relation-mapping requirements can be
+ * satisfied by a literal. Undefined for anything else.
+ */
+const foldListMacro = (
+  { operator, operands }: PlanExpression,
+  ctx: TranslateContext,
+): MongooseFilter | undefined => {
+  const [collection, lambda] = operands;
+
+  if (operands.length !== 2 || !collection || !lambda) return undefined;
+
+  if (operator !== "exists" && operator !== "all" && operator !== "exists_one") return undefined;
+
+  if (isValue(collection)) {
+    return foldLiteralCollection(operator, collection, lambda, (body) => buildFilter(body, ctx));
   }
 
-  if (!Object.hasOwn(FILTER_OPERATORS, operator)) {
-    throw new UnsupportedQueryPlanError(`Unsupported operator: ${operator}`);
-  }
-
-  return lookup(FILTER_OPERATORS, operator)!(expression, ctx);
+  return operator !== "exists_one" && isExpression(collection) && collection.operator === "list"
+    ? foldConstructedList(operator, collection, lambda, ctx)
+    : undefined;
 };
 
 /** The operators whose refusal at the root the three-valued evaluation may answer instead. */
@@ -401,9 +437,7 @@ const withLogicFallback = (
     if (
       !(refusal instanceof UnsupportedQueryPlanError) ||
       refusal instanceof FinalUnsupportedQueryPlanError ||
-      ctx.scope.kind === "collection" ||
-      ctx.withinNegation ||
-      (ctx.nullRepresentation === "omitted" && holdsNullLiteral(condition))
+      !logicCanStand(condition, ctx)
     ) {
       throw refusal;
     }
@@ -417,10 +451,23 @@ const withLogicFallback = (
   }
 };
 
+/**
+ * Whether `{$expr: truth(condition)}` can stand where `condition` does: MongoDB accepts `$expr`
+ * only at the top level, a `$nor` around it would match the documents it is an error on, and it
+ * reads a null literal as the explicit convention does.
+ */
+const logicCanStand = (condition: PlanExpressionOperand, ctx: TranslateContext): boolean =>
+  ctx.scope.kind !== "collection" &&
+  !ctx.withinNegation &&
+  !(ctx.nullRepresentation === "omitted" && holdsNullLiteral(condition));
+
 const holdsNullLiteral = (operand: PlanExpressionOperand): boolean =>
   isValue(operand)
     ? carriesNullOperand(operand.value)
     : isExpression(operand) && operand.operands.some(holdsNullLiteral);
+
+/** The operators `listInBooleanPosition` answers. */
+const LIST_VALUED_OPERATORS = new Set(["filter", "map", "except", "intersect"]);
 
 /** A list where CEL needs a boolean: a runtime type error at the root, refused inside a macro. */
 function listInBooleanPosition(expression: PlanExpression, ctx: TranslateContext): MongooseFilter {
@@ -598,6 +645,12 @@ const translateNot = (
     );
   }
 
+  // A list where CEL needs a boolean is an error under either polarity, which a `$nor` over the
+  // positive filter's `false` would turn into a match.
+  if (isExpression(operand) && LIST_VALUED_OPERATORS.has(operand.operator)) {
+    return buildFilter(operand, ctx);
+  }
+
   if (isExpression(operand)) {
     const negated = negatedRewrite(operand, ctx);
 
@@ -676,49 +729,53 @@ const negatedRewrite = (
     return undefined;
   }
 
-  if (
-    operand.operator === "in" &&
-    isValue(left) &&
-    isExpression(right) &&
-    right.operator === "map"
-  ) {
-    return translateMapIntersection(right, { value: [left.value] }, ctx, true);
-  }
+  return lookup(NEGATED_REWRITES, operand.operator)?.(left, right, operand, ctx);
+};
 
+type NegatedRewrite = (
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+  operand: PlanExpression,
+  ctx: TranslateContext,
+) => MongooseFilter | undefined;
+
+const isMap = (operand: PlanExpressionOperand): operand is PlanExpression =>
+  isExpression(operand) && operand.operator === "map";
+
+const negatedEquality: NegatedRewrite = (left, right, { operator }, ctx) => {
+  const flipped = operator === "eq" ? "ne" : "eq";
+
+  const rewritten =
+    emptyListComparison(flipped, left, right) ??
+    mapLiteralLookupMembership(flipped, left, right, ctx.mapper);
+
+  return rewritten === undefined ? undefined : buildFilter(rewritten, ctx);
+};
+
+const NEGATED_REWRITES = {
+  in: (left, right, _operand, ctx) =>
+    isValue(left) && isMap(right)
+      ? translateMapIntersection(right, { value: [left.value] }, ctx, true)
+      : undefined,
   // `!hasIntersection(coll.map(e, e.field), [..])`, either operand order: a `$nor` over the
   // positive filter would flip its no-null-projection guard too, and match the documents whose
   // map() raises (an element without the field), which CEL denies under either polarity.
-  if (operand.operator === "hasIntersection") {
-    const [map, values] =
-      isExpression(right) && right.operator === "map" ? [right, left] : [left, right];
+  hasIntersection: (left, right, operand, ctx) => {
+    if (operand.operands.some(isNonListConstant)) return buildFilter(operand, ctx);
 
-    if (isExpression(map) && map.operator === "map") {
-      return translateMapIntersection(map, values, ctx, true);
-    }
+    const [map, values] = isMap(right) ? [right, left] : [left, right];
 
-    return undefined;
-  }
-
-  if (operand.operator === "isSubset") {
-    return buildFilter(everyElementIn("exists", left, right, true), ctx);
-  }
-
-  if (matchesInvalidPattern(operand) || matchesNonString(operand, ctx.mapper)) {
-    return buildFilter(operand, ctx);
-  }
-
-  if (operand.operator === "eq" || operand.operator === "ne") {
-    const flipped = operand.operator === "eq" ? "ne" : "eq";
-
-    const rewritten =
-      emptyListComparison(flipped, left, right) ??
-      mapLiteralLookupMembership(flipped, left, right, ctx.mapper);
-
-    return rewritten === undefined ? undefined : buildFilter(rewritten, ctx);
-  }
-
-  return undefined;
-};
+    return isMap(map) ? translateMapIntersection(map, values, ctx, true) : undefined;
+  },
+  isSubset: (left, right, operand, ctx) =>
+    wholeListSubset(operand, ctx, false) ?? buildFilter(everyElementIn("exists", left, right, true), ctx),
+  matches: (_left, _right, operand, ctx) =>
+    matchesInvalidPattern(operand) || matchesNonString(operand, ctx.mapper)
+      ? buildFilter(operand, ctx)
+      : undefined,
+  eq: negatedEquality,
+  ne: negatedEquality,
+} satisfies Record<string, NegatedRewrite>;
 
 /** The iteration variable of the macros this module builds itself. */
 const ELEMENT_VARIABLE = "__cerbos_element";
@@ -752,6 +809,32 @@ const everyElementIn = (
       },
     ],
   };
+};
+
+/**
+ * `a.isSubset(b)` where `b` is read per document and `a` can be empty, kept where it is `polarity`;
+ * undefined for any other isSubset. CEL evaluates `b` whatever `a` holds, so a `b` it cannot
+ * evaluate (a missing attribute in a constructed list, an absent parent or list) is an error on a
+ * document whose `a` is empty too, where an element-wise macro never reads `b` and answers true.
+ * The two lists are compared whole instead, in three-valued logic.
+ */
+const wholeListSubset = (
+  expression: PlanExpression,
+  ctx: TranslateContext,
+  polarity: boolean,
+): MongooseFilter | undefined => {
+  const [subset, superset] = pair(expression.operands);
+
+  // A constructed list is never empty: each element reads the other list.
+  if (isValue(superset) || (isExpression(subset) && subset.operator === "list")) return undefined;
+
+  if (ctx.scope.kind === "collection") {
+    throw new UnsupportedQueryPlanError(
+      "isSubset of two lists read per document needs $expr, which MongoDB accepts only at the top level",
+    );
+  }
+
+  return { $expr: { $eq: [truth(expression, ctx.mapper), polarity] } };
 };
 
 /**
@@ -930,116 +1013,135 @@ const translateComparison = (
   operands: PlanExpressionOperand[],
   ctx: TranslateContext,
 ): MongooseFilter => {
-  const { mapper } = ctx;
-
-  const leftOperand = getOperandAt(
-    operands,
-    0,
-    `${operator} operator requires a left operand`,
-  );
-
-  const rightOperand = getOperandAt(
-    operands,
-    1,
-    `${operator} operator requires a right operand`,
-  );
-
-  const bothOperands = [leftOperand, rightOperand];
+  const left = getOperandAt(operands, 0, `${operator} operator requires a left operand`);
+  const right = getOperandAt(operands, 1, `${operator} operator requires a right operand`);
 
   const rewritten =
-    emptyListComparison(operator, leftOperand, rightOperand) ??
-    mapLiteralLookupMembership(operator, leftOperand, rightOperand, mapper);
+    emptyListComparison(operator, left, right) ??
+    mapLiteralLookupMembership(operator, left, right, ctx.mapper);
 
   if (rewritten !== undefined) {
     return buildFilter(rewritten, ctx);
   }
 
-  const comparisonExpression: PlanExpression = { operator, operands: bothOperands };
+  // A computed value reads fields a stored null may stand for a missing attribute in. An indexed
+  // element is the one computed operand a null literal is a value of under either convention.
+  const computed = (operand: PlanExpressionOperand): boolean =>
+    isExpression(operand) && operand.operator !== "index";
 
-  // A timestamp or duration against a value of another type: no ordering overload, so an error on
-  // every document; `==` is false. The guard the aggregation lowering declares for an ordering
-  // keeps every document out, outside any $nor a negation wraps this in.
-  if (temporalMismatch(leftOperand, rightOperand, mapper)) {
-    if (ctx.scope.kind === "collection") {
-      throw new UnsupportedQueryPlanError(
-        "A comparison between CEL types inside a collection predicate needs $expr",
-      );
-    }
-
-    const decided = !ORDERINGS.has(operator) && operator === "ne";
-
-    return withEvaluationGuards({ $expr: decided }, [comparisonExpression], mapper);
+  if ([left, right].some(computed) && [left, right].some((o) => isValue(o) && o.value === null)) {
+    assertNullOperandTranslatable(ctx, "a computed value compared with null");
   }
+
+  return (
+    temporalMismatchComparison(operator, left, right, ctx) ??
+    compositeComparison(operator, left, right, ctx) ??
+    roundSubMillisecondTimestampLiteral(operator, left, right, ctx) ??
+    expressionComparison(operator, left, right, ctx) ??
+    fieldValueComparison(operator, left, right, ctx)
+  );
+};
+
+type ComparisonStep = (
+  operator: ComparisonOperator,
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+  ctx: TranslateContext,
+) => MongooseFilter | undefined;
+
+/**
+ * A timestamp or duration against a value of another type: no ordering overload, so an error on
+ * every document; `==` is false. The guard the aggregation lowering declares for an ordering
+ * keeps every document out, outside any $nor a negation wraps this in.
+ */
+const temporalMismatchComparison: ComparisonStep = (operator, left, right, ctx) => {
+  if (!temporalMismatch(left, right, ctx.mapper)) return undefined;
+
+  if (ctx.scope.kind === "collection") {
+    throw new UnsupportedQueryPlanError(
+      "A comparison between CEL types inside a collection predicate needs $expr",
+    );
+  }
+
+  return withEvaluationGuards({ $expr: operator === "ne" }, [{ operator, operands: [left, right] }], ctx.mapper);
+};
+
+/** A comparison with a list or map constant; a bare `dateTime` field is refused first. */
+const compositeComparison: ComparisonStep = (operator, left, right, ctx) => {
+  const operands = [left, right];
 
   // A null constant asks only whether the field is stored, which a Date still says.
   if (
-    bothOperands.some(
+    operands.some(
       (operand) =>
         isVariable(operand) &&
-        resolveMapperConfig(operand.name, mapper)?.valueType === "dateTime",
+        resolveMapperConfig(operand.name, ctx.mapper)?.valueType === "dateTime",
     ) &&
-    !bothOperands.some((operand) => isValue(operand) && operand.value === null)
+    !operands.some((operand) => isValue(operand) && operand.value === null)
   ) {
     throw new FinalUnsupportedQueryPlanError(
       "Bare temporal field comparison cannot preserve CEL string equality: stored Dates discard the original lexical spelling; compare timestamp(...) values instead",
     );
   }
 
-  const composite = bothOperands.find(
+  const composite = operands.find(
     (operand): operand is PlanExpressionValue => isValue(operand) && isObject(operand.value),
   );
 
-  const other = composite && bothOperands.find((operand) => operand !== composite);
+  const other = composite && operands.find((operand) => operand !== composite);
 
-  if (composite && other && (operator === "eq" || operator === "ne") && !isValue(other)) {
+  if (!composite || !other) return undefined;
+
+  if ((operator === "eq" || operator === "ne") && !isValue(other)) {
     return translateCompositeEquality(operator, other, composite.value, ctx);
   }
 
-  if (composite && other && isExpression(other)) {
+  if (isExpression(other)) {
     throw new UnsupportedQueryPlanError(
       "An ordering against a list or map constant inside an expression is unsupported",
     );
   }
 
-  const roundedLiteral = roundSubMillisecondTimestampLiteral(
+  return undefined;
+};
+
+/**
+ * An expression on either side, or two fields: a `$expr` with aggregation-pipeline operators.
+ * This covers arithmetic, type conversion, ternary, `index`, `size`, `matches` etc. on either
+ * side of the comparison (e.g. `aNumber == int(aString)` or `(a + 1) > b`).
+ */
+const expressionComparison: ComparisonStep = (operator, left, right, ctx) => {
+  if (!isExpression(left) && !isExpression(right) && !(isVariable(left) && isVariable(right))) {
+    return undefined;
+  }
+
+  if (ctx.scope.kind === "collection") {
+    throw new UnsupportedQueryPlanError(
+      `${operator} aggregation expressions inside collection predicates are unsupported`,
+    );
+  }
+
+  // The comparison itself is guarded too: an ordering between two types CEL cannot order is an
+  // error, which the guard keeps out under either polarity.
+  const expr = compare(
     operator,
-    leftOperand,
-    rightOperand,
-    ctx,
+    buildAggregationExpression(left, ctx.mapper),
+    buildAggregationExpression(right, ctx.mapper),
   );
 
-  if (roundedLiteral !== undefined) {
-    return roundedLiteral;
-  }
+  return withEvaluationGuards({ $expr: expr }, [{ operator, operands: [left, right] }], ctx.mapper, true);
+};
 
-  // If either operand is a (non-relational) expression, emit a `$expr`
-  // with aggregation-pipeline operators. This covers arithmetic, type
-  // conversion, ternary, `index`, `size`, `matches` etc. on either side
-  // of the comparison (e.g. `aNumber == int(aString)` or `(a + 1) > b`).
-  if (
-    isExpression(leftOperand) ||
-    isExpression(rightOperand) ||
-    (isVariable(leftOperand) && isVariable(rightOperand))
-  ) {
-    if (ctx.scope.kind === "collection") {
-      throw new UnsupportedQueryPlanError(
-        `${operator} aggregation expressions inside collection predicates are unsupported`,
-      );
-    }
-
-    // The comparison itself is guarded too: an ordering between two types CEL cannot order is an
-    // error, which the guard keeps out under either polarity.
-    const expr = compare(
-      operator,
-      buildAggregationExpression(leftOperand, mapper),
-      buildAggregationExpression(rightOperand, mapper),
-    );
-
-    return withEvaluationGuards({ $expr: expr }, [comparisonExpression], mapper, true);
-  }
-
-  const variableOperand = bothOperands.find(isVariable);
-  const valueOperand = bothOperands.find(isValue);
+/** One field against one constant, as a query operator on the field. */
+const fieldValueComparison = (
+  operator: ComparisonOperator,
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+  ctx: TranslateContext,
+): MongooseFilter => {
+  const { mapper } = ctx;
+  const variableOperand = [left, right].find(isVariable);
+  const valueOperand = [left, right].find(isValue);
 
   if (!variableOperand || !valueOperand) {
     throw new UnsupportedQueryPlanError(
@@ -1047,12 +1149,15 @@ const translateComparison = (
     );
   }
 
-  assertCollectionScopedReference(variableOperand.name, ctx);
+  const { name } = variableOperand;
+  const constant = valueOperand.value;
 
-  const effectiveOperator =
-    variableOperand === leftOperand ? operator : MIRRORED_COMPARISON[operator];
+  assertCollectionScopedReference(name, ctx);
 
-  const notScalar = nonScalarComparison(ctx, variableOperand.name, effectiveOperator === "ne");
+  const effectiveOperator = variableOperand === left ? operator : MIRRORED_COMPARISON[operator];
+  const equality = effectiveOperator === "eq" || effectiveOperator === "ne";
+  const unequal = effectiveOperator === "ne";
+  const notScalar = nonScalarComparison(ctx, name, unequal);
 
   if (notScalar) {
     return notScalar;
@@ -1061,67 +1166,47 @@ const translateComparison = (
   // CEL has no ordering between types, so `aNumber < "5"` is an error that denies, where
   // Mongoose would cast `"5"` to the declared Number and compare. A negation reaches here as the
   // complemented ordering (`translateNot`), so this `false` holds under both polarities.
-  if (
-    effectiveOperator !== "eq" &&
-    effectiveOperator !== "ne" &&
-    !canOrderAgainstDeclaredType(variableOperand.name, valueOperand.value, mapper)
-  ) {
-    return emitLeafComparison(
-      ctx,
-      variableOperand.name,
-      { $in: [] },
-      { nullable: false, requireExists: false },
-    );
+  if (!equality && !canOrderAgainstDeclaredType(name, constant, mapper)) {
+    return emitLeafComparison(ctx, name, { $in: [] }, { nullable: false, requireExists: false });
   }
 
   // A constant of a different scalar type than the declared field never equals it.
-  if (
-    (effectiveOperator === "eq" || effectiveOperator === "ne") &&
-    !canEqualDeclaredType(variableOperand.name, valueOperand.value, mapper)
-  ) {
-    if (ctx.scope.kind === "root") {
-      return withNullableGuards(
-        { $expr: { $eq: [effectiveOperator === "ne", true] } },
-        [variableOperand],
-        mapper,
-      );
-    }
-
-    // MongoDB refuses `$expr` inside `$elemMatch` ("$expr can only be applied to the top-level
-    // document"), so an element predicate states the answer as a leaf on the element's own
-    // field: nothing is in an empty list, and `!=` holds wherever the field is present (and,
-    // when nullable, non-null).
-    return emitLeafComparison(
-      ctx,
-      variableOperand.name,
-      effectiveOperator === "eq" ? { $in: [] } : { $exists: true },
-      {
-        nullable:
-          effectiveOperator === "ne" &&
-          isNullableReference(variableOperand.name, mapper),
-        requireExists: false,
-      },
-    );
+  if (equality && !canEqualDeclaredType(name, constant, mapper)) {
+    return unequalTypeComparison(ctx, variableOperand, unequal);
   }
 
   return scalarOnly(
     ctx,
-    variableOperand.name,
-    effectiveOperator === "ne",
+    name,
+    unequal,
     emitValueComparison(
       ctx,
-      variableOperand.name,
-      {
-        [COMPARISON_OPERATORS[effectiveOperator]]: applyValueParser(
-          variableOperand.name,
-          valueOperand.value,
-          mapper,
-        ),
-      },
-      valueOperand.value,
+      name,
+      { [COMPARISON_OPERATORS[effectiveOperator]]: applyValueParser(name, constant, mapper) },
+      constant,
       `\`${effectiveOperator}\` against a null operand`,
     ),
   );
+};
+
+/** `==` (or `!=`) between a field and a constant of another type than it declares. */
+const unequalTypeComparison = (
+  ctx: TranslateContext,
+  variable: PlanExpressionVariable,
+  unequal: boolean,
+): MongooseFilter => {
+  if (ctx.scope.kind === "root") {
+    return withNullableGuards({ $expr: { $eq: [unequal, true] } }, [variable], ctx.mapper);
+  }
+
+  // MongoDB refuses `$expr` inside `$elemMatch` ("$expr can only be applied to the top-level
+  // document"), so an element predicate states the answer as a leaf on the element's own
+  // field: nothing is in an empty list, and `!=` holds wherever the field is present (and,
+  // when nullable, non-null).
+  return emitLeafComparison(ctx, variable.name, unequal ? { $exists: true } : { $in: [] }, {
+    nullable: unequal && isNullableReference(variable.name, ctx.mapper),
+    requireExists: false,
+  });
 };
 
 /**
@@ -1256,124 +1341,80 @@ const translateIn = (
   operands: PlanExpressionOperand[],
   ctx: TranslateContext,
 ): MongooseFilter => {
-  const leftOperand = getOperandAt(operands, 0, "in requires a left operand");
-  const rightOperand = getOperandAt(operands, 1, "in requires a right operand");
+  const left = getOperandAt(operands, 0, "in requires a left operand");
+  const right = getOperandAt(operands, 1, "in requires a right operand");
 
-  if (isVariable(leftOperand) && isValue(rightOperand)) {
-    if (!Array.isArray(rightOperand.value)) {
-      throw new UnsupportedQueryPlanError("in with a field on the left requires an array value");
-    }
+  if (isVariable(left) && isValue(right)) return fieldInConstantList(left.name, right.value, ctx);
 
-    const notScalar = nonScalarComparison(ctx, leftOperand.name, false);
-
-    if (notScalar) {
-      return notScalar;
-    }
-
-    return scalarOnly(
-      ctx,
-      leftOperand.name,
-      false,
-      emitValueComparison(
-        ctx,
-        leftOperand.name,
-        {
-          $in: withoutUnequalConstants(
-            leftOperand.name,
-            rightOperand.value,
-            ctx.mapper,
-          ).map((value) => applyValueParser(leftOperand.name, value, ctx.mapper)),
-        },
-        rightOperand.value,
-        "a null element in an `in` list",
-      ),
-    );
-  }
-
-  if (isValue(leftOperand) && Array.isArray(leftOperand.value)) {
+  if (isValue(left) && Array.isArray(left.value)) {
     throw new UnsupportedQueryPlanError(
       "List-element membership is not supported: a scalar relation mapping cannot compare a list value with one element",
     );
   }
 
   // `needle in coll.map(e, e.field)` is `hasIntersection(coll.map(e, e.field), [needle])`.
-  if (
-    isValue(leftOperand) &&
-    isExpression(rightOperand) &&
-    rightOperand.operator === "map"
-  ) {
-    return translateMapIntersection(
-      rightOperand,
-      { value: [leftOperand.value] },
-      ctx,
-      false,
-    );
+  if (isValue(left) && isExpression(right) && right.operator === "map") {
+    return translateMapIntersection(right, { value: [left.value] }, ctx, false);
   }
 
-  if (
-    isValue(leftOperand) &&
-    isExpression(rightOperand) &&
-    rightOperand.operator === "if"
-  ) {
-    return buildFilter(
-      membershipInConditionalList(leftOperand.value, rightOperand),
-      ctx,
-    );
+  if (isValue(left) && isExpression(right) && right.operator === "if") {
+    return buildFilter(membershipInConditionalList(left.value, right), ctx);
   }
 
-  if (isValue(leftOperand) && isVariable(rightOperand)) {
-    if (relationOfReference(rightOperand.name, ctx.mapper)?.type === "one") {
-      throw new UnsupportedQueryPlanError(
-        "`in` over a to-one relation tests the related object's keys in CEL, which are the " +
-          "fields its subdocument carries, and the adapter has no filter for a subdocument's " +
-          "field names",
-      );
-    }
-
-    if (
-      !canEqualDeclaredType(rightOperand.name, leftOperand.value, ctx.mapper)
-    ) {
-      // No element of the declared type equals this needle. An empty `$in` answers false in
-      // either scope, where `{ $eq: needle }` would be cast by Mongoose into a match.
-      return emitLeafComparison(
-        ctx,
-        rightOperand.name,
-        { $in: [] },
-        { nullable: false, requireExists: false },
-      );
-    }
-
-    const needle = applyValueParser(
-      rightOperand.name,
-      leftOperand.value,
-      ctx.mapper,
-    );
-
-    const uncast = emitUncastListMembership(
-      ctx,
-      rightOperand.name,
-      [needle],
-      carriesNullOperand(leftOperand.value),
-      "a null needle in a mapped-collection `in`",
-    );
-
-    if (uncast) {
-      return uncast;
-    }
-
-    return emitValueComparison(
-      ctx,
-      rightOperand.name,
-      { $eq: needle },
-      leftOperand.value,
-      "a null needle in a mapped-collection `in`",
-    );
-  }
+  if (isValue(left) && isVariable(right)) return constantInCollection(left.value, right.name, ctx);
 
   throw new UnsupportedQueryPlanError(
     "in supports only field-in-value-list or value-in-mapped-collection shapes",
   );
 };
+
+const fieldInConstantList = (name: string, list: Value, ctx: TranslateContext): MongooseFilter => {
+  if (!Array.isArray(list)) {
+    throw new UnsupportedQueryPlanError("in with a field on the left requires an array value");
+  }
+
+  const notScalar = nonScalarComparison(ctx, name, false);
+
+  if (notScalar) return notScalar;
+
+  const candidates = withoutUnequalConstants(name, list, ctx.mapper).map((value) =>
+    applyValueParser(name, value, ctx.mapper),
+  );
+
+  return scalarOnly(
+    ctx,
+    name,
+    false,
+    emitValueComparison(ctx, name, { $in: candidates }, list, "a null element in an `in` list"),
+  );
+};
+
+const constantInCollection = (constant: Value, name: string, ctx: TranslateContext): MongooseFilter => {
+  if (relationOfReference(name, ctx.mapper)?.type === "one") {
+    throw new UnsupportedQueryPlanError(
+      "`in` over a to-one relation tests the related object's keys in CEL, which are the " +
+        "fields its subdocument carries, and the adapter has no filter for a subdocument's " +
+        "field names",
+    );
+  }
+
+  if (!canEqualDeclaredType(name, constant, ctx.mapper)) {
+    // No element of the declared type equals this needle. An empty `$in` answers false in
+    // either scope, where `{ $eq: needle }` would be cast by Mongoose into a match.
+    return emitLeafComparison(ctx, name, { $in: [] }, { nullable: false, requireExists: false });
+  }
+
+  const needle = applyValueParser(name, constant, ctx.mapper);
+  const nullContext = "a null needle in a mapped-collection `in`";
+
+  return (
+    emitUncastListMembership(ctx, name, [needle], carriesNullOperand(constant), nullContext) ??
+    emitValueComparison(ctx, name, { $eq: needle }, constant, nullContext)
+  );
+};
+
+const isNonListConstant = (operand: PlanExpressionOperand): boolean =>
+  isValue(operand) && !Array.isArray(operand.value);
 
 const isScalarConstant = (value: MongoValue): boolean =>
   value === null || isString(value) || isNumber(value) || isBoolean(value);
@@ -1665,17 +1706,18 @@ const translateHasIntersection = (
     throw new UnsupportedQueryPlanError("hasIntersection requires exactly two operands");
   }
 
-  const firstOperand = getOperandAt(
-    operands,
-    0,
-    "hasIntersection requires a field operand",
-  );
+  // hasIntersection has no overload for anything but two lists: an error, false either way.
+  if (operands.some(isNonListConstant)) {
+    if (ctx.scope.kind === "collection") {
+      throw new UnsupportedQueryPlanError(
+        "hasIntersection with a constant that is not a list, inside a collection predicate, needs $expr",
+      );
+    }
 
-  const secondOperand = getOperandAt(
-    operands,
-    1,
-    "hasIntersection requires a value operand",
-  );
+    return { $expr: false };
+  }
+
+  const [firstOperand, secondOperand] = pair(operands);
 
   // hasIntersection is commutative and the planner preserves source order, so the constant
   // list arrives FIRST when the policy spells it first. The operands are not
@@ -1689,12 +1731,8 @@ const translateHasIntersection = (
     return translateMapIntersection(leftOperand, rightOperand, ctx, false);
   }
 
-  if (!isVariable(leftOperand) || !isValue(rightOperand)) {
+  if (!isVariable(leftOperand) || !isValue(rightOperand) || !Array.isArray(rightOperand.value)) {
     throw new UnsupportedQueryPlanError("Invalid operands for hasIntersection");
-  }
-
-  if (!Array.isArray(rightOperand.value)) {
-    throw new UnsupportedQueryPlanError("hasIntersection requires an array value");
   }
 
   const values = withoutUnequalConstants(
@@ -1715,7 +1753,7 @@ const translateHasIntersection = (
     return uncast;
   }
 
-  return emitLeafComparison(
+  const membership = emitLeafComparison(
     ctx,
     leftOperand.name,
     { $in: values },
@@ -1724,6 +1762,14 @@ const translateHasIntersection = (
       requireExists: values.includes(null),
     },
   );
+
+  const { path, relation } = resolveFieldReference(leftOperand.name, ctx.mapper);
+
+  // A field of a to-one subdocument may hold a scalar, which `$in` matches as it matches an
+  // element. hasIntersection has no overload for one, so only an array may match.
+  return ctx.scope.kind === "root" && relation?.type === "one"
+    ? { $and: [membership, { $expr: { $isArray: `$${path.join(".")}` } }] }
+    : membership;
 };
 
 /**
@@ -2264,25 +2310,7 @@ const listExpression = (
   operand: PlanExpressionOperand,
   mapper: ScopedMapper,
 ): [MongoValue, MongooseFilter | undefined] => {
-  if (isVariable(operand)) {
-    const resolved = resolveFieldReference(operand.name, mapper);
-
-    if (!resolved.relation) {
-      const list = `$${resolved.path.join(".")}`;
-
-      return [storesObjectIds(operand.name, mapper) ? objectIdsAsHex(list) : list, undefined];
-    }
-
-    const relation = resolveMapperConfig(operand.name, mapper)?.relation;
-
-    if (!(relation?.type === "many" && relation.field && relation.requiresParent === undefined)) {
-      throw new UnsupportedQueryPlanError(
-        "Whole-list comparison needs a plain field or a to-many relation's projected field",
-      );
-    }
-
-    return projectedList(relation, relation.field, mapper);
-  }
+  if (isVariable(operand)) return fieldList(operand.name, mapper);
 
   // A list the plan computes (a concatenation, intersect(), except(), a ternary between lists):
   // its value, null where CEL raises, which the caller's evaluation guards keep out.
@@ -2294,25 +2322,16 @@ const listExpression = (
     return [buildAggregationExpression(operand, mapper), undefined];
   }
 
-  if (!(isExpression(operand) && operand.operator === "map" && operand.operands.length === 2)) {
+  if (!(isMap(operand) && operand.operands.length === 2)) {
     throw new UnsupportedQueryPlanError(
       "Whole-list comparison needs a field, a relation projection or a map() over a relation",
     );
   }
 
   const [collection, lambda] = pair(operand.operands);
-  const projectionOperand = isExpression(lambda) ? lambda.operands[0] : undefined;
-  const elementOperand = isExpression(lambda) ? lambda.operands[1] : undefined;
+  const [projection, element] = isExpression(lambda) && lambda.operator === "lambda" ? lambda.operands : [];
 
-  if (
-    !isVariable(collection) ||
-    !isExpression(lambda) ||
-    lambda.operator !== "lambda" ||
-    !projectionOperand ||
-    !isVariable(projectionOperand) ||
-    !elementOperand ||
-    !isVariable(elementOperand)
-  ) {
+  if (!isVariable(collection) || !projection || !isVariable(projection) || !element || !isVariable(element)) {
     throw new UnsupportedQueryPlanError(
       "map() in a whole-list comparison must project one field of each element",
     );
@@ -2324,14 +2343,11 @@ const listExpression = (
     throw new UnsupportedQueryPlanError("map() in a whole-list comparison needs a to-many relation");
   }
 
-  const projection = projectionOperand.name;
-  const element = elementOperand.name;
-
   const field =
-    projection === element
+    projection.name === element.name
       ? relation.field
-      : projection.startsWith(`${element}.`)
-        ? projection.slice(element.length + 1)
+      : projection.name.startsWith(`${element.name}.`)
+        ? projection.name.slice(element.name.length + 1)
         : undefined;
 
   if (field === undefined) {
@@ -2341,6 +2357,27 @@ const listExpression = (
   }
 
   return projectedList(relation, field, mapper);
+};
+
+/** A plain field as itself, a to-many relation's projected field as a `$map` over its elements. */
+const fieldList = (name: string, mapper: ScopedMapper): [MongoValue, MongooseFilter | undefined] => {
+  const resolved = resolveFieldReference(name, mapper);
+
+  if (!resolved.relation) {
+    const list = `$${resolved.path.join(".")}`;
+
+    return [storesObjectIds(name, mapper) ? objectIdsAsHex(list) : list, undefined];
+  }
+
+  const relation = resolveMapperConfig(name, mapper)?.relation;
+
+  if (!(relation?.type === "many" && relation.field && relation.requiresParent === undefined)) {
+    throw new UnsupportedQueryPlanError(
+      "Whole-list comparison needs a plain field or a to-many relation's projected field",
+    );
+  }
+
+  return projectedList(relation, relation.field, mapper);
 };
 
 const projectedList = (

@@ -1,0 +1,87 @@
+{
+  "allowed": [
+    "a1"
+  ],
+  "degenerateReason": null,
+  "id": "null/equals/ternary-with-unknown-condition-against-null",
+  "intent": "A ternary over two string literals compared with null (dyn(aBool ? \"a\" : \"b\") == null), beside aNumber == 5.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "expression": {
+                          "operands": [
+                            {
+                              "variable": "request.resource.attr.aBool"
+                            },
+                            {
+                              "value": "a"
+                            },
+                            {
+                              "value": "b"
+                            }
+                          ],
+                          "operator": "if"
+                        }
+                      }
+                    ],
+                    "operator": "dyn"
+                  }
+                },
+                {
+                  "value": null
+                }
+              ],
+              "operator": "eq"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aNumber"
+                },
+                {
+                  "value": 5
+                }
+              ],
+              "operator": "eq"
+            }
+          }
+        ],
+        "operator": "or"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "null/equals/ternary-with-unknown-condition-against-null",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "dyn(R.attr.aBool ? \"a\" : \"b\") == null || R.attr.aNumber == 5"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Neither arm is null, and a missing aBool is an error. A CASE with no ELSE, or one guarded by the condition being known, is NULL on j3, m1 and m2, and IS NULL grants them."
+}

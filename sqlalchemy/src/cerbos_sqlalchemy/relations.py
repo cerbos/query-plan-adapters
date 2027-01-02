@@ -1,4 +1,4 @@
-# Copyright 2021-2026 Zenauth Ltd.
+# Copyright 2021-2027 Zenauth Ltd.
 # SPDX-License-Identifier: Apache-2.0
 
 """Collection macros over a related table, as ``operator_override_fns``.
@@ -26,6 +26,15 @@ from sqlalchemy import (
 from cerbos_sqlalchemy._column_types import admit, require_comparable
 from cerbos_sqlalchemy._nullness import is_null, never_null
 from cerbos_sqlalchemy._operators import OPERATOR_FNS, exact_pair, require_lowerable
+from cerbos_sqlalchemy._truth import (
+    ThreeValued,
+    constant,
+    holds_macro,
+    leaves,
+    negate,
+    reads_three_valued,
+    side,
+)
 from cerbos_sqlalchemy.errors import UnsupportedPlanError
 
 __all__ = ["Relation", "relation_overrides", "require_hops"]
@@ -71,10 +80,16 @@ def _hop_guard(
 ) -> Any:
     if not hop_correlation:
         return expression
+    return case((_hops_exist(hop_correlation, correlated), expression))
+
+
+def _hops_exist(
+    hop_correlation: Sequence[Any], correlated: Callable[[Any], Any]
+) -> Any:
     guard = select(literal(1))
     for predicate in hop_correlation:
         guard = guard.where(predicate)
-    return case((exists(correlated(guard)), expression))
+    return exists(correlated(guard))
 
 
 class Relation:
@@ -148,8 +163,62 @@ class Relation:
     def _guarded(self, expression: Any) -> Any:
         return _hop_guard(expression, self.hop_correlation, self._hops_correlated)
 
+    def _decided(self, condition: Any) -> Any:
+        """``_guarded`` for a condition, which an enclosing macro reads one side at a time."""
+        if not self.hop_correlation:
+            return condition
+        if not (isinstance(condition, ThreeValued) or never_null(condition)):
+            return self._guarded(condition)
+        hops = _hops_exist(self.hop_correlation, self._hops_correlated)
+        return ThreeValued(
+            and_(hops, side(condition, True, exact=True)),
+            and_(hops, side(condition, False, exact=True)),
+            (hops, condition),
+        )
+
     def _errors(self, body: Any) -> Any:
         return self._exists(is_null(body))
+
+    def _each(self, **columns: Any) -> Any:
+        """A derived table of one row per element, holding each of ``columns`` evaluated
+        once. A body that holds a macro would otherwise be written once for every truth
+        value asked of it, and double the SQL at every level of nesting."""
+        query = select(*(value.label(name) for name, value in columns.items()))
+        for predicate in self.correlation:
+            query = query.where(predicate)
+        return self._correlated(query).subquery()
+
+    def _tally(self, body: Any, *conditions: Any) -> Any:
+        """How many elements hold ``body`` and ``conditions``, or NULL if any element's
+        ``body`` is NULL."""
+        if never_null(body) or not holds_macro(body):
+            return case(
+                (self._errors(body), null()), else_=self._count(body, *conditions)
+            )
+        each = self._each(body=body, counted=and_(true(), *conditions))
+        return select(
+            case(
+                (_some_unknown(each.c.body), null()),
+                else_=func.count(case((and_(each.c.body, each.c.counted), 1))),
+            )
+        ).scalar_subquery()
+
+    def _verdict(self, body: Any, decisive: bool) -> Any:
+        """``exists`` or ``all`` (see ``_quantifier``) over a body evaluated once."""
+        held = self._each(body=body).c.body
+        decided = func.count(case((held if decisive else not_(held), 1))) > 0
+        return select(
+            case(
+                (decided, constant(decisive)),
+                (_some_unknown(held), null()),
+                else_=constant(not decisive),
+            )
+        ).scalar_subquery()
+
+
+def _some_unknown(held: Any) -> Any:
+    """Inside an aggregate query: whether ``held`` is NULL on any row."""
+    return func.count() != func.count(held)
 
 
 class _Deferred:
@@ -177,42 +246,41 @@ def _default(operator: str, left: Any, right: Any) -> Any:
     return OPERATOR_FNS[operator](left, right)
 
 
-def _exists_fn(collection: Any, body: Any) -> Any:
-    relation = _relation("exists", collection)
-    if never_null(body):
-        return relation._guarded(relation._exists(body))
-    return relation._guarded(
-        case(
-            (relation._exists(body), true()),
-            (relation._errors(body), null()),
-            else_=false(),
-        )
-    )
+def _quantifier(operator: str, decisive: bool) -> Callable[[Any, Any], Any]:
+    """``exists`` (``decisive`` True) or ``all`` (False): one element whose body is
+    ``decisive`` decides the macro, else one whose body is NULL makes it NULL."""
 
-
-def _all_fn(collection: Any, body: Any) -> Any:
-    relation = _relation("all", collection)
-    if never_null(body):
-        return relation._guarded(not_(relation._exists(not_(body))))
-    return relation._guarded(
-        case(
-            (relation._exists(not_(body)), false()),
-            (relation._errors(body), null()),
-            else_=true(),
+    def apply(collection: Any, body: Any) -> Any:
+        relation = _relation(operator, collection)
+        decided = relation._exists(side(body, decisive))
+        if never_null(body):
+            return relation._decided(decided if decisive else not_(decided))
+        if any(holds_macro(leaf) and not never_null(leaf) for leaf in leaves(body)):
+            # `side` cannot split such a condition, so each side would hold it whole.
+            return relation._decided(relation._verdict(body, decisive))
+        # An element not known to be the other value: with none decisive, a NULL one.
+        open_ = relation._exists(negate(side(body, not decisive, exact=True)))
+        sides = (decided, negate(open_))
+        return relation._decided(
+            ThreeValued(
+                *(sides if decisive else reversed(sides)),
+                (decided, constant(decisive)),
+                (open_ if reads_three_valued(body) else relation._errors(body), null()),
+                else_=constant(not decisive),
+            )
         )
-    )
+
+    return apply
 
 
 def _exists_one_fn(collection: Any, body: Any) -> Any:
     relation = _relation("exists_one", collection)
+    one = relation._count(body) == 1
     if never_null(body):
-        return relation._guarded(relation._count(body) == 1)
-    return relation._guarded(
-        case(
-            (relation._errors(body), null()),
-            else_=(relation._count(body) == 1),
-        )
-    )
+        return relation._decided(one)
+    if holds_macro(body):
+        return relation._decided(relation._tally(body) == 1)
+    return relation._decided(case((relation._errors(body), null()), else_=one))
 
 
 def _filter_fn(collection: Any, body: Any) -> _Deferred:
@@ -228,9 +296,7 @@ def _size_fn(target: Any, _: Any) -> Any:
         return target._guarded(target._count())
     if isinstance(target, _Deferred) and target.kind == "filter":
         relation, body = target.relation, target.body
-        return relation._guarded(
-            case((relation._errors(body), null()), else_=relation._count(body))
-        )
+        return relation._guarded(relation._tally(body))
     if isinstance(target, _Deferred):
         raise UnsupportedPlanError(f"size over {target!r} is not translated")
     require_lowerable("size", target)
@@ -253,16 +319,16 @@ def _has_intersection_fn(left: Any, right: Any) -> Any:
         )
     if isinstance(mapped, Relation):
         if not values:
-            return mapped._guarded(false())
+            return mapped._decided(false())
         member = _members(mapped, "hasIntersection")
-        return mapped._guarded(mapped._exists(OPERATOR_FNS["in"](member, values)))
+        return mapped._decided(mapped._exists(OPERATOR_FNS["in"](member, values)))
     if isinstance(mapped, _Deferred) and mapped.kind == "map":
         relation, projected = mapped.relation, mapped.body
         if not values:
-            return relation._guarded(
+            return relation._decided(
                 case((relation._errors(projected), null()), else_=false())
             )
-        return relation._guarded(
+        return relation._decided(
             case(
                 (relation._errors(projected), null()),
                 (relation._exists(OPERATOR_FNS["in"](projected, values)), true()),
@@ -272,6 +338,30 @@ def _has_intersection_fn(left: Any, right: Any) -> Any:
     raise UnsupportedPlanError(
         "hasIntersection is translated only over a Relation or its map() projection"
     )
+
+
+def _is_subset_fn(collection: Any, values: Any) -> Any:
+    """``collection.isSubset([...])``: no element lies outside the literal list.
+
+    A relation's NULL member is a null element, which only a null literal holds. A
+    ``map()`` projection that is NULL is an error, which denies the whole list.
+    """
+    if not isinstance(values, list):
+        raise UnsupportedPlanError("isSubset is translated only against a literal list")
+    if isinstance(collection, Relation):
+        relation, element = collection, _members(collection, "isSubset")
+    elif isinstance(collection, _Deferred) and collection.kind == "map":
+        relation, element = collection.relation, collection.body
+    else:
+        raise UnsupportedPlanError(
+            "isSubset is translated only over a Relation or its map() projection"
+        )
+    inside = OPERATOR_FNS["in"](element, values)
+    outside = not_(inside) if None in values else or_(is_null(element), not_(inside))
+    subset = not_(relation._exists(outside))
+    if relation is not collection:
+        subset = case((relation._errors(element), null()), else_=subset)
+    return relation._decided(subset)
 
 
 def _relation_membership(relation: Relation, value: Any) -> Any:
@@ -288,7 +378,7 @@ def _relation_membership(relation: Relation, value: Any) -> Any:
         predicate = or_(left == right, and_(is_null(member), is_null(value)))
     else:
         predicate = OPERATOR_FNS["in"](member, [value])
-    return relation._guarded(relation._exists(predicate))
+    return relation._decided(relation._exists(predicate))
 
 
 def _deferred_membership(needle: Any, deferred: _Deferred) -> Any:
@@ -299,11 +389,13 @@ def _deferred_membership(needle: Any, deferred: _Deferred) -> Any:
     if deferred.kind == "map":
         return _has_intersection_fn(deferred, [needle])
     relation, body = deferred.relation, deferred.body
-    member = _members(relation, "in")
-    return relation._guarded(
+    found = OPERATOR_FNS["in"](_members(relation, "in"), [needle])
+    if holds_macro(body) and not never_null(body):
+        return relation._decided(relation._tally(body, found) > 0)
+    return relation._decided(
         case(
             (relation._errors(body), null()),
-            (relation._exists(body, OPERATOR_FNS["in"](member, [needle])), true()),
+            (relation._exists(body, found), true()),
             else_=false(),
         )
     )
@@ -323,7 +415,7 @@ def relation_overrides() -> dict[str, Callable[[Any, Any], Any]]:
     """The ``operator_override_fns`` that translate macros over a ``Relation``.
 
     ``exists``, ``all``, ``exists_one``, ``size``, ``in``, ``hasIntersection``,
-    ``size(filter(...))``, ``x in filter(...)``, ``x in map(...)`` and
+    ``isSubset``, ``size(filter(...))``, ``x in filter(...)``, ``x in map(...)`` and
     ``hasIntersection(map(...), [...])`` are three-valued: a body that is SQL NULL
     is a CEL error, which ``exists`` absorbs only beside a true element and ``all``
     only beside a false one. Every answer goes through ``require_hops``. ``in``,
@@ -335,12 +427,13 @@ def relation_overrides() -> dict[str, Callable[[Any, Any], Any]]:
     """
     return {
         "lambda": lambda body, _variable: body,
-        "exists": _exists_fn,
-        "all": _all_fn,
+        "exists": _quantifier("exists", True),
+        "all": _quantifier("all", False),
         "exists_one": _exists_one_fn,
         "filter": _filter_fn,
         "map": _map_fn,
         "size": _size_fn,
         "hasIntersection": _has_intersection_fn,
+        "isSubset": _is_subset_fn,
         "in": _in_fn,
     }

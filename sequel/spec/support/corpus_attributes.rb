@@ -72,16 +72,18 @@ module CorpusAttributes
     "request.resource.attr.stepParent.aNumber" => omitted("step_parent.a_number"),
     "request.resource.attr.stepParent.aOptionalString" => omitted("step_parent.a_optional_string"),
 
+    # Each list's rows carry their position, which `order_field` names, so `tags[0]`,
+    # `tagNames == [...]` and the two-variable macros have an element order.
     "request.resource.attr.tags" => association(
-      :tags, fields: {"id" => field("tag_id"), "name" => field("name")}
+      :tags, order_field: "position", fields: {"id" => omitted("tag_id"), "name" => omitted("name")}
     ),
     # tags[].name as a list. A NULL name stays in the list as a null element.
-    "request.resource.attr.tagNames" => association(:tags, member_field: "name"),
+    "request.resource.attr.tagNames" => association(:tags, member_field: "name", order_field: "position"),
 
-    # An association has no order, so the translator refuses indexing these lists at `index`.
-    # Mapped anyway so the refusal names that reason and not a missing mapping.
-    "request.resource.attr.aNumberList" => association(:number_list_elements, member_field: "value"),
-    "request.resource.attr.aBoolList" => association(:bool_list_elements, member_field: "value"),
+    "request.resource.attr.aNumberList" =>
+      association(:number_list_elements, member_field: "value", order_field: "position"),
+    "request.resource.attr.aBoolList" =>
+      association(:bool_list_elements, member_field: "value", order_field: "position"),
 
     "request.resource.attr.categories" => association(:categories, fields: {
       "name" => field("name"),

@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Linq.Expressions;
@@ -19,7 +19,45 @@ internal sealed record BoolTerm(Expression True, Expression False) : Term
 {
     public static readonly BoolTerm Error = new(Ex.False, Ex.False);
 
-    public BoolTerm Negate() => new(False, True);
+    private readonly Expression? _decided;
+
+    private BoolTerm(Expression @true, Expression @false, Expression? decided) : this(@true, @false) => _decided = decided;
+
+    /// <summary>
+    /// A two-valued predicate selecting the rows where the boolean is no error: those of <see cref="True"/>
+    /// and <see cref="False"/> together. A term that knows a smaller predicate for them states it, so a
+    /// reader that asks only whether the boolean is decided does not embed both polarities.
+    /// </summary>
+    public Expression Decided
+    {
+        get => _decided ?? Ex.Or(True, False);
+        init => _decided = value;
+    }
+
+    /// <summary>Whether <see cref="Decided"/> is a predicate of its own rather than both polarities together.</summary>
+    public bool StatesDecided => _decided is not null;
+
+    public BoolTerm Negate() => new(False, True, _decided);
+
+    /// <summary>True where any term is, false where every term is.</summary>
+    public static BoolTerm AnyOf(IEnumerable<BoolTerm> terms)
+    {
+        var list = terms.ToList();
+        var any = new BoolTerm(Ex.Or([.. list.Select(t => t.True)]), Ex.And([.. list.Select(t => t.False)]));
+        if (list.All(t => t._decided is null)) return any;
+        // Decided where some term is true, and otherwise only where every term is decided. A lone term
+        // that can be an error is true only where it is decided, so its True adds nothing.
+        var open = list.Where(t => !Ex.IsTrue(t.Decided)).ToList();
+        var trues = open is [{ _decided: not null } only] ? list.Where(t => !ReferenceEquals(t, only)) : list;
+        return any with { Decided = Ex.Or([.. trues.Select(t => t.True), Ex.And([.. open.Select(t => t._decided ?? t.False)])]) };
+    }
+
+    /// <summary>True where every term is, false where any term is.</summary>
+    public static BoolTerm AllOf(IEnumerable<BoolTerm> terms) => AnyOf(terms.Select(t => t.Negate())).Negate();
+
+    /// <summary>The same boolean, an error wherever <paramref name="defined"/> does not hold.</summary>
+    public BoolTerm When(Expression defined) =>
+        new(Ex.And(defined, True), Ex.And(defined, False), _decided is null ? null : Ex.And(defined, _decided));
 }
 
 /// <summary>A plan constant: string, double, bool, <see cref="CelNull"/>, list, map, timestamp or duration.</summary>
@@ -70,6 +108,9 @@ internal sealed record ShiftedTimestampTerm(ScalarTerm Timestamp, System.Numeric
 /// <summary><c>timeSince()</c> of a timestamp read from the store: the clock minus the column.</summary>
 internal sealed record SinceTerm(ScalarTerm Timestamp) : Term;
 
+/// <summary><c>getFullYear()</c> of a timestamp read from the store, compared only against number literals.</summary>
+internal sealed record YearTerm(ScalarTerm Timestamp) : Term;
+
 /// <summary>A list literal whose items each remain only where <c>Keep</c> holds: a filter, except or intersect over a literal.</summary>
 internal sealed record GuardedList(IReadOnlyList<(Expression Keep, Term Item)> Items, Expression Defined) : Term;
 
@@ -87,7 +128,7 @@ internal sealed record TermList(IReadOnlyList<Term> Items) : Term
     public static Expression DefinedOf(Term t) => t switch
     {
         ScalarTerm s => s.Defined,
-        BoolTerm b => Ex.Or(b.True, b.False),
+        BoolTerm b => b.Decided,
         ErrorTerm => Ex.False,
         ListTerm l => l.Defined,
         TermList l => l.Defined,
@@ -98,11 +139,10 @@ internal sealed record TermList(IReadOnlyList<Term> Items) : Term
         NumberTextTerm n => n.Number.Defined,
         ShiftedTimestampTerm s => s.Timestamp.Defined,
         SinceTerm s => s.Timestamp.Defined,
+        YearTerm y => y.Timestamp.Defined,
         HierarchyTerm h => DefinedOf(h.Path),
         _ => Ex.True,
     };
-
-    public BoolTerm Guard(BoolTerm b) => new(Ex.And(Defined, b.True), Ex.And(Defined, b.False));
 }
 
 /// <summary>Expression-tree helpers that fold constants, so a translated plan stays as small as the plan.</summary>
@@ -242,6 +282,9 @@ internal static class Ex
 
     public static Expression Unwrap(Expression e) =>
         e is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } u ? Unwrap(u.Operand) : e;
+
+    /// <summary>A column type the application sends <c>check()</c> as text: a Guid or a DateOnly.</summary>
+    public static bool ReadAsText(Type type) => (System.Nullable.GetUnderlyingType(type) ?? type) is var t && (t == typeof(Guid) || t == typeof(DateOnly));
 
     /// <summary>Normalises a column to the nullable type its kind compares in.</summary>
     public static Expression Normalise(Expression value, ScalarKind kind)

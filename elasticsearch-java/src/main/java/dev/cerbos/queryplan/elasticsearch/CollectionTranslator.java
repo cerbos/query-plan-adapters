@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -101,26 +101,9 @@ final class CollectionTranslator {
             throw unsupported(operator + " over a computed collection cannot be lowered to a nested query");
         }
 
-        String cerbosAttr = listOperand.getVariable();
-        String esField = scope.field(cerbosAttr);
-
+        String esField = scope.field(listOperand.getVariable());
         if (!options.nestedPaths().contains(esField)) {
-            if (options.collectionFields().contains(esField)) {
-                Map<String, Object> predicate = flatScalarExists(
-                        operator, lambdaOperand, esField, polarity);
-                if (predicate != null) return predicate;
-                throw unsupported("Collection macros over flat scalar arrays cannot preserve per-element predicates without a nested mapping");
-            }
-            if (isObjectPath(esField)) {
-                // CEL ranges a macro over a map's keys. The field is an object whose sub-fields
-                // the field map names, and a query matches values, never the key set of an
-                // object, so no query answers the macro.
-                throw unsupported(operator + " over the object field '" + esField
-                        + "' ranges over its keys, as CEL iterates a map, and a Query DSL query"
-                        + " cannot enumerate the keys an object holds");
-            }
-            throw unmapped("Field '" + esField + "' is not declared in nestedPaths. "
-                    + "Collection operators require nested mappings.");
+            return unnestedMacro(operator, lambdaOperand, esField, polarity);
         }
 
         if (lambdaOperand.getNodeCase() != Operand.NodeCase.EXPRESSION) {
@@ -134,57 +117,130 @@ final class CollectionTranslator {
         }
         Lambda lambda = Lambda.of(lambdaExpr, "lambda requires exactly 2 operands");
 
-        if (whenTrue && "all".equals(operator)) {
-            throw unsupported(
-                    "all cannot distinguish a missing collection from an empty collection in Elasticsearch");
-        }
-        if (!whenTrue && "exists".equals(operator)) {
-            throw unsupported(
-                    "Negated exists cannot distinguish a missing collection from an empty collection in Elasticsearch");
-        }
-
-        // Only positive exists and negated all reach here. Either way a document matches when
-        // one nested element satisfies the body under this polarity.
         Scope element = Scope.Lambda.within(scope, esField, lambda.variable());
-        return Queries.nestedQuery(esField, walker.operand(lambda.body(), element, polarity));
+        if (whenTrue != "all".equals(operator)) {
+            // Positive exists and negated all: one element satisfies the body under this polarity.
+            return Queries.nestedQuery(esField, walker.operand(lambda.body(), element, polarity));
+        }
+        if (!options.presentCollections().contains(esField)) {
+            throw unsupported((whenTrue ? "all" : "Negated exists")
+                    + " cannot distinguish a missing collection from an empty collection in Elasticsearch");
+        }
+        // Positive all and negated exists: every element satisfies the body under this polarity,
+        // so no element fails to, which an empty list meets.
+        return Queries.notQuery(Queries.nestedQuery(
+                esField, Queries.notQuery(walker.operand(lambda.body(), element, polarity))));
     }
 
-    /** Positive predicates of one element against a literal that a flat array answers as a whole. */
+    /** A macro over a field that is not a nested path: a flat array translates, in a few forms. */
+    private Map<String, Object> unnestedMacro(
+            String operator, Operand lambdaOperand, String esField, Polarity polarity) {
+        if (options.collectionFields().contains(esField)) {
+            Map<String, Object> predicate = flatScalarMacro(operator, lambdaOperand, esField, polarity);
+            if (predicate != null) return predicate;
+            throw unsupported("Collection macros over flat scalar arrays cannot preserve per-element predicates without a nested mapping");
+        }
+        if (isObjectPath(esField)) {
+            // CEL ranges a macro over a map's keys. The field is an object whose sub-fields
+            // the field map names, and a query matches values, never the key set of an
+            // object, so no query answers the macro.
+            throw unsupported(operator + " over the object field '" + esField
+                    + "' ranges over its keys, as CEL iterates a map, and a Query DSL query"
+                    + " cannot enumerate the keys an object holds");
+        }
+        throw unmapped("Field '" + esField + "' is not declared in nestedPaths. "
+                + "Collection operators require nested mappings.");
+    }
+
+    /** Predicates of one element against a literal that a flat array answers as a whole. */
     private static final Set<String> FLAT_ELEMENT_OPERATORS = Set.of(
             "eq", "in", "lt", "le", "gt", "ge", "contains", "startsWith", "endsWith", "matches");
 
     /**
-     * {@code exists(x, x op v)} over a flat array: a query on the array field matches a document
-     * holding one element that satisfies it, which is what {@code exists} asks. Only a positive
-     * predicate of the element against a literal is exact: {@code exists(x, x != v)} needs an
-     * element the term does not match, which a {@code must_not} over the whole array cannot find
-     * in an array that also holds {@code v}. A null element, which Elasticsearch does not index,
-     * errors in CEL only where no other element holds, and that denies too. Returns {@code null}
-     * for any other shape.
+     * A macro over a flat array whose body compares the element with a literal. A query on the
+     * array field matches a document holding one element that satisfies it, so it answers the
+     * two forms one element decides: {@code exists(x, p)}, and a negated {@code all(x, !p)}. A
+     * null element, which Elasticsearch does not index, errors in CEL only where no other element
+     * decides, and that denies too. The two forms every element decides, a negated
+     * {@code exists(x, p)} and {@code all(x, !p)}, are the query's negation: exact only where
+     * the collection is declared present and {@code p} is an equality, which a null element
+     * fails without an error. The other forms need an element the query does not match, which a
+     * {@code must_not} over the whole array cannot find. Returns {@code null} for those.
      */
-    private Map<String, Object> flatScalarExists(
+    private Map<String, Object> flatScalarMacro(
             String operator, Operand lambdaOperand, String field, Polarity polarity) {
-        if (!"exists".equals(operator) || !polarity.holds()
-                || lambdaOperand.getNodeCase() != Operand.NodeCase.EXPRESSION) return null;
-        Expression lambda = lambdaOperand.getExpression();
-        if (!"lambda".equals(lambda.getOperator()) || lambda.getOperandsCount() != 2
-                || lambda.getOperands(1).getNodeCase() != Operand.NodeCase.VARIABLE
-                || lambda.getOperands(0).getNodeCase() != Operand.NodeCase.EXPRESSION) return null;
-        Expression body = lambda.getOperands(0).getExpression();
-        if (!FLAT_ELEMENT_OPERATORS.contains(body.getOperator()) || body.getOperandsCount() != 2) return null;
-        String variable = lambda.getOperands(1).getVariable();
-        Operand left = body.getOperands(0);
-        Operand right = body.getOperands(1);
-        boolean variableFirst = left.getNodeCase() == Operand.NodeCase.VARIABLE
-                && left.getVariable().equals(variable)
-                && right.getNodeCase() == Operand.NodeCase.VALUE;
-        boolean valueFirst = right.getNodeCase() == Operand.NodeCase.VARIABLE
-                && right.getVariable().equals(variable)
-                && left.getNodeCase() == Operand.NodeCase.VALUE;
-        if (!variableFirst && !valueFirst) return null;
-        if (valueFirst && "in".equals(body.getOperator())) return null;
-        return leaf.applyResolvedLeaf(body.getOperator(), body.getOperandsList(),
-                new Scope.Root(Map.of(variable, field)), Polarity.TRUE);
+        ElementPredicate predicate = ElementPredicate.of(lambdaOperand);
+        if (predicate == null || predicate.negated() != "all".equals(operator)) {
+            return null;
+        }
+        String comparison = predicate.comparison();
+        boolean oneElementDecides = "exists".equals(operator) == polarity.holds();
+        boolean equality = "eq".equals(comparison) || "in".equals(comparison);
+        if (!oneElementDecides && !(equality && options.presentCollections().contains(field)
+                && !options.operatorOverrides().containsKey(comparison))) {
+            return null;
+        }
+        Map<String, Object> someElement = leaf.applyResolvedLeaf(
+                comparison, predicate.operands(), new Scope.Root(Map.of(predicate.variable(), field)), Polarity.TRUE);
+        return oneElementDecides ? someElement : Queries.notQuery(someElement);
+    }
+
+    /**
+     * A lambda body comparing the element with a non-null literal, as the comparison and whether
+     * the body negates it: {@code x != v} is a negated {@code eq}.
+     */
+    private record ElementPredicate(String variable, String comparison, boolean negated, List<Operand> operands) {
+
+        /** The predicate a single-variable lambda holds, or {@code null} for any other body. */
+        static ElementPredicate of(Operand lambda) {
+            if (!isLambda(lambda) || lambda.getExpression().getOperandsCount() != 2
+                    || lambda.getExpression().getOperands(1).getNodeCase() != Operand.NodeCase.VARIABLE) {
+                return null;
+            }
+            String variable = lambda.getExpression().getOperands(1).getVariable();
+            Operand body = lambda.getExpression().getOperands(0);
+            boolean negated = isExpression(body, "not") && body.getExpression().getOperandsCount() == 1;
+            if (negated) {
+                body = body.getExpression().getOperands(0);
+            }
+            if (body.getNodeCase() != Operand.NodeCase.EXPRESSION || body.getExpression().getOperandsCount() != 2) {
+                return null;
+            }
+            String operator = body.getExpression().getOperator();
+            boolean unequal = "ne".equals(operator);
+            ElementPredicate predicate = new ElementPredicate(
+                    variable, unequal ? "eq" : operator, negated != unequal, body.getExpression().getOperandsList());
+            return predicate.comparesElementWithLiteral() ? predicate : null;
+        }
+
+        private boolean comparesElementWithLiteral() {
+            int element = isVariable(operands.get(0), variable) ? 0 : 1;
+            Operand literal = operands.get(1 - element);
+            return FLAT_ELEMENT_OPERATORS.contains(comparison)
+                    && isVariable(operands.get(element), variable)
+                    && literal.getNodeCase() == Operand.NodeCase.VALUE && !carriesNull(literal.getValue())
+                    && !(element == 1 && "in".equals(comparison));
+        }
+    }
+
+    private static boolean isLambda(Operand operand) {
+        return isExpression(operand, "lambda");
+    }
+
+    private static boolean isExpression(Operand operand, String operator) {
+        return operand.getNodeCase() == Operand.NodeCase.EXPRESSION
+                && operator.equals(operand.getExpression().getOperator());
+    }
+
+    private static boolean isVariable(Operand operand, String variable) {
+        return operand.getNodeCase() == Operand.NodeCase.VARIABLE && operand.getVariable().equals(variable);
+    }
+
+    /** A null, or a list holding one: a flat array can hold a null element, and no query finds it. */
+    private static boolean carriesNull(Value value) {
+        return value.getKindCase() == Value.KindCase.NULL_VALUE
+                || (value.getKindCase() == Value.KindCase.LIST_VALUE && value.getListValue().getValuesList()
+                        .stream().anyMatch(v -> v.getKindCase() == Value.KindCase.NULL_VALUE));
     }
 
     /**
@@ -217,6 +273,10 @@ final class CollectionTranslator {
             throw unsupported("exists_one over a literal list folds only when its body compares the"
                     + " element with one document field for equality: any other body is decided"
                     + " per element, which the Query DSL cannot count");
+        }
+        if (options.explicitNullAttributes().contains(field.getVariable())) {
+            // A null attribute equals a null element, which the fold below drops.
+            throw Refusals.unsafeExplicitNullComparison();
         }
         Map<Object, Integer> occurrences = new LinkedHashMap<>();
         for (Value element : listOperand.getValue().getListValue().getValuesList()) {
@@ -475,10 +535,6 @@ final class CollectionTranslator {
      * document whose collection is missing, which CEL errors on.
      */
     Map<String, Object> translateHasIntersection(List<Operand> operands, Polarity polarity) {
-        if (!polarity.holds()) {
-            throw unsupported(
-                    "Negated hasIntersection cannot distinguish a missing collection from an empty collection in Elasticsearch");
-        }
         if (operands.size() != 2) {
             throw malformed("hasIntersection requires exactly 2 operands");
         }
@@ -488,13 +544,30 @@ final class CollectionTranslator {
 
         // hasIntersection is symmetric, so the map() projection may be on either side.
         if (isMapProjection(first)) {
-            return handleMapHasIntersection(first.getExpression(), second);
+            return handleMapHasIntersection(first.getExpression(), second, polarity);
         }
         if (isMapProjection(second)) {
-            return handleMapHasIntersection(second.getExpression(), first);
+            return handleMapHasIntersection(second.getExpression(), first, polarity);
         }
+        if (!polarity.holds()) {
+            requirePresent("Negated hasIntersection", operands.stream()
+                    .filter(operand -> operand.getNodeCase() == Operand.NodeCase.VARIABLE)
+                    .map(operand -> root.field(operand.getVariable())).findFirst().orElse(null));
+        }
+        Map<String, Object> intersects = leaf.applyResolvedLeaf("hasIntersection", operands, root, Polarity.TRUE);
+        return polarity.holds() ? intersects : Queries.notQuery(intersects);
+    }
 
-        return leaf.applyResolvedLeaf("hasIntersection", operands, root, Polarity.TRUE);
+    /**
+     * Refuses the negation of a collection predicate unless the collection is declared present:
+     * a {@code bool.must_not} matches a document whose collection is missing, which CEL errors on.
+     */
+    private void requirePresent(String shape, String field) {
+        if (!options.presentCollections().contains(field)
+                || options.operatorOverrides().containsKey("hasIntersection")) {
+            throw unsupported(shape
+                    + " cannot distinguish a missing collection from an empty collection in Elasticsearch");
+        }
     }
 
     /** {@code "x" in c.map(t, t.f)}: a literal needle tested against a {@code map()} projection. */
@@ -513,10 +586,6 @@ final class CollectionTranslator {
      * projected field. The negated form is refused for the same missing-versus-empty reason.
      */
     Map<String, Object> translateMapProjectionMembership(List<Operand> operands, Polarity polarity) {
-        if (!polarity.holds()) {
-            throw unsupported("Negated membership in a map() projection cannot distinguish a missing"
-                    + " collection from an empty collection in Elasticsearch");
-        }
         Expression map = operands.get(1).getExpression();
         String esField = root.field(map.getOperands(0).getVariable());
         Operand lambda = map.getOperands(1);
@@ -535,7 +604,7 @@ final class CollectionTranslator {
         Value needle = Value.newBuilder().setListValue(
                 ListValue.newBuilder().addValues(operands.get(0).getValue())).build();
         return handleMapHasIntersection(
-                operands.get(1).getExpression(), Operand.newBuilder().setValue(needle).build());
+                operands.get(1).getExpression(), Operand.newBuilder().setValue(needle).build(), polarity);
     }
 
     /** Whether the field map names a sub-field of {@code esField}, so it is an object in the index. */
@@ -549,8 +618,12 @@ final class CollectionTranslator {
                 && "map".equals(operand.getExpression().getOperator());
     }
 
+    /**
+     * {@code hasIntersection(c.map(t, t.f), [...])} over a nested path. {@code map()} errors when
+     * an element lacks the projected field, so under either polarity no element may lack it.
+     */
     private Map<String, Object> handleMapHasIntersection(
-            Expression mapExpr, Operand valuesOperand) {
+            Expression mapExpr, Operand valuesOperand, Polarity polarity) {
         List<Operand> mapOperands = mapExpr.getOperandsList();
         if (mapOperands.size() != 2) {
             throw malformed("map requires exactly 2 operands");
@@ -592,13 +665,17 @@ final class CollectionTranslator {
         LeafTranslator.rejectNonScalarElements("hasIntersection", valueList);
         // The default `terms` query is used here, not an override, so always filter by type.
         List<?> members = leaf.typedIntersection(nestedField, valueList, List.of());
-        if (members.isEmpty()) {
-            return Queries.matchNone();
+        if (!polarity.holds()) {
+            requirePresent("Negated hasIntersection or membership over a map() projection", esField);
         }
-
+        Map<String, Object> everyProjection =
+                Queries.notQuery(Queries.nestedQuery(esField, Queries.notExists(nestedField)));
+        if (members.isEmpty()) {
+            return polarity.holds() ? Queries.matchNone() : everyProjection;
+        }
         Map<String, Object> matchingValue =
                 Queries.nestedQuery(esField, Queries.terms(nestedField, members));
-        Map<String, Object> missingProjection = Queries.nestedQuery(esField, Queries.notExists(nestedField));
-        return Queries.boolMust(List.of(matchingValue, Queries.notQuery(missingProjection)));
+        return Queries.boolMust(List.of(
+                polarity.holds() ? matchingValue : Queries.notQuery(matchingValue), everyProjection));
     }
 }

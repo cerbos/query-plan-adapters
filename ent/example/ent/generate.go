@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 // Package ent is the generated client for the demo domain's one entity.

@@ -1,4 +1,10 @@
-import type { Value } from "@cerbos/core";
+import type {
+  PlanExpression,
+  PlanExpressionOperand,
+  PlanExpressionValue,
+  PlanExpressionVariable,
+  Value,
+} from "@cerbos/core";
 
 export const isString = <T>(value: T): value is T & string => typeof value === "string";
 
@@ -35,3 +41,20 @@ export const triple = <T>([a, b, c]: readonly T[]): [T, T, T] => [
   b ?? missingOperand(),
   c ?? missingOperand(),
 ];
+
+// Operands are classified by shape, never with `instanceof`. `instanceof` is nominal, so it
+// answers "was this built by MY copy of @cerbos/core?" rather than "what kind of operand is
+// this?" — and a consumer whose Cerbos client resolves a different copy of core than this
+// adapter does is an ordinary npm outcome, not a misconfiguration. No dependency declaration
+// prevents it: npm resolves a peer to the highest version satisfying it, not the one that
+// dedupes with the rest of the tree, so every range leaves some consumer with two copies
+// (cerbos/query-plan-adapters#419). The three operand types have disjoint shapes, so matching
+// on them is exact and survives however many copies exist. Same trio as every other adapter.
+export const isExpression = (e: PlanExpressionOperand): e is PlanExpression =>
+  "operator" in e;
+
+export const isValue = (e: PlanExpressionOperand): e is PlanExpressionValue =>
+  "value" in e;
+
+export const isVariable = (e: PlanExpressionOperand): e is PlanExpressionVariable =>
+  "name" in e;

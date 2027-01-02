@@ -2,7 +2,7 @@ import type { PlanExpressionOperand } from "@cerbos/core";
 
 import { UnsupportedQueryPlanError } from "./errors";
 import type { Mapper } from "./index";
-import { lambdaComponents, operatorFor } from "./evaluate";
+import { expressionOf, lambdaComponents, operatorOf } from "./evaluate";
 import {
   isExpression,
   isMappedReference,
@@ -20,22 +20,12 @@ import {
  * offending node is the one reported.
  */
 export const validateStructure = (
-  expression: PlanExpressionOperand,
+  operand: PlanExpressionOperand,
   parentOperator?: string,
 ): void => {
-  if (isValue(expression) || isVariable(expression)) return;
-
-  if (!isExpression(expression)) {
-    throw new UnsupportedQueryPlanError("Invalid Cerbos expression structure");
-  }
-
-  const operator = operatorFor(expression.operator);
-
-  if (!operator) {
-    throw new UnsupportedQueryPlanError(
-      `Unsupported operator: ${expression.operator}`,
-    );
-  }
+  if (isValue(operand) || isVariable(operand)) return;
+  const expression = expressionOf(operand);
+  const operator = operatorOf(expression.operator);
 
   if (expression.operator === "set-field" && parentOperator !== "struct") {
     throw new UnsupportedQueryPlanError(

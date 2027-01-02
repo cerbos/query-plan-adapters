@@ -48,7 +48,7 @@ const PERL_CLASSES = new Set(["d", "D", "w", "W"]);
 const SPACE_MEMBERS = "\\t\\n\\f\\r ";
 
 type Node =
-  | { kind: "atom"; out: string; caseless: boolean }
+  | { kind: "atom"; out: string }
   | { kind: "anchor"; out: string }
   | { kind: "group"; alternatives: Node[][]; capturing: boolean }
   | { kind: "repeat"; sub: Node; out: string; min: number; max: number; counted: boolean };
@@ -119,12 +119,6 @@ class Parser {
 
         if (last.kind === "repeat") {
           throw new InvalidRe2Pattern("invalid nested repetition operator");
-        }
-
-        if (last.kind === "anchor") {
-          throw new UnsupportedQueryPlanError(
-            "matches pattern is outside the supported common RE2/PCRE2 subset: a quantified anchor",
-          );
         }
 
         nodes[nodes.length - 1] = { kind: "repeat", sub: last, ...repeat };
@@ -238,7 +232,7 @@ class Parser {
       case "[":
         return this.parseClass();
       case ".":
-        return { kind: "atom", out: ".", caseless: true };
+        return { kind: "atom", out: "." };
       case "^":
         return { kind: "anchor", out: "^" };
       case "$":
@@ -265,7 +259,7 @@ class Parser {
 
     this.assertFoldable(c);
 
-    return { kind: "atom", out: isWordChar(c) || c.charCodeAt(0) > 0x7f ? c : `\\${c}`, caseless: true };
+    return { kind: "atom", out: isWordChar(c) || c.charCodeAt(0) > 0x7f ? c : `\\${c}` };
   }
 
   /** Under `(?i)` only ASCII is folded alike: PCRE2's folding of other letters is not proven. */
@@ -327,6 +321,28 @@ class Parser {
       throw new InvalidRe2Pattern("invalid escape sequence: backreference");
     }
 
+    const shorthand = this.shorthandEscape(c, inClass);
+
+    if (shorthand !== undefined) return shorthand;
+
+    const control = lookup(CONTROL_ESCAPES, c);
+
+    if (control !== undefined) {
+      return { kind: "atom", out: control };
+    }
+
+    if (c.charCodeAt(0) < 0x80 && !isWordChar(c)) {
+      return { kind: "atom", out: `\\${c}` };
+    }
+
+    throw new UnsupportedQueryPlanError(
+      `matches supports only literal escapes and \\d \\D \\w \\W \\b \\B in the common RE2/PCRE2 subset` +
+        (inClass ? " (inside a bracket class)" : ""),
+    );
+  }
+
+  /** A word boundary or a Perl class, spelled as RE2 reads it; undefined for any other escape. */
+  private shorthandEscape(c: string, inClass: boolean): Node | undefined {
     // RE2 folds \w under (?i) to hold LONG S and KELVIN SIGN, and \W is its complement;
     // PCRE2's \w and \W stay ASCII without UCP.
     if (this.caseInsensitive && (c === "w" || c === "W")) {
@@ -336,36 +352,28 @@ class Parser {
         );
       }
 
-      return { kind: "atom", out: c === "w" ? "[\\w\u017F\u212A]" : "[^\\w\u017F\u212A]", caseless: false };
+      return { kind: "atom", out: c === "w" ? "[\\w\u017F\u212A]" : "[^\\w\u017F\u212A]" };
+    }
+
+    // Both engines read a word boundary over ASCII word characters; in a class \b is a backspace.
+    if ((c === "b" || c === "B") && !inClass) {
+      return { kind: "anchor", out: `\\${c}` };
     }
 
     if (PERL_CLASSES.has(c)) {
-      return { kind: "atom", out: `\\${c}`, caseless: false };
+      return { kind: "atom", out: `\\${c}` };
     }
 
     // RE2's `\s` holds no vertical tab, PCRE2's does: spelled as RE2's set.
     if (c === "s") {
-      return { kind: "atom", out: inClass ? SPACE_MEMBERS : `[${SPACE_MEMBERS}]`, caseless: false };
+      return { kind: "atom", out: inClass ? SPACE_MEMBERS : `[${SPACE_MEMBERS}]` };
     }
 
     if (c === "S" && !inClass) {
-      return { kind: "atom", out: `[^${SPACE_MEMBERS}]`, caseless: false };
+      return { kind: "atom", out: `[^${SPACE_MEMBERS}]` };
     }
 
-    const control = lookup(CONTROL_ESCAPES, c);
-
-    if (control !== undefined) {
-      return { kind: "atom", out: control, caseless: false };
-    }
-
-    if (c.charCodeAt(0) < 0x80 && !isWordChar(c)) {
-      return { kind: "atom", out: `\\${c}`, caseless: false };
-    }
-
-    throw new UnsupportedQueryPlanError(
-      `matches supports only literal escapes and \\d \\D \\w \\W in the common RE2/PCRE2 subset` +
-        (inClass ? " (inside a bracket class)" : ""),
-    );
+    return undefined;
   }
 
   /**
@@ -395,7 +403,7 @@ class Parser {
       if (c === "]" && !first) {
         this.pos += 1;
 
-        return { kind: "atom", out: `${out}]`, caseless: true };
+        return { kind: "atom", out: `${out}]` };
       }
 
       first = false;
@@ -550,6 +558,9 @@ const emitNode = (node: Node): string => {
     case "group":
       return `(${node.capturing ? "" : "?:"}${emit(node.alternatives)})`;
     case "repeat":
+      // PCRE2 rejects a quantified assertion. Repeated, it asserts what one does; optional, nothing.
+      if (node.sub.kind === "anchor") return node.min === 0 ? "(?:)" : node.sub.out;
+
       return `${emitNode(node.sub)}${node.out}`;
   }
 };
@@ -559,8 +570,8 @@ const emitNode = (node: Node): string => {
  * literals and literal escapes, `.`, `^` and `$` (as `\z`, since PCRE2's `$` also matches before
  * a final newline), the ASCII classes `\d` `\D` `\w` `\W`, bracket classes with ranges and POSIX
  * names, groups, alternation, the `*` `+` `?` quantifiers and counted repetition as Go reads it,
- * and a leading `(?i)`. A pattern RE2 rejects is reported as `invalid`; anything else outside
- * the subset is refused.
+ * the word boundaries `\b` `\B`, and a leading `(?i)`, `(?s)` or both. A pattern RE2 rejects is
+ * reported as `invalid`; anything else outside the subset is refused.
  */
 export const lowerRe2PatternForMongo = (pattern: string): Re2Lowering => {
   // re2js, a port of RE2, decides validity: whatever it rejects, CEL rejects. The parser below
@@ -574,14 +585,16 @@ export const lowerRe2PatternForMongo = (pattern: string): Re2Lowering => {
     return { invalid: error.message };
   }
 
-  const caseInsensitive = pattern.startsWith("(?i)");
-  const body = caseInsensitive ? pattern.slice(4) : pattern;
+  // (?s) lets `.` match a newline in both engines.
+  const flags = /^\(\?[is]+\)/.exec(pattern)?.[0] ?? "";
+  const caseInsensitive = flags.includes("i");
+  const body = pattern.slice(flags.length);
 
   try {
     const alternatives = new Parser(body, caseInsensitive).parse();
     assertRepeatBudget(alternatives, MAX_REPEAT);
 
-    return { pattern: `${caseInsensitive ? "(?i)" : ""}${emit(alternatives)}` };
+    return { pattern: `${flags}${emit(alternatives)}` };
   } catch (error) {
     if (error instanceof InvalidRe2Pattern) {
       throw new UnsupportedQueryPlanError(

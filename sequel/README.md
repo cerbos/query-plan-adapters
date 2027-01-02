@@ -56,8 +56,8 @@ cases that return exactly the allowed rows, out of every golden case in the tier
 | Tier | Passed / total |
 | --- | --- |
 | core | 44 / 45 |
-| extended | 108 / 124 |
-| adversarial | 611 / 755 |
+| extended | 117 / 124 |
+| adversarial | 674 / 790 |
 
 Every other case is refused with a `Cerbos::Sequel::Error`, which the harness asserts.
 [`conformance-ledger.json`](conformance-ledger.json) gives the reason for each. None is a known
@@ -105,8 +105,18 @@ no element order. `in` over a list built with `+`, over a ternary's list arms, o
 or `map()` of an association tests each part. A map literal indexed by a string attribute is a
 `CASE` with no `ELSE`, so a missing key is UNKNOWN. A duration (`timeSince()`,
 `timestamp(x) + duration(...)`) moves onto the constant side, as `x < now - d`, with the
-translation's clock read once per plan. `upperAscii()` replaces each ASCII letter on its own,
-since SQL `UPPER` also folds `é`.
+translation's clock read once per plan. `upperAscii()` and `lowerAscii()` replace each ASCII
+letter on its own, since SQL `UPPER` and `LOWER` also fold `é`. `timestamp(x).getFullYear()` is
+the year of a datetime column that holds UTC.
+
+A `timestamp()` literal finer than a microsecond, which the planner folds `now()` into, is moved
+to the microsecond next to it on the side the comparison needs (`x < t` is `x < ceil(t)`,
+`x <= t` is `x <= floor(t)`), since no supported store keeps a finer instant; `==` with it is
+false for every stored value.
+
+`int()` over a string column casts only a string spelled as CEL reads one (an optional sign and
+ASCII digits, within int64), checked in SQL without the store's own lenient parse, and is
+UNKNOWN for every other string, where CEL raises.
 
 `matches()` is parsed by the adapter, never handed to the store (no store's regex dialect is
 RE2, CEL's engine), and lowered only when what it matches can be said with the exact string
@@ -130,17 +140,15 @@ The refusals fall into a few mechanisms:
 
 | Shape | Why the adapter raises an error |
 | --- | --- |
-| `timestamp(...)` against `now() - duration(...)`, also inside a macro's body | The planner folds `now()` into a literal with nanoseconds. Sequel puts a `Time` into SQL with microseconds at best, so the query would compare with a different instant from the one in the policy. |
 | A division whose denominator is a second column | IEEE-754 keeps the sign of a zero, and `2.0 / -0.0` is -Infinity while `2.0 / 0.0` is +Infinity. SQL cannot tell `-0.0` from `0.0`. A division of a value by itself stays safe, and so does a constant denominator. |
 | Arithmetic between two divisions that can give NaN or Infinity, or an Infinity beside a column | SQL has no NaN and no signed Infinity to carry, and a column's stored value might be the opposite Infinity. |
 | `int()` beside, or `%` over, an operand whose CEL type the plan does not settle (a ternary of whole constants) | The plan carries `2` and `2.0` as the same number, so whether CEL raises cannot be known. |
 | `matches()` with a pattern outside the lowered forms below (a negated class, `\b`, a flag other than a leading `(?i)`, more than 256 literals), or over anything but a string column | No store's regex dialect is RE2, so a pattern is never handed to the store. |
-| `list[i]` | An association has no order of its own, so a position into one has no translation. A caller with a deterministic ordering column can supply an operator override. |
-| A two-variable comprehension (`exists(i, v, ...)`) | It binds each element's position, or each map key. An association's rows have no position, and SQL cannot list a row's columns as keys. |
-| `int()`, `double()` or `timestamp()` over a text column; `int()` over a decimal column | CEL reads the WHOLE string or makes an error, but SQL reads the digits at the front. A decimal's attribute is the double nearest it, which can truncate to a different whole number. |
+| `list[i]`, a two-variable comprehension (`exists(i, v, ...)`) or a whole list compared with `==`, over an association mapped without `order_field`; a two-variable comprehension over a map | An association's rows have no order without an `ORDER BY` the plan does not carry, and SQL cannot list a row's columns as map keys. |
+| `double()` or `timestamp()` over a text column; `int()` over a decimal column | CEL reads the WHOLE string or makes an error, but SQL reads the digits at the front. A decimal's attribute is the double nearest it, which can truncate to a different whole number. |
+| `getFullYear()` with a time zone argument, over a zoned column (PostgreSQL `timestamp with time zone`, MySQL `TIMESTAMP`), or when `database_timezone` is not UTC | The year CEL reads is the instant's year in UTC, and the column's would follow the session's or the database's zone. |
 | `string()` over a ternary of whole constants, or a double compared with `"0"`/`"-0"` | The plan carries `1000000` and `1000000.0` as the same number, which CEL spells differently; SQL cannot tell `-0.0` from `0.0`. |
 | `has()` over a collection association, or over a chain through one | CEL always holds a list, empty or not, but nothing says the caller sends one for every row, so a presence test over it has no SQL form. |
-| A whole collection compared with `==` | A correlated subquery has no ordered list to compare element by element. |
 | A list difference compared as a whole or over an association of unknown member type, a map attribute's keys, a map literal holding a column | None has a scalar SQL form. |
 | Two raw temporal columns | CEL compares RFC-3339 spellings without `timestamp()`. |
 
@@ -284,6 +292,9 @@ suite runs on SQLite only.
 
 - Ruby 3.3 or a later version
 - Sequel 5.69 or a later 5.x (CI tests 5.69 and the newest release). 5.69 is the first release with the trilogy adapter, the MySQL driver the conformance harness runs on
+- On MySQL, 8.0.14 or a later version: a macro or int arithmetic nested in another reads its
+  value through a derived table that refers to the outer row (see "Nesting does not multiply the
+  SQL")
 - Cerbos after v0.40
 - The official [Cerbos Ruby SDK](https://github.com/cerbos/cerbos-sdk-ruby)
   (the [`cerbos`](https://rubygems.org/gems/cerbos) gem)
@@ -399,6 +410,15 @@ Cerbos::Sequel.association(
   values. Thus `"urgent" in R.attr.tags` compares with `tag.name`.
 - `fields` maps the member names in the bodies of the lambdas, and an entry can be another
   `association`. This is how the adapter resolves a chain with more than one hop.
+- `order_field` names the member column whose ascending order is the order of the elements,
+  with one value for each row of an owner: `Cerbos::Sequel.association(:tags, member_field:
+  "name", order_field: "position")`. With it `R.attr.tags[0]`, `R.attr.tags[0].name`,
+  `R.attr.tags == ["a", "b"]` and the two-variable macros (`tags.exists(i, t, ...)`) are
+  translated: the element at a position is a scalar subquery (`ORDER BY` the column,
+  `LIMIT 1 OFFSET` the position), and every operator over it is UNKNOWN where the position is
+  past the end, as CEL's out-of-range error denies the row. A negative or fractional position is
+  that error on every row. Without `order_field` those shapes are refused. Two rows of one owner
+  with the same order value have no defined order, so keep the column unique for each owner.
 
 Each subquery gets new table aliases. Thus a macro on an association inside another macro on
 the same association correlates to the outer row.
@@ -452,10 +472,39 @@ SQL has the same behaviour: a predicate does not select it, and the negation of 
 does not select it. The translation keeps UNKNOWN and does not change it into a boolean:
 
 - **A ternary becomes a `CASE` whose `ELSE` is `NULL`.** If the condition is UNKNOWN, the `CASE`
-  gives NULL, and the row stays out of the result under a `NOT` too.
+  gives NULL, and the row stays out of the result under a `NOT` too. It is written
+  `CASE (NOT c) WHEN FALSE THEN a WHEN TRUE THEN b ELSE NULL END`, which holds the condition once.
 - **A collection macro becomes a `CASE` expression and not only an `EXISTS` subquery**, with a
   guard for an element whose body made an error that matches what each CEL quantifier does with
   one.
+
+### Nesting does not multiply the SQL
+
+A macro asks more than one question of each element: whether its body is TRUE, and whether it is
+UNKNOWN. Each question is a subquery that holds the body, so a body that is itself a macro would
+double at every level. The SQL grows linearly with the nesting instead:
+
+- **A macro, `!`, `&&` or `||` directly inside a macro** is not embedded as its `CASE`. The outer
+  macro reads from it the one condition each subquery needs (is TRUE, is FALSE, is not TRUE, is
+  not FALSE), and each of those is built from one such condition of the level below.
+  `R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))`
+  has two subqueries over `labels`, at any depth.
+- **Any other body that holds a macro**, such as a ternary or a comparison over one, and every
+  such body of `exists_one` and of a counted `filter()`, is written once as a column of a derived
+  table, and aggregates read that column:
+  `(SELECT CASE WHEN count(CASE WHEN element THEN 1 END) > 0 THEN TRUE WHEN count(*) >
+  count(element) THEN NULL ELSE FALSE END FROM (SELECT <body> AS element FROM tags WHERE ...) AS
+  cerbos_elements_1)`.
+- **Int arithmetic over an operand that is itself guarded arithmetic, a cast or a count** reads
+  that operand as a column of a derived table too, because the overflow guard and the arithmetic
+  each need it.
+
+A derived table there refers to the row of the query around it, which MySQL accepts from 8.0.14.
+
+On MySQL a condition of one of those subqueries that itself holds a subquery is written as
+`CASE WHEN <condition> THEN TRUE ELSE FALSE END`. MySQL would otherwise turn the nested `EXISTS`
+into semi joins and materialise the product of every level's table, which took 77 s at six
+levels over an 18-row table; as a value it stays a subquery that stops at the first match.
 - **A negation is an explicit `NOT`.** The adapter builds its nodes with their constructors and
   never with Sequel's `~`, which rewrites `NOT (a = b)` into `a != b` and pushes `NOT` through De
   Morgan. Both rewrites are sound, but the explicit form keeps the SQL in the shape of the plan.

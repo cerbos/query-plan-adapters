@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 package queryplan
@@ -144,11 +144,14 @@ func (b *builder) isSubset(n *node, m Mapper, negated bool) (Expr, error) {
 		return nil, fmt.Errorf("'isSubset' requires exactly two operands")
 	}
 	sub, super := n.operands[0], n.operands[1]
+	if out, ok, err := b.setPredicate("all", sub, super, m, negated); err != nil || ok {
+		return out, err
+	}
 	rel, parent, ok := relationFor(m, sub)
 	if !ok || !super.isValue() {
 		return nil, errors.New(
-			"isSubset translates only a stored list against a literal list: SQL has no set " +
-				"containment between two stored collections or over a computed list",
+			"isSubset translates only a stored list (a relation, or its map() to one field) against " +
+				"a literal list, a list() of elements or another stored list",
 		)
 	}
 	list, ok := super.value.([]any)
@@ -158,12 +161,7 @@ func (b *builder) isSubset(n *node, m Mapper, negated bool) (Expr, error) {
 	if rel.Field == nil {
 		return nil, fmt.Errorf("isSubset against a relation requires the relation to map its element column")
 	}
-	alias := b.newAlias()
-	body, err := membership(elementColumn(alias, rel.Field), list)
-	if err != nil {
-		return nil, err
-	}
-	return b.triStateExists(rel, alias, parent, body, allSemantics, negated), nil
+	return b.membersOf(rel, parent, list, allSemantics, negated)
 }
 
 // membershipInDeferred lowers `needle in <filter()/map() result>` for a constant needle.
@@ -182,36 +180,64 @@ func (b *builder) membershipInDeferred(needle value, d deferredCollection) (Expr
 		)
 	}
 
-	var unknown, witness Expr
+	var holds Expr
+	var err error
 	if d.isMap {
-		match, err := compare(OpEq, d.body, needle)
-		if err != nil {
-			return nil, err
-		}
-		unknown = IsNull{X: d.body}
-		witness = TruthTest{X: match, Want: TruthTrue}
+		holds, err = d.projects(needle)
 	} else {
-		if d.element == nil {
-			return nil, fmt.Errorf(
-				"membership in a filter() result requires the relation to map its element column",
-			)
-		}
-		match, err := compare(OpEq, d.element, needle)
-		if err != nil {
-			return nil, err
-		}
-		unknown = TruthTest{X: d.body, Want: TruthUnknown}
-		witness = and(TruthTest{X: d.body, Want: TruthTrue}, TruthTest{X: match, Want: TruthTrue})
+		holds, err = d.keeps(needle)
 	}
+	if err != nil {
+		return nil, err
+	}
+	return b.requireHops(d.rel, d.parent, holds), nil
+}
 
-	triState := Case{
+// projects is whether a map() projects some element onto needle, UNKNOWN when any projection is
+// NULL.
+func (d deferredCollection) projects(needle value) (Expr, error) {
+	match, err := compare(OpEq, d.body, needle)
+	if err != nil {
+		return nil, err
+	}
+	return d.strictExists(d.exists(IsNull{X: d.body}), d.exists(isAs(match, TruthTrue))), nil
+}
+
+// keeps is whether a filter() keeps some element equal to needle, UNKNOWN when its predicate is
+// UNKNOWN on any element.
+func (d deferredCollection) keeps(needle value) (Expr, error) {
+	if d.element == nil {
+		return nil, fmt.Errorf(
+			"membership in a filter() result requires the relation to map its element column",
+		)
+	}
+	match, err := compare(OpEq, d.element, needle)
+	if err != nil {
+		return nil, err
+	}
+	erroring, kept := isAs(d.body, TruthUnknown), isAs(d.body, TruthTrue)
+	matches := TruthTest{X: match, Want: TruthTrue}
+	if !spelledTwice(d.body, erroring, kept) {
+		return d.strictExists(d.exists(erroring), d.exists(and(kept, matches))), nil
+	}
+	// One value per row answers both questions: UNKNOWN where the predicate is, otherwise
+	// whether the element is kept and matches.
+	row := ternary(d.body, matches, BoolConst{V: false})
+	return d.fold(row, func(count func(TruthValue) Expr) Expr {
+		return d.strictExists(some(count(TruthUnknown)), some(count(TruthTrue)))
+	}), nil
+}
+
+// strictExists is UNKNOWN where erroring holds, otherwise whether witness does: an exists that
+// does not absorb an erroring element.
+func (deferredCollection) strictExists(erroring, witness Expr) Expr {
+	return Case{
 		Whens: []When{
-			{Cond: d.exists(unknown), Then: Lit{V: nil}},
-			{Cond: d.exists(witness), Then: BoolConst{V: true}},
+			{Cond: erroring, Then: Lit{V: nil}},
+			{Cond: witness, Then: BoolConst{V: true}},
 		},
 		Else: BoolConst{V: false},
 	}
-	return b.requireHops(d.rel, d.parent, triState), nil
 }
 
 // constantListsEqual folds CEL equality between two list literals. Elements compare as CEL compares
@@ -484,9 +510,142 @@ func (b *builder) mapLiteralLookup(op CmpOp, n *node, m Mapper) (Expr, bool, err
 	return Case{Whens: []When{{Cond: isKey, Then: negate(hit, op == OpNe)}}}, true, nil
 }
 
+// setFunctionOverLists is a set function between two lists neither of which is a literal.
+func setFunctionOverLists(operator string, a, b *node) *node {
+	switch operator {
+	case "hasAny":
+		return exprNode("hasIntersection", a, b)
+	case "hasAll":
+		return exprNode("isSubset", b, a)
+	case "hasOnly":
+		return exprNode("isSubset", a, b)
+	default:
+		return exprNode("and", exprNode("isSubset", a, b), exprNode("isSubset", b, a))
+	}
+}
+
+// otherElementVariable binds the element of the second list of a rewritten set predicate. Like
+// listElementVariable, no plan names it.
+const otherElementVariable = "__cerbos_other_element"
+
+// setOperand is one list operand of hasIntersection or isSubset: a stored list, its field
+// projection, or the elements of a literal or of a list() read per row.
+type setOperand struct {
+	list     *node
+	source   *node
+	field    string
+	elements []*node
+}
+
+func (o setOperand) stored() bool { return o.list != nil }
+
+// literal reports whether the operand is a list of constants.
+func (o setOperand) literal() bool {
+	return !o.stored() && !slices.ContainsFunc(o.elements, func(e *node) bool { return !e.isValue() })
+}
+
+func readSetOperand(n *node, m Mapper) (setOperand, bool) {
+	switch {
+	case n.isValue():
+		values, ok := n.value.([]any)
+		elements := make([]*node, len(values))
+		for i, v := range values {
+			elements[i] = valueNode(v)
+		}
+		return setOperand{elements: elements, source: n}, ok
+	case n.isVariable():
+		_, _, ok := relationFor(m, n)
+		return setOperand{list: n, source: n}, ok
+	case n.operator == "list":
+		return setOperand{elements: n.operands, source: n}, true
+	case n.operator == "map":
+		listVar, field, ok, err := projectedList(n)
+		if err != nil || !ok {
+			return setOperand{}, false
+		}
+		_, _, ok = relationFor(m, listVar)
+		return setOperand{list: listVar, field: field, source: n}, ok
+	}
+	return setOperand{}, false
+}
+
+// quantified is macro, `exists` or `all`, over the operand's elements with each bound to test.
+func (o setOperand) quantified(macro, variable string, test func(element *node) *node) *node {
+	if o.stored() {
+		read := variableNode(variable)
+		if o.field != "" {
+			read = variableNode(variable + "." + o.field)
+		}
+		return exprNode(macro, o.list, exprNode("lambda", test(read), variableNode(variable)))
+	}
+	if len(o.elements) == 0 {
+		return valueNode(macro == "all")
+	}
+	tests := make([]*node, len(o.elements))
+	for i, element := range o.elements {
+		tests[i] = test(element)
+	}
+	if macro == "all" {
+		return exprNode("and", tests...)
+	}
+	return exprNode("or", tests...)
+}
+
+// setPredicate lowers hasIntersection (macro `exists`) and isSubset (macro `all`) where a stored
+// list meets another stored list, a field projection or a list() read per row: some, or every,
+// element of x equals an element of y, which is a macro over one list holding an `exists` over the
+// other. It reports false for the pairs hasIntersection and isSubset lower themselves, and for an
+// operand that is no list.
+//
+// CEL evaluates both lists before it compares them, whatever either holds, so each is guarded
+// apart from the macros: a projection is UNKNOWN when an element lacks the field, a list() when an
+// element errors, and a stored list when a to-one hop on its path is absent.
+func (b *builder) setPredicate(macro string, x, y *node, m Mapper, negated bool) (Expr, bool, error) {
+	ox, okx := readSetOperand(x, m)
+	oy, oky := readSetOperand(y, m)
+	switch {
+	case !okx || !oky || (!ox.stored() && !oy.stored()):
+		return nil, false, nil
+	case macro == "exists" && (ox.literal() || oy.literal()):
+		return nil, false, nil
+	case macro == "all" && ox.stored() && ox.field == "" && oy.source.isValue():
+		return nil, false, nil
+	}
+
+	body := ox.quantified(macro, listElementVariable, func(element *node) *node {
+		return oy.quantified("exists", otherElementVariable, func(other *node) *node {
+			return exprNode("eq", element, other)
+		})
+	})
+	for _, o := range []setOperand{ox, oy} {
+		if o.field != "" {
+			body = mapErrorGuard(o.list, o.field, body)
+		}
+	}
+	out, err := b.predicate(body, m, negated)
+	if err != nil {
+		return nil, true, err
+	}
+	for _, o := range []setOperand{ox, oy} {
+		if o.stored() {
+			rel, parent, _ := relationFor(m, o.list)
+			out = b.requireHops(rel, parent, out)
+			continue
+		}
+		v, err := b.listConstructor(exprNode("list", o.elements...), m)
+		if err != nil {
+			return nil, true, err
+		}
+		if computed, ok := v.(listValue); ok {
+			out = computed.whenDefined(out)
+		}
+	}
+	return out, true, nil
+}
+
 // rewriteSetFunction lowers hasAll, hasAny, hasOnly and hasExactly into hasIntersection and
 // isSubset after decoding their operands. Each rewrite is exact in CEL, errors included.
-// Leave calls without exactly one literal list operand for dispatch to refuse.
+// Leave calls between two literal lists, which the planner folds, for dispatch to refuse.
 func rewriteSetFunction(n *node) *node {
 	switch n.operator {
 	case "hasAll", "hasAny", "hasOnly", "hasExactly":
@@ -503,7 +662,10 @@ func rewriteSetFunction(n *node) *node {
 	list, literal := n.operands[0], n.operands[1]
 	firstLiteral := isLiteralList(list)
 	if firstLiteral == isLiteralList(literal) {
-		return n
+		if firstLiteral {
+			return n
+		}
+		return setFunctionOverLists(n.operator, list, literal)
 	}
 	if firstLiteral {
 		list, literal = literal, list

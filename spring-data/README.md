@@ -176,8 +176,8 @@ divergence is skipped, and counts toward the total but not as passed:
 | Tier | Passed / total |
 | --- | --- |
 | core | 35 / 45 |
-| extended | 114 / 124 |
-| adversarial | 607 / 755 |
+| extended | 115 / 124 |
+| adversarial | 622 / 790 |
 
 Every case that does not pass is listed with its reason in
 [`conformance-ledger.json`](conformance-ledger.json), which holds the jpa adapter's entries: the

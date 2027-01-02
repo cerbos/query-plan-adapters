@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
@@ -138,20 +138,6 @@ internal static class Cel
         Value.KindOneofCase.ListValue => value.ListValue.Values.Select(FromProto).ToList(),
         Value.KindOneofCase.StructValue => value.StructValue.Fields.ToDictionary(f => f.Key, f => FromProto(f.Value), StringComparer.Ordinal),
         _ => throw new QueryPlanRefusedException($"The plan holds a constant of kind {value.KindCase}, which the adapter cannot read."),
-    };
-
-    public static string TypeName(object value) => value switch
-    {
-        CelNull => "null",
-        string => "string",
-        double => "double",
-        bool => "bool",
-        List<object> => "list",
-        Dictionary<string, object> => "map",
-        CelTimestamp => "timestamp",
-        CelDuration => "duration",
-        long => "int",
-        _ => value.GetType().Name,
     };
 
     /// <summary>CEL heterogeneous equality: values of different types are unequal, never an error.</summary>
@@ -333,16 +319,6 @@ internal static class Cel
         if (position != rest.Length) return null;
         return new CelDuration(new System.Numerics.BigInteger(decimal.Truncate(total)) * sign);
     }
-
-    public static string Describe(object value) => value switch
-    {
-        string s => "\"" + s + "\"",
-        double d => d.ToString("R", CultureInfo.InvariantCulture),
-        long l => l.ToString(CultureInfo.InvariantCulture),
-        bool b => b ? "true" : "false",
-        CelNull => "null",
-        _ => TypeName(value),
-    };
 
     /// <summary>
     /// LIKE's escape character. Not a backslash: MySQL's NO_BACKSLASH_ESCAPES and PostgreSQL's

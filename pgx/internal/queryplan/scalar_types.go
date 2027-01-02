@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 package queryplan
@@ -24,21 +24,19 @@ func scalarKind(v value) string {
 	case positionalElement:
 		return scalarKind(typed.element)
 	case Column:
-		if typed.Type.IsString() {
-			return "string"
-		}
-		switch typed.Type {
-		case ValueBool:
-			return "bool"
-		case ValueNumber, ValueFloat:
-			return "number"
-		default:
-			return ""
-		}
+		return typed.Type.kind()
 	case Lit:
 		return scalarKind(typed.V)
 	case Concat:
 		return "string"
+	case Cast:
+		if typed.To == CastFloat {
+			return "number"
+		}
+	case Call:
+		if typed.Name == FuncTrunc {
+			return "number"
+		}
 	case Arith:
 		// CEL has no mixed-type arithmetic, so one number operand types the result
 		// (cerbos/query-plan-adapters#575).
@@ -52,6 +50,19 @@ func scalarKind(v value) string {
 				return kind
 			}
 		}
+	}
+	return ""
+}
+
+// kind is the scalar kind a column declared t holds, "" when it declares none.
+func (t ValueType) kind() string {
+	switch {
+	case t.IsString():
+		return "string"
+	case t == ValueBool:
+		return "bool"
+	case t == ValueNumber || t == ValueFloat:
+		return "number"
 	}
 	return ""
 }
@@ -94,7 +105,7 @@ func distributeMixedCase(op CmpOp, l, r value) (Expr, bool, error) {
 	if len(caseArmKinds(c)) <= 1 {
 		return nil, false, nil
 	}
-	out := Case{Whens: make([]When, 0, len(c.Whens))}
+	out := Case{Subject: c.Subject, Whens: make([]When, 0, len(c.Whens)), Exclusive: c.Exclusive}
 	compare := func(arm Expr) (Expr, error) {
 		if onLeft {
 			return applyComparison(op, arm, other)

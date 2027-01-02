@@ -42,7 +42,8 @@ module Cerbos
       # A collection after the adapter resolves it. The adapter can change it into an EXISTS
       # subquery or a COUNT subquery.
       class Scope
-        def initialize(db:, hops:, model:, mapping: nil, guard_hops: [])
+        def initialize(db:, hops:, model:, mapping: nil, guard_hops: [], rebuild: nil)
+          @rebuild = rebuild
           @db = db
           @hops = hops
           @mapping = mapping
@@ -51,6 +52,41 @@ module Cerbos
         end
 
         attr_reader :db, :hops, :mapping, :model, :guard_hops
+
+        # True if the mapping names the column that orders the elements.
+        def ordered?
+          !mapping&.order_field.nil?
+        end
+
+        def order_column
+          unless ordered?
+            raise UnsupportedOperatorError,
+              "Association #{mapping&.association.inspect} has no element order: the rows of a " \
+              "SQL table have none without an ORDER BY, which the plan does not carry. Declare " \
+              "order_field: on the mapping to name the column that orders the elements."
+          end
+          unless model.db_schema.key?(mapping.order_field.to_sym)
+            raise UnmappedAttributeError,
+              "#{model.name} has no column #{mapping.order_field.inspect} to order association " \
+              "#{mapping.association.inspect} by"
+          end
+          table[mapping.order_field.to_sym]
+        end
+
+        # Makes +(SELECT <projection> FROM ... WHERE <correlation> [AND <conditions>] ORDER BY
+        # <order> LIMIT 1 OFFSET <position>)+: the element at a zero-based position, as a
+        # scalar. It is NULL past the end, which {#count} tells apart from a NULL element.
+        def element_at(projection, position, *conditions)
+          subquery(hops, projection, conditions).order(order_column).limit(1, position)
+        end
+
+        # The zero-based position of the current row of {#table}: how many rows of the same
+        # collection order before it. A fresh copy of the hops, so the count correlates to the
+        # same outer row and not to itself.
+        def rank
+          copy = @rebuild.call
+          copy.count(SqlSupport.comparison("lt", copy.order_column, order_column))
+        end
 
         # The table with its alias for the last hop. The member columns are on this table.
         def table
@@ -85,6 +121,15 @@ module Cerbos
           subquery(hops, ::Sequel.function(:count).*, conditions)
         end
 
+        # Makes +(SELECT <aggregate> FROM (SELECT <value> AS element FROM ... WHERE
+        # <correlation>) AS <alias>)+ as a scalar value. The block gets the +element+ column and
+        # gives the aggregate, so it can read the value of each element many times while the
+        # SQL holds that value once.
+        def aggregate(value, alias_name)
+          elements = subquery(hops, ::Sequel.as(value, :element), [])
+          db.from(::Sequel.as(elements, alias_name)).select(yield(::Sequel[alias_name][:element]))
+        end
+
         # Makes +(SELECT <column> FROM ... WHERE <correlation>)+ as a scalar value. A field
         # path with dots through to-one associations uses this. A scalar subquery cannot
         # increase the number of rows in the result. A JOIN can do that.
@@ -111,9 +156,13 @@ module Cerbos
         # +guard_hops+ is empty for a relation that the caller mapped directly. Such a relation
         # keeps the meaning of an empty collection: +!tags.exists(...)+ over zero tags is TRUE.
         def guarded(expression)
-          return expression if guard_hops.empty?
+          present = parent_present
+          present ? SqlSupport.case_node([[present, expression]]) : expression
+        end
 
-          SqlSupport.case_node([[subquery(guard_hops, 1, []).exists, expression]])
+        # +EXISTS (<the hops before the collection>)+, or nil for a relation with none.
+        def parent_present
+          subquery(guard_hops, 1, []).exists unless guard_hops.empty?
         end
 
         private
@@ -168,7 +217,10 @@ module Cerbos
         end
 
         hops = hops_for(reflection, owner_table, owner_model, aliaser)
-        Scope.new(db: owner_model.db, hops: hops, mapping: mapping, model: hops.last.model)
+        Scope.new(
+          db: owner_model.db, hops: hops, mapping: mapping, model: hops.last.model,
+          rebuild: -> { build(owner_model: owner_model, owner_table: owner_table, mapping: mapping, aliaser: aliaser) }
+        )
       end
 
       # Resolves a relation that the plan reaches THROUGH another relation, for the attribute
@@ -195,7 +247,8 @@ module Cerbos
           hops: outer_scope.hops + inner.hops,
           mapping: mapping,
           model: inner.model,
-          guard_hops: outer_scope.hops
+          guard_hops: outer_scope.hops,
+          rebuild: -> { chain(outer_scope: outer_scope, mapping: mapping, aliaser: aliaser) }
         )
       end
 

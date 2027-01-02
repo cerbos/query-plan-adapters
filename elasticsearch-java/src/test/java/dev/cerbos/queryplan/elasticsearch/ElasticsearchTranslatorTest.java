@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -31,6 +31,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,19 +73,18 @@ class ElasticsearchTranslatorTest {
 
     /**
      * {@code R.attr.aOptionalString == null} plans to the same node whichever null convention the
-     * attribute follows, so other adapters take an option choosing one. Elasticsearch does not
-     * index an explicit null, so this adapter refuses the probe whether or not the attribute is
-     * declared explicit-null: the corpus translates it one way only.
+     * attribute follows, and the corpus maps it one way only. Omitted, a document without the
+     * field is a missing attribute, an error CEL denies; declared in
+     * {@code explicitNullAttributes}, it is the null the comparison selects. So the declaration
+     * has to change the answer.
      */
     @Test
-    void theNullOnMissingAttributeProbeIsRefusedUnderEitherNullConvention() {
-        assertThrows(UnsupportedPlanShapeException.class,
-                () -> Corpus.translate(NULL_ON_MISSING_ATTRIBUTE));
-        assertThrows(UnsupportedPlanShapeException.class,
-                () -> ElasticsearchQueryPlanAdapter.toElasticsearchQuery(
-                        Corpus.plan(NULL_ON_MISSING_ATTRIBUTE),
-                        Corpus.OPTIONS.withExplicitNullAttributes(
-                                Set.of("request.resource.attr.aOptionalString"))));
+    void theNullOnMissingAttributeProbeFollowsTheDeclaredNullConvention() {
+        Result omitted = Corpus.translate(NULL_ON_MISSING_ATTRIBUTE);
+        Result explicit = ElasticsearchQueryPlanAdapter.toElasticsearchQuery(
+                Corpus.plan(NULL_ON_MISSING_ATTRIBUTE),
+                Corpus.OPTIONS.withExplicitNullAttributes(Set.of("request.resource.attr.aOptionalString")));
+        assertNotEquals(omitted, explicit);
     }
 
     /**

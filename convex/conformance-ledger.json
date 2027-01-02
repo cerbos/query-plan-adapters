@@ -13,10 +13,6 @@
       "status": "unsupported",
       "reason": "IEEE keeps the sign of a zero, and the planner does ship it (the wire operand for -0.0 is `-0`), but a query plan is JSON-encoded on its way into a Convex function and JSON.stringify(-0) is \"0\" — the sign bit is gone before the adapter sees it, so it rejects a constant zero denominator rather than guess which infinity CEL produced"
     },
-    "arithmetic/divide/nested-division-divisor": {
-      "status": "unsupported",
-      "reason": "The Convex adapter refuses this shape during structural validation: division requires a constant denominator: the plan does not preserve numeric types needed to distinguish integer errors from floating-point infinity."
-    },
     "arithmetic/divide/positive-zero-divisor": {
       "status": "unsupported",
       "reason": "division by a constant zero whose sign is indeterminate: a query plan is JSON-encoded on its way into a Convex function and JSON has no -0, so the adapter cannot tell +Infinity from -Infinity."
@@ -28,6 +24,10 @@
     "arithmetic/divide/zero-divisor-in-map-literal": {
       "status": "unsupported",
       "reason": "division by a constant zero whose sign is indeterminate: a query plan is JSON-encoded on its way into a Convex function and JSON has no -0, so the adapter cannot tell +Infinity from -Infinity."
+    },
+    "arithmetic/modulo/double-expression-operand": {
+      "status": "unsupported",
+      "reason": "The modulo dividend is the sum of two attributes, whose numeric type the plan does not carry: the PDP adds two JSON numbers as doubles, so `%` has no overload there, and the adapter refuses rather than let JavaScript answer it."
     },
     "arithmetic/multiply/size-int64-overflow": {
       "status": "unsupported",
@@ -49,14 +49,6 @@
       "status": "unsupported",
       "reason": "Same untyped integral constant under string() as `cast/string/from-integral-ternary`"
     },
-    "collection/except/as-lambda-body": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "collection/except/negated-as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
     "collection/filter/as-conjunct": {
       "status": "unsupported",
       "reason": "filter() one level below the root is still a list in a boolean position; refused for the same reason as `collection/filter/as-whole-condition`"
@@ -64,10 +56,6 @@
     "collection/filter/as-whole-condition": {
       "status": "unsupported",
       "reason": "filter() returns a list, not a boolean; the post-filter would read it as an evaluation error and deny every row, silently agreeing with the PDP while emitting a filter for a shape with no boolean meaning, so it is refused"
-    },
-    "collection/has-intersection/deprecated-snake-case": {
-      "status": "unsupported",
-      "reason": "The planner passes the deprecated has_intersection spelling through unchanged, and the adapter translates only hasIntersection."
     },
     "collection/map/as-whole-condition": {
       "status": "unsupported",
@@ -103,19 +91,15 @@
     },
     "principal/filter/as-whole-condition": {
       "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped filter() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
+      "reason": "dyn() only defers the type check, so the condition is filter() in a boolean position; refused for the same reason as `collection/filter/as-whole-condition`"
+    },
+    "principal/filter/negated-as-whole-condition-over-non-null-attribute": {
+      "status": "unsupported",
+      "reason": "filter() as a whole condition is refused under either polarity: it returns a list, which has no boolean meaning."
     },
     "principal/map/as-whole-condition": {
       "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped map() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "regex/matches/field-to-field": {
-      "status": "unsupported",
-      "reason": "The post-filter compiles a matches() pattern with re2js once, at translation, so a pattern read from each row is refused."
-    },
-    "type-mismatch/matches/list-literal-pattern": {
-      "status": "unsupported",
-      "reason": "matches() needs a constant string pattern, which the post-filter compiles at translation; a list pattern is a CEL no-overload error."
+      "reason": "dyn() only defers the type check, so the condition is map() in a boolean position; refused for the same reason as `collection/filter/as-whole-condition`"
     }
   }
 }

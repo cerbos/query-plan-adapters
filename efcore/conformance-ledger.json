@@ -113,21 +113,9 @@
       "status": "unsupported",
       "reason": "timestamp() over a string column has no translation: a malformed string must stay a CEL error, which no provider's cast reproduces. Map the column as a DateTime."
     },
-    "collection/except/as-lambda-body": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
     "collection/except/equals-list-literal": {
       "status": "unsupported",
       "reason": "Comparing a whole list needs the position of each element, and a list filtered by except() keeps no positions: the rows that remain are not numbered from zero."
-    },
-    "collection/except/negated-as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "collection/except/variable-list-over-empty-list": {
-      "status": "unsupported",
-      "reason": "except() is translated between related rows and a literal, or a literal and a list literal with columns in it."
     },
     "collection/exists/body-reads-to-one-map-key": {
       "status": "unsupported",
@@ -144,21 +132,6 @@
     "collection/exists/two-variable-map-key-and-value": {
       "status": "unsupported",
       "reason": "A two-variable exists() over a map binds its keys, and `obj` is one joined row whose CEL keys are the columns that are not NULL. SQL has no form for that key set, so the attribute map maps only obj.inner and the bare variable is refused as unmapped."
-    },
-    "collection/has-all/scalar-receiver": {
-      "status": "unsupported",
-      "pdp": [
-        "0.58.0"
-      ],
-      "reason": "hasAll([]) lowers to the negation of hasIntersection with the empty list; over a string column that is a CEL no-overload error, and the adapter refuses hasIntersection over an operand that is not a list."
-    },
-    "collection/has-intersection/deprecated-snake-case": {
-      "status": "unsupported",
-      "reason": "The planner passes the deprecated has_intersection spelling through unchanged, and the adapter translates only hasIntersection."
-    },
-    "collection/has-intersection/scalar-field-against-empty-literal-list": {
-      "status": "unsupported",
-      "reason": "hasIntersection over a scalar column is a CEL no-overload error, and the adapter has no translation for an operand that is neither a mapped collection nor a literal list."
     },
     "collection/index/positional-read-of-joined-list-inside-list-index": {
       "status": "unsupported",
@@ -184,26 +157,6 @@
       "status": "unsupported",
       "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
     },
-    "column/equals/date": {
-      "status": "unsupported",
-      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
-    },
-    "column/equals/date-as-timestamp": {
-      "status": "unsupported",
-      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
-    },
-    "column/equals/date-non-canonical": {
-      "status": "unsupported",
-      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
-    },
-    "column/equals/enum": {
-      "status": "unsupported",
-      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
-    },
-    "column/equals/enum-case": {
-      "status": "unsupported",
-      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
-    },
     "column/equals/float-inexact": {
       "status": "unsupported",
       "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116."
@@ -216,33 +169,13 @@
       "status": "unsupported",
       "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
     },
-    "column/equals/uuid": {
-      "status": "unsupported",
-      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
-    },
-    "column/equals/uuid-upper-case": {
-      "status": "unsupported",
-      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
-    },
     "column/greater-or-equal/float-widened-constant": {
       "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116.",
       "status": "unsupported"
     },
-    "column/greater-than/date-non-canonical": {
-      "status": "unsupported",
-      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
-    },
     "column/greater-than/float-inexact": {
       "status": "unsupported",
       "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116."
-    },
-    "column/in/enum": {
-      "status": "unsupported",
-      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
-    },
-    "column/in/enum-negated": {
-      "status": "unsupported",
-      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
     },
     "column/in/float-inexact-negated": {
       "status": "unsupported",
@@ -252,45 +185,17 @@
       "status": "unsupported",
       "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
     },
-    "column/in/uuid-negated": {
-      "status": "unsupported",
-      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
-    },
     "column/less-or-equal/float-inexact": {
       "status": "unsupported",
       "reason": "A single-precision column is compared only against constants a float holds exactly: CEL reads 0.1f as 0.1, the database widens it to 0.100000001490116."
-    },
-    "column/less-than/date": {
-      "status": "unsupported",
-      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
-    },
-    "column/less-than/enum-declaration-order": {
-      "status": "unsupported",
-      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
     },
     "column/less-than/letter-code-point": {
       "status": "unsupported",
       "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
     },
-    "column/less-than/uuid-upper-case": {
-      "status": "unsupported",
-      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
-    },
     "column/not-equals/char-without-padding": {
       "status": "unsupported",
       "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
-    },
-    "column/not-equals/date-non-canonical": {
-      "status": "unsupported",
-      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
-    },
-    "column/not-equals/enum": {
-      "status": "unsupported",
-      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
-    },
-    "column/not-equals/enum-value-outside-type": {
-      "status": "unsupported",
-      "reason": "An enum property is refused when mapped: CEL compares the enum's text, EF Core stores its number or a converted value the adapter cannot see."
     },
     "column/not-equals/float-inexact": {
       "status": "unsupported",
@@ -308,21 +213,9 @@
       "status": "unsupported",
       "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
     },
-    "column/not-equals/uuid": {
-      "status": "unsupported",
-      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
-    },
-    "column/not-equals/uuid-principal-id": {
-      "status": "unsupported",
-      "reason": "A Guid property is refused when mapped: CEL compares the lowercase text, the database compares a Guid's bytes, case-blind and in its own byte order."
-    },
     "column/size/char-padded": {
       "status": "unsupported",
       "reason": "A fixed-width character column is refused on PostgreSQL, which ignores its padding when it compares, measures or casts it, where CEL reads the padded text: map such an attribute onto text or varchar."
-    },
-    "column/starts-with/date": {
-      "status": "unsupported",
-      "reason": "A DateOnly property is refused when mapped: CEL compares the YYYY-MM-DD text, and a date reads as a timestamp only after timestamp()."
     },
     "comparison/equals/list-holding-nan": {
       "status": "unsupported",
@@ -347,6 +240,10 @@
     "hierarchy/ancestor-of/mismatched-delimiters-negated": {
       "status": "unsupported",
       "reason": "The literal path's segment dept:eng holds the column's delimiter, and ancestorOf() against such a segment has no translation."
+    },
+    "hierarchy/overlaps/computed-path": {
+      "status": "unsupported",
+      "reason": "hierarchy() over string() of a number has no translation: CEL's rendering of a number has no SQL spelling that agrees with it on every provider, so the path cannot be computed in the store."
     },
     "hierarchy/overlaps/field-to-field": {
       "status": "unsupported",
@@ -376,14 +273,6 @@
       "status": "unsupported",
       "reason": "The planner leaves P.attr.context unresolved in this ternary branch, so the plan compares owner with the variable request.principal.attr.context, which no store holds. The adapter refuses it."
     },
-    "principal/filter/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped filter() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "principal/map/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped map() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
     "regex/matches/anchors-inside-group": {
       "status": "unsupported",
       "reason": "The anchors sit inside a group, so what the pattern matches is not a finite set of literals under anchors, a character set, or a prefix and suffix; no provider's regex dialect is RE2, so only those shapes are lowered."
@@ -407,6 +296,10 @@
     "regex/matches/field-to-field": {
       "status": "unsupported",
       "reason": "matches() is lowered to a provider-neutral filter when the plan is translated, which needs a constant pattern; a pattern read from a row has no translation."
+    },
+    "regex/matches/lazy-repetition": {
+      "status": "unsupported",
+      "reason": "A lazy repetition of a group matches an unbounded set of strings. The adapter lowers only patterns whose matches are a finite set of literals under anchors, every character from a small set, or a prefix and suffix around non-newline characters, because no provider's regex dialect is RE2."
     },
     "regex/matches/negated-case-fold-perl-word-class": {
       "status": "unsupported",
@@ -444,14 +337,6 @@
       "status": "unsupported",
       "reason": "No provider's regex dialect is RE2, so matches() is lowered only for patterns that are a finite set of literals, a set of allowed characters, or a prefix and suffix around non-newline characters; the escape \\b is not read, so the pattern is refused."
     },
-    "relation/in/field-of-to-many-relation": {
-      "status": "unsupported",
-      "reason": "A field selected from a to-many relation outside a macro (categories.name) is a CEL error on a list; it stays unmapped and is refused."
-    },
-    "relation/starts-with/field-of-to-many-relation": {
-      "status": "unsupported",
-      "reason": "A field selected from a to-many relation outside a macro (categories.name) is a CEL error on a list; it stays unmapped and is refused."
-    },
     "size/greater-than/timestamp-attribute-length": {
       "status": "unsupported",
       "reason": "A timestamp column reaches CEL as an RFC 3339 string whose exact spelling the store does not keep, so comparing it as a string has no translation. Wrap it in timestamp()."
@@ -468,41 +353,13 @@
       "status": "unsupported",
       "reason": "A timestamp column reaches CEL as an RFC 3339 string whose exact spelling the store does not keep, so comparing it as a string has no translation. Wrap it in timestamp()."
     },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "timestamp() over a string column has no translation: a malformed string must stay a CEL error, which no provider's cast reproduces."
+    },
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
       "reason": "A timestamp column reaches CEL as an RFC 3339 string whose exact spelling the store does not keep, so comparing it as a string has no translation. Wrap it in timestamp()."
-    },
-    "type-mismatch/has-intersection/against-string-value": {
-      "status": "unsupported",
-      "reason": "hasIntersection against a string is a CEL no-overload error, and the adapter has no translation for a hasIntersection operand that is not a list."
-    },
-    "type-mismatch/has-intersection/negated-against-map-value": {
-      "status": "unsupported",
-      "reason": "hasIntersection against a map is a CEL no-overload error, and the adapter has no translation for a hasIntersection operand that is not a list."
-    },
-    "type-mismatch/has-intersection/negated-against-string-value": {
-      "status": "unsupported",
-      "reason": "hasIntersection against a string is a CEL no-overload error, and the adapter has no translation for a hasIntersection operand that is not a list."
-    },
-    "type-mismatch/has-intersection/negated-resource-list-against-map": {
-      "status": "unsupported",
-      "reason": "hasIntersection() over a list built by except(), intersect(), filter() or + has no translation."
-    },
-    "type-mismatch/has-intersection/negated-resource-list-against-scalar": {
-      "status": "unsupported",
-      "reason": "hasIntersection() over a list built by except(), intersect(), filter() or + has no translation."
-    },
-    "type-mismatch/has-intersection/negated-scalar-field-against-literal-list": {
-      "status": "unsupported",
-      "reason": "hasIntersection over a scalar column is a CEL no-overload error, and the adapter has no translation for an operand that is neither a mapped collection nor a literal list."
-    },
-    "type-mismatch/string/number-list-attribute": {
-      "status": "unsupported",
-      "reason": "string() is translated only over a string, a boolean or a number, and aNumberList is a list."
-    },
-    "type-mismatch/subtract/negated-string-minus-number": {
-      "status": "unsupported",
-      "reason": "Timestamp arithmetic over a column has no translation."
     }
   }
 }

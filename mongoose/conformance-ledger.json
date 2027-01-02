@@ -37,14 +37,6 @@
       "status": "unsupported",
       "reason": "Same untyped integral constant under string() as `cast/string/from-integral-ternary`, under negation"
     },
-    "collection/except/as-lambda-body": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "collection/except/negated-as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
     "collection/exists/body-reads-to-one-map-key": {
       "status": "unsupported",
       "reason": "`in` over a to-one relation tests the related object's keys in CEL, which are the fields its subdocument carries, and the adapter has no filter for a subdocument's field names."
@@ -61,9 +53,10 @@
       "status": "unsupported",
       "reason": "A two-variable exists() over `obj`, a map: CEL binds each KEY and its value, and the keys are the attribute names the application sends, which no stored document carries (the mapping places `obj.inner` on the aString field, and a mapper entry may rename any key). A two-variable macro is iterated, by position, only over a reference the mapper declares a list or relation."
     },
-    "collection/has-intersection/deprecated-snake-case": {
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
       "status": "unsupported",
-      "reason": "The planner passes the deprecated has_intersection spelling through unchanged, and the adapter translates only hasIntersection."
+      "reason": "A negated hasAny between a map() projection and a list read per document: the negation is emitted only against a constant list, since a $nor over the positive filter would match the documents whose projection or list CEL cannot evaluate.",
+      "pdp": ["0.58.0"]
     },
     "collection/map/negated-membership-projecting-absent-to-one-parent": {
       "status": "unsupported",
@@ -84,6 +77,10 @@
     "membership/in/negated-map-attribute-keys": {
       "status": "unsupported",
       "reason": "Same key membership over a to-one relation as `membership/in/map-attribute-keys`, under negation"
+    },
+    "membership/in/scalar-through-to-one-haystack": {
+      "status": "unsupported",
+      "reason": "`in` over a scalar field of a to-one relation is refused with the message written for `in` over the relation itself: the adapter has no filter that answers a CEL no-overload error for a scalar haystack."
     },
     "null/has/flat-list-empty": {
       "status": "unsupported",
@@ -109,37 +106,13 @@
       "status": "unsupported",
       "reason": "The planner leaves P.attr.context unresolved in this ternary branch, so the plan compares owner with the variable request.principal.attr.context, which no store holds. The adapter refuses it."
     },
-    "principal/filter/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped filter() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "principal/map/as-whole-condition": {
-      "status": "unsupported",
-      "reason": "CEL needs a boolean where the dyn()-wrapped map() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
     "regex/matches/case-insensitive-non-ascii": {
       "status": "unsupported",
       "reason": "(?i) is passed to $regex only over ASCII letters: PCRE2 and RE2 fold other letters differently, so a (?i) pattern holding É is refused."
     },
-    "regex/matches/dot-all-flag": {
-      "status": "unsupported",
-      "reason": "The RE2-to-PCRE2 translator reads only (?: among (? groups; an inline (?s) flag is refused."
-    },
     "regex/matches/field-to-field": {
       "status": "unsupported",
       "reason": "$regex takes a constant pattern that the translator checks as RE2 first; a pattern read from a row would run as PCRE2, so it is refused."
-    },
-    "regex/matches/negated-repeated-start-anchor": {
-      "status": "unsupported",
-      "reason": "RE2 reads ^* as a repetition of the start anchor, and PCRE2 rejects a quantified assertion, so the pattern has no PCRE2 spelling the adapter writes."
-    },
-    "regex/matches/repeated-start-anchor": {
-      "status": "unsupported",
-      "reason": "RE2 reads ^* as a repetition of the start anchor, and PCRE2 rejects a quantified assertion, so the pattern has no PCRE2 spelling the adapter writes."
-    },
-    "regex/matches/word-boundary": {
-      "status": "unsupported",
-      "reason": "The RE2-to-PCRE2 translator reads only literal escapes and \\d \\D \\w \\W of the escapes both dialects share; \\b is outside that subset, so the pattern is refused."
     },
     "relation/equals/negated-to-one-chain-field": {
       "status": "unsupported",
@@ -169,6 +142,18 @@
       "status": "unsupported",
       "reason": "add(null, \"canary\") has no CEL overload; the adapter refuses a null constant operand to add rather than carry the error through $expr."
     },
+    "string/lower-ascii/equals-mixed-case-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is refused: the adapter has no aggregation expression that lower-cases ASCII letters only"
+    },
+    "string/lower-ascii/negated-unreachable-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is refused: the adapter has no aggregation expression that lower-cases ASCII letters only"
+    },
+    "string/lower-ascii/non-ascii-untouched": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is refused: the adapter has no aggregation expression that lower-cases ASCII letters only"
+    },
     "timestamp/equals/bare-attribute-against-another-spelling": {
       "status": "unsupported",
       "reason": "Bare temporal field comparison cannot preserve CEL string equality: stored Dates discard the original lexical spelling; compare timestamp(...) values instead."
@@ -177,17 +162,21 @@
       "status": "unsupported",
       "reason": "A bare comparison of two date_time fields: CEL compares the strings the application sent, and a stored BSON date has discarded the lexical spelling (two spellings of one instant are equal dates and unequal strings). Refused in the filter and in the three-valued evaluation alike; compare timestamp(...) values instead."
     },
+    "timestamp/get-full-year/equals-year-boundary-instant": {
+      "status": "unsupported",
+      "reason": "getFullYear() is refused: the adapter translates no timestamp accessor"
+    },
+    "timestamp/get-full-year/negated-greater-than": {
+      "status": "unsupported",
+      "reason": "getFullYear() is refused: the adapter translates no timestamp accessor"
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "getFullYear() is refused: the adapter translates no timestamp accessor"
+    },
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
       "reason": "Bare temporal field comparison cannot preserve CEL string equality: stored Dates discard the original lexical spelling; compare timestamp(...) values instead."
-    },
-    "type-mismatch/has-intersection/negated-against-map-value": {
-      "status": "unsupported",
-      "reason": "hasIntersection against a map is a CEL no-overload error, and the adapter translates hasIntersection only against a literal list."
-    },
-    "type-mismatch/has-intersection/negated-resource-list-against-map": {
-      "status": "unsupported",
-      "reason": "hasIntersection requires an array value."
     },
     "type-mismatch/matches/list-literal-pattern": {
       "status": "unsupported",

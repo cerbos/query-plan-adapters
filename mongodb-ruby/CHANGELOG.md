@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Performance: the filter no longer multiplies in size with each level of nesting. A `filter()` or
+  `map()` over the result of another (`R.attr.xs.filter(x, x > 0).filter(y, y < 9)`) or inside
+  another's body, a `&&` or `||` nested in one that is compared as a value
+  (`(R.attr.a || (R.attr.b && R.attr.c)) == R.attr.flag`), and a macro over a literal list of more
+  than 10 elements nested in another were each written out two to eleven times per level: four
+  chained `filter()` calls gave a 513 KB filter, now 19 KB. The documents returned are unchanged.
+
+- Translates `hasAll`, `hasAny`, `hasOnly` and `hasExactly` between two lists neither of which is
+  a literal (`R.attr.tags.hasAll(R.attr.required)`, `[R.attr.owner, "x"].hasOnly(R.attr.names)`),
+  which were refused.
+- Translates `lowerAscii()` as `$toLower` on a string, and `getFullYear()` of a timestamp as
+  `$year` in UTC; both were refused.
+- Translates the deprecated `has_intersection` spelling as `hasIntersection`, and `dyn()` around a
+  list as the list. A list where CEL needs a boolean (`dyn(R.attr.tags.filter(...)) || ...`) and
+  `hasIntersection` against a map are CEL errors: they now match no document under either
+  polarity instead of being refused.
+- Translates `==` and `!=` between a map constant and a field that declares a scalar `value_type`
+  inside an expression (a ternary branch, a negated conjunction): the field never equals a map,
+  as the filter form already answered. It was refused there.
+- Fixed an over-grant: `hasIntersection` between a scalar field of an embedded to-one subdocument
+  and a list (`hasIntersection(R.attr.parent.aString, ["one"])`) returned the documents whose field
+  is in the list, where CEL has no such overload and the PDP denies them. It now matches nothing
+  under either polarity.
+- Fixed an under-grant: a negated `in` of a list reached through a relation against a constant list
+  of scalars (`!(R.attr.mainCategory.subNames in ["x", "y"])`) matched nothing, where CEL finds no
+  list in a list of scalars and the PDP allows every document whose relation is present.
 - Added `value_type: :object_id` for a `BSON::ObjectId` field or an array of them. A constant that
   is an ObjectId's lower-case hex is sent as a `BSON::ObjectId`, any other constant equals no stored
   id, and an expression reads the field as its hex string. The README quick start now declares it:

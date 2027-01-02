@@ -11,14 +11,9 @@ import dev.cerbos.queryplan.exposed.sql.ScalarColumnTypes
 import dev.cerbos.queryplan.exposed.sql.ScalarValueFamily
 import org.jetbrains.exposed.v1.core.EqOp
 import org.jetbrains.exposed.v1.core.Expression
-import org.jetbrains.exposed.v1.core.GreaterEqOp
-import org.jetbrains.exposed.v1.core.GreaterOp
 import org.jetbrains.exposed.v1.core.IsNotNullOp
 import org.jetbrains.exposed.v1.core.IsNullOp
-import org.jetbrains.exposed.v1.core.LessEqOp
-import org.jetbrains.exposed.v1.core.LessOp
 import org.jetbrains.exposed.v1.core.LikeEscapeOp
-import org.jetbrains.exposed.v1.core.NeqOp
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.stringParam
 
@@ -177,20 +172,15 @@ internal class LeafTranslator(private val translation: Translation) {
         val constant = Params.of(value)
         val expression = ExactString.of(comparable(target, value), operator)
         if (value is String && '\u0000' in value) {
-            if (operator in setOf("contains", "startsWith", "endsWith")) throw ScalarRefusals.nulNeedle(operator)
+            if (operator in ComparisonTranslator.STRING_MATCH_OPERATORS) throw ScalarRefusals.nulNeedle(operator)
             throw ScalarRefusals.nulConstant()
         }
         return when (operator) {
             "eq" -> EqOp(expression, constant).let { if (value is String) IndexedOnMysql.eq(target.expression, value, it) else it }
-            "ne" -> NeqOp(expression, constant)
-            "lt" -> LessOp(expression, constant)
-            "le" -> LessEqOp(expression, constant)
-            "gt" -> GreaterOp(expression, constant)
-            "ge" -> GreaterEqOp(expression, constant)
-            "contains" -> like(target.expression, value, leadingWildcard = true, trailingWildcard = true)
-            "startsWith" -> like(target.expression, value, leadingWildcard = false, trailingWildcard = true)
-            "endsWith" -> like(target.expression, value, leadingWildcard = true, trailingWildcard = false)
-            else -> throw ScalarRefusals.unsupportedOperator(operator)
+            in ComparisonTranslator.STRING_MATCH_OPERATORS ->
+                like(target.expression, value, operator != "startsWith", operator != "endsWith")
+            else -> ComparisonTranslator.comparisonOp(operator, expression, constant)
+                ?: throw ScalarRefusals.unsupportedOperator(operator)
         }
     }
 

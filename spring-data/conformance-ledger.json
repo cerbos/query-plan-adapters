@@ -8,10 +8,6 @@
       "status": "unsupported",
       "reason": "int() inside arithmetic is lowered only over an Integer, Long or Double column: 'request.resource.attr.aString' is String."
     },
-    "arithmetic/add/int-plus-size": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
-    },
     "arithmetic/add/size-plus-int-past-2-53": {
       "status": "unsupported",
       "reason": "Unexpected size() expression inside an arithmetic comparison operand."
@@ -36,10 +32,6 @@
       "status": "unsupported",
       "reason": "Arithmetic operands are typed from int(), size(), attributes and literals; a ternary inside an arithmetic comparison is not, so the int division by it is refused."
     },
-    "arithmetic/divide/negated-size-truncates": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
-    },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
       "reason": "`in` is lowered only with a mapped attribute as its needle; a computed list needle has no SQL value to test against the list."
@@ -48,10 +40,6 @@
       "status": "unsupported",
       "reason": "The divisor aDouble / aNumber is zero with the sign of aDouble's zero, and CEL's quotient is an infinity of that sign; SQL cannot read the sign of a stored zero (-0.0 = 0.0 holds), so a comparison the two infinities decide differently is refused."
     },
-    "arithmetic/divide/size-truncates": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
-    },
     "arithmetic/divide/zero-divisor-in-list-literal": {
       "status": "unsupported",
       "reason": "A list built from a computed element has no SQL value to compare with a literal."
@@ -59,14 +47,6 @@
     "arithmetic/divide/zero-divisor-in-map-literal": {
       "status": "unsupported",
       "reason": "A map built from a computed element has no SQL value to compare with a literal."
-    },
-    "arithmetic/modulo/by-size-of-empty-string": {
-      "status": "unsupported",
-      "reason": "Unexpected size() expression inside an arithmetic comparison operand."
-    },
-    "arithmetic/modulo/size-of-string": {
-      "status": "unsupported",
-      "reason": "size() inside arithmetic has no lowering here: % is translated only over int() of a numeric column."
     },
     "arithmetic/multiply/nan-times-zero-plus-column": {
       "status": "unsupported",
@@ -136,9 +116,70 @@
       "status": "unsupported",
       "reason": "Unsupported size() expression: size() argument must be a collection attribute or filter(...), got EXPRESSION if()."
     },
+    "collection/has-all/list-holding-attribute": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAll against a list built from an attribute: the list is read per row, and a Criteria predicate takes the other list only as constant values."
+    },
+    "collection/has-any/bool-list-against-number-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAny between two collection attributes: a Criteria predicate is built only between a collection and constant values."
+    },
+    "collection/has-any/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasAny against a list built from an attribute: the list is read per row, and a Criteria predicate takes the other list only as constant values.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasAny between two collection attributes: a Criteria predicate is built only between a collection and constant values.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "A map() projection is translated only inside hasIntersection against constant values, not under hasAny against a list built from an attribute.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-exactly/mapped-names-against-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "A map() projection is translated only inside hasIntersection against constant values, not under hasExactly against another collection."
+    },
+    "collection/has-intersection/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only between a collection attribute (or its map() projection) and constant values, not against a list built from an attribute."
+    },
+    "collection/has-intersection/negated-two-resource-lists-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only between a collection attribute (or its map() projection) and constant values, not between two collection attributes."
+    },
     "collection/has-intersection/two-resource-lists": {
       "status": "unsupported",
       "reason": "hasIntersection is translated only against a literal list, not between a stored collection and a map() projection."
+    },
+    "collection/has-only/attribute-list-receiver": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasOnly with a list built from an attribute as the receiver: the list is read per row, and a Criteria predicate takes the other list only as constant values."
+    },
+    "collection/has-only/empty-list-against-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasOnly between two collection attributes: a Criteria predicate is built only between a collection and constant values.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-only/empty-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "A map() projection is translated only inside hasIntersection against constant values, not under hasOnly against a list built from an attribute.",
+      "pdp": ["0.58.0"]
     },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
@@ -154,6 +195,14 @@
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "Cerbos's intersect() keeps duplicates from whichever list is shorter, so its size depends on comparing the two lengths row by row; the adapter translates intersect() only compared with an empty list (as hasIntersection) and refuses size(intersect(...))."
+    },
+    "collection/is-subset/empty-list-against-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "isSubset against a list built from an attribute: the list is read per row, and a Criteria predicate takes the other list only as constant values."
+    },
+    "collection/is-subset/two-resource-lists": {
+      "status": "unsupported",
+      "reason": "A map() projection is translated only inside hasIntersection against constant values, not as the right operand of isSubset."
     },
     "column/ends-with/char-padded": {
       "status": "unsupported",
@@ -415,9 +464,21 @@
       "status": "unsupported",
       "reason": "Unsupported in operand combination: EXPRESSION upperAscii() / VARIABLE 'request.resource.attr.mainCategory.subNames'."
     },
+    "membership/in/negated-projected-list-in-scalar-list": {
+      "status": "unsupported",
+      "reason": "A list attribute as the member of in is not supported: CEL compares the whole list with each element."
+    },
     "membership/in/number-list-in-scalar-list": {
       "status": "unsupported",
       "reason": "A list attribute as the member of in is not supported: CEL compares the whole list with each element."
+    },
+    "null/equals/arithmetic-result-against-null": {
+      "status": "unsupported",
+      "reason": "An arithmetic result is compared only with a number: compared with null it is never equal in CEL, and IS NULL over the SQL sum would be true exactly where CEL raises."
+    },
+    "null/equals/ternary-with-unknown-condition-against-null": {
+      "status": "unsupported",
+      "reason": "dyn() around a ternary is not a leaf operand the adapter lowers."
     },
     "null/equals/to-one-relation-against-null": {
       "status": "unsupported",
@@ -495,6 +556,10 @@
       "status": "unsupported",
       "reason": "JPA Criteria has no RE2 predicate, and the LIKE lowering reads only a constant pattern; matches() between two columns is refused."
     },
+    "regex/matches/lazy-repetition": {
+      "status": "unsupported",
+      "reason": "matches() is translated only where LIKE can spell the pattern exactly, and this one has an unbounded repetition; JPA Criteria has no RE2 predicate."
+    },
     "regex/matches/negated-class": {
       "status": "unsupported",
       "reason": "JPA Criteria has no RE2 predicate, so matches() lowers to LIKE only where LIKE can spell the pattern exactly; a negated character class has no LIKE spelling and is refused (register an OperatorFunction for matches to use a database regex)."
@@ -571,6 +636,18 @@
       "status": "unsupported",
       "reason": "A string constant holding a NUL character is not supported: PostgreSQL text cannot hold one."
     },
+    "string/lower-ascii/equals-mixed-case-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not lowered: Criteria's lower() folds by the database's rules, non-ASCII letters included, which is not CEL's ASCII-only fold."
+    },
+    "string/lower-ascii/negated-unreachable-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not lowered: Criteria's lower() folds by the database's rules, non-ASCII letters included, which is not CEL's ASCII-only fold."
+    },
+    "string/lower-ascii/non-ascii-untouched": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not lowered: Criteria's lower() folds by the database's rules, non-ASCII letters included, which is not CEL's ASCII-only fold."
+    },
     "timestamp/equals/bare-attribute-against-another-spelling": {
       "status": "unsupported",
       "reason": "A timestamp column compared with a string is not supported: without timestamp() CEL compares the strings the PDP received."
@@ -582,6 +659,18 @@
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "Bare temporal comparison cannot preserve CEL string equality; use timestamp() explicitly"
+    },
+    "timestamp/get-full-year/equals-year-boundary-instant": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered: a Criteria year extraction reads the session time zone, not UTC."
+    },
+    "timestamp/get-full-year/negated-greater-than": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered: a Criteria year extraction reads the session time zone, not UTC."
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered, and createdBy is a String attribute: timestamp() over it would need CEL's RFC 3339 parse in the database."
     },
     "timestamp/greater-than/shifted-past-year-9999": {
       "status": "unsupported",
@@ -602,6 +691,10 @@
     "type-mismatch/add/negated-string-plus-number": {
       "status": "unsupported",
       "reason": "String concatenation under eq requires every operand to be a string constant or a String column: 'request.resource.attr.aNumber' is Integer (operands EXPRESSION add() and VALUE (STRING_VALUE))."
+    },
+    "type-mismatch/equals/size-against-string": {
+      "status": "unsupported",
+      "reason": "dyn() around size() is not a leaf operand the adapter lowers."
     },
     "type-mismatch/in/string-field-in-string-field": {
       "status": "unsupported",

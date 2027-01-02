@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 package queryplan
@@ -180,20 +180,7 @@ func regexAtom(pattern string, re *syntax.Regexp) (regexNode, error) {
 	case syntax.OpNoMatch:
 		return regexNode{kind: regexGroup}, nil
 	case syntax.OpCharClass:
-		var size int
-		for i := 0; i < len(re.Rune); i += 2 {
-			size += int(re.Rune[i+1]-re.Rune[i]) + 1
-		}
-		if size > maxRegexClassSize {
-			return regexNode{}, unsupportedRegex(pattern, "a character class is too wide to enumerate")
-		}
-		chars := make([]rune, 0, size)
-		for i := 0; i < len(re.Rune); i += 2 {
-			for r := re.Rune[i]; r <= re.Rune[i+1]; r++ {
-				chars = append(chars, r)
-			}
-		}
-		return regexNode{kind: regexSet, chars: chars}, nil
+		return regexClass(pattern, re)
 	case syntax.OpAnyCharNotNL:
 		return regexNode{kind: regexDot}, nil
 	case syntax.OpAnyChar:
@@ -209,30 +196,53 @@ func regexAtom(pattern string, re *syntax.Regexp) (regexNode, error) {
 	case syntax.OpCapture, syntax.OpAlternate, syntax.OpConcat, syntax.OpLiteral, syntax.OpEmptyMatch:
 		return regexGroupNode(pattern, re)
 	case syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat:
-		sub, err := regexGroupNode(pattern, re.Sub[0])
-		if err != nil {
-			return regexNode{}, err
-		}
-		if sub.kind == regexGroup && len(sub.alts) == 1 && len(sub.alts[0]) == 1 {
-			sub = sub.alts[0][0]
-		}
-		if sub.kind == regexBegin || sub.kind == regexEnd {
-			return regexNode{}, unsupportedRegex(pattern, "a repeated anchor is not read")
-		}
-		node := regexNode{kind: regexRepeat, sub: &sub, min: re.Min, max: re.Max}
-		switch re.Op {
-		case syntax.OpStar:
-			node.min, node.max = 0, -1
-		case syntax.OpPlus:
-			node.min, node.max = 1, -1
-		case syntax.OpQuest:
-			node.min, node.max = 0, 1
-		default:
-		}
-		return node, nil
+		return regexRepetition(pattern, re)
 	default:
 		return regexNode{}, unsupportedRegex(pattern, fmt.Sprintf("the %s form is not read", re.Op))
 	}
+}
+
+// regexClass enumerates a character class.
+func regexClass(pattern string, re *syntax.Regexp) (regexNode, error) {
+	var size int
+	for i := 0; i < len(re.Rune); i += 2 {
+		size += int(re.Rune[i+1]-re.Rune[i]) + 1
+	}
+	if size > maxRegexClassSize {
+		return regexNode{}, unsupportedRegex(pattern, "a character class is too wide to enumerate")
+	}
+	chars := make([]rune, 0, size)
+	for i := 0; i < len(re.Rune); i += 2 {
+		for r := re.Rune[i]; r <= re.Rune[i+1]; r++ {
+			chars = append(chars, r)
+		}
+	}
+	return regexNode{kind: regexSet, chars: chars}, nil
+}
+
+// regexRepetition reads `*`, `+`, `?` and `{n,m}`.
+func regexRepetition(pattern string, re *syntax.Regexp) (regexNode, error) {
+	sub, err := regexGroupNode(pattern, re.Sub[0])
+	if err != nil {
+		return regexNode{}, err
+	}
+	if sub.kind == regexGroup && len(sub.alts) == 1 && len(sub.alts[0]) == 1 {
+		sub = sub.alts[0][0]
+	}
+	if sub.kind == regexBegin || sub.kind == regexEnd {
+		return regexNode{}, unsupportedRegex(pattern, "a repeated anchor is not read")
+	}
+	node := regexNode{kind: regexRepeat, sub: &sub, min: re.Min, max: re.Max}
+	switch re.Op {
+	case syntax.OpStar:
+		node.min, node.max = 0, -1
+	case syntax.OpPlus:
+		node.min, node.max = 1, -1
+	case syntax.OpQuest:
+		node.min, node.max = 0, 1
+	default:
+	}
+	return node, nil
 }
 
 // regexGroupNode reads a node as a group of alternatives.
@@ -369,43 +379,13 @@ func planRegexAlternative(pattern string, sequence []regexNode) (plan regexPlan,
 			return regexPlan{}, false, unsupportedRegex(pattern, "an anchor inside the pattern is not read")
 		}
 	}
-	atLeast := func(node regexNode) regexNode {
-		if node.kind == regexRepeat {
-			node.max = node.min
-		}
-		return node
-	}
-	if !anchoredStart {
-		for len(nodes) > 0 && nodes[0].kind == regexRepeat && nodes[0].min == 0 {
-			nodes = nodes[1:]
-		}
-		if len(nodes) > 0 {
-			nodes[0] = atLeast(nodes[0])
-		}
-	}
-	if !anchoredEnd {
-		for len(nodes) > 0 && nodes[len(nodes)-1].kind == regexRepeat && nodes[len(nodes)-1].min == 0 {
-			nodes = nodes[:len(nodes)-1]
-		}
-		if len(nodes) > 0 {
-			nodes[len(nodes)-1] = atLeast(nodes[len(nodes)-1])
-		}
-	}
+	nodes = trimFreeEnds(nodes, anchoredStart, anchoredEnd)
 
 	if literals, ok := finiteRegexSequence(nodes); ok {
 		if len(literals) == 0 {
 			return regexPlan{}, true, nil
 		}
-		kind := regexContains
-		switch {
-		case anchoredStart && anchoredEnd:
-			kind = regexEquals
-		case anchoredStart:
-			kind = regexStartsWith
-		case anchoredEnd:
-			kind = regexEndsWith
-		}
-		return regexPlan{kind: kind, literals: literals}, false, nil
+		return regexPlan{kind: literalPlanKind(anchoredStart, anchoredEnd), literals: literals}, false, nil
 	}
 
 	if anchoredStart && anchoredEnd {
@@ -414,6 +394,47 @@ func planRegexAlternative(pattern string, sequence []regexNode) (plan regexPlan,
 		}
 	}
 	return regexPlan{}, false, unsupportedRegex(pattern, "what it matches is not a finite set of literals")
+}
+
+// trimFreeEnds cuts the repetitions at an end without an anchor down to their minimum.
+func trimFreeEnds(nodes []regexNode, anchoredStart, anchoredEnd bool) []regexNode {
+	atLeast := func(node regexNode) regexNode {
+		if node.kind == regexRepeat {
+			node.max = node.min
+		}
+		return node
+	}
+	optional := func(node regexNode) bool { return node.kind == regexRepeat && node.min == 0 }
+	if !anchoredStart {
+		for len(nodes) > 0 && optional(nodes[0]) {
+			nodes = nodes[1:]
+		}
+		if len(nodes) > 0 {
+			nodes[0] = atLeast(nodes[0])
+		}
+	}
+	if !anchoredEnd {
+		for len(nodes) > 0 && optional(nodes[len(nodes)-1]) {
+			nodes = nodes[:len(nodes)-1]
+		}
+		if len(nodes) > 0 {
+			nodes[len(nodes)-1] = atLeast(nodes[len(nodes)-1])
+		}
+	}
+	return nodes
+}
+
+func literalPlanKind(anchoredStart, anchoredEnd bool) regexPlanKind {
+	switch {
+	case anchoredStart && anchoredEnd:
+		return regexEquals
+	case anchoredStart:
+		return regexStartsWith
+	case anchoredEnd:
+		return regexEndsWith
+	default:
+		return regexContains
+	}
 }
 
 // planAnchoredRegex plans the infinite forms read under both anchors; ok is false for any other.
@@ -428,7 +449,11 @@ func planAnchoredRegex(nodes []regexNode) (plan regexPlan, never, ok bool) {
 			return regexPlan{kind: regexAllCharsIn, chars: only.sub.chars, min: only.min}, false, true
 		}
 	}
-	// `^P.*S$`: a finite prefix and suffix around one unbounded run of `.`.
+	return planPrefixSuffix(nodes)
+}
+
+// planPrefixSuffix plans `^P.*S$`: a finite prefix and suffix around one unbounded run of `.`.
+func planPrefixSuffix(nodes []regexNode) (plan regexPlan, never, ok bool) {
 	runs := make([]int, 0, 1)
 	for i, node := range nodes {
 		if node.kind == regexRepeat && node.max < 0 && node.sub.kind == regexDot {
@@ -466,82 +491,9 @@ func planAnchoredRegex(nodes []regexNode) (plan regexPlan, never, ok bool) {
 
 // regexPredicate lowers the plans over a non-NULL string receiver.
 func regexPredicate(receiver Expr, plans []regexPlan) (Expr, error) {
-	charLength := Call{Name: FuncCharLength, Args: []Expr{receiver}}
-	atLeast := func(n int) Expr {
-		return Cmp{Op: OpGe, L: charLength, R: Lit{V: float64(n)}}
-	}
-	match := func(literal string, prefix, suffix bool) (Expr, error) {
-		return likeMatch(receiver, literal, prefix, suffix)
-	}
-	anyOf := func(literals []string, prefix, suffix bool) (Expr, error) {
-		conditions := make([]Expr, 0, len(literals))
-		for _, literal := range literals {
-			condition, err := match(literal, prefix, suffix)
-			if err != nil {
-				return nil, err
-			}
-			conditions = append(conditions, condition)
-		}
-		return or(conditions...), nil
-	}
-	noNewline := func() (Expr, error) {
-		contains, err := match("\n", true, true)
-		if err != nil {
-			return nil, err
-		}
-		return Not{X: contains}, nil
-	}
-
 	conditions := make([]Expr, 0, len(plans))
 	for _, plan := range plans {
-		var condition Expr
-		var err error
-		switch plan.kind {
-		case regexEquals:
-			members := make([]Expr, 0, len(plan.literals))
-			for _, literal := range plan.literals {
-				members = append(members, Lit{V: literal})
-			}
-			condition = InList{X: receiver, Vs: members}
-		case regexStartsWith:
-			condition, err = anyOf(plan.literals, false, true)
-		case regexEndsWith:
-			condition, err = anyOf(plan.literals, true, false)
-		case regexContains:
-			condition, err = anyOf(plan.literals, true, true)
-		case regexAllCharsIn:
-			// Remove every allowed character; nothing may be left. REPLACE is byte-exact on every
-			// dialect, as contains() already relies on.
-			rest := receiver
-			for _, r := range plan.chars {
-				rest = Call{Name: FuncReplace, Args: []Expr{rest, Lit{V: string(r)}, Lit{V: ""}}}
-			}
-			empty := Cmp{Op: OpEq, L: Call{Name: FuncCharLength, Args: []Expr{rest}}, R: Lit{V: float64(0)}}
-			condition = and(empty, atLeast(plan.min))
-		case regexNoNewline:
-			condition, err = noNewline()
-			if err == nil {
-				condition = and(condition, atLeast(plan.min))
-			}
-		case regexPrefixSuffix:
-			pairs := make([]Expr, 0, len(plan.pairs))
-			for _, pair := range plan.pairs {
-				startsWith, err := match(pair[0], false, true)
-				if err != nil {
-					return nil, err
-				}
-				endsWith, err := match(pair[1], true, false)
-				if err != nil {
-					return nil, err
-				}
-				long := atLeast(len([]rune(pair[0])) + plan.min + len([]rune(pair[1])))
-				pairs = append(pairs, and(startsWith, endsWith, long))
-			}
-			condition, err = noNewline()
-			if err == nil {
-				condition = and(or(pairs...), condition)
-			}
-		}
+		condition, err := regexCondition(receiver, plan)
 		if err != nil {
 			return nil, err
 		}
@@ -551,6 +503,87 @@ func regexPredicate(receiver Expr, plans []regexPlan) (Expr, error) {
 		return BoolConst{V: false}, nil
 	}
 	return or(conditions...), nil
+}
+
+// regexCondition lowers one plan.
+func regexCondition(receiver Expr, plan regexPlan) (Expr, error) {
+	switch plan.kind {
+	case regexEquals:
+		members := make([]Expr, 0, len(plan.literals))
+		for _, literal := range plan.literals {
+			members = append(members, Lit{V: literal})
+		}
+		return InList{X: receiver, Vs: members}, nil
+	case regexStartsWith:
+		return likeAny(receiver, plan.literals, false, true)
+	case regexEndsWith:
+		return likeAny(receiver, plan.literals, true, false)
+	case regexContains:
+		return likeAny(receiver, plan.literals, true, true)
+	case regexAllCharsIn:
+		// Remove every allowed character; nothing may be left. REPLACE is byte-exact on every
+		// dialect, as contains() already relies on.
+		rest := receiver
+		for _, r := range plan.chars {
+			rest = Call{Name: FuncReplace, Args: []Expr{rest, Lit{V: string(r)}, Lit{V: ""}}}
+		}
+		empty := Cmp{Op: OpEq, L: Call{Name: FuncCharLength, Args: []Expr{rest}}, R: Lit{V: float64(0)}}
+		return and(empty, charsAtLeast(receiver, plan.min)), nil
+	case regexNoNewline:
+		condition, err := noNewline(receiver)
+		if err != nil {
+			return nil, err
+		}
+		return and(condition, charsAtLeast(receiver, plan.min)), nil
+	case regexPrefixSuffix:
+		return prefixSuffixCondition(receiver, plan)
+	}
+	return nil, nil
+}
+
+func charsAtLeast(receiver Expr, n int) Expr {
+	return Cmp{Op: OpGe, L: Call{Name: FuncCharLength, Args: []Expr{receiver}}, R: Lit{V: float64(n)}}
+}
+
+func likeAny(receiver Expr, literals []string, prefix, suffix bool) (Expr, error) {
+	conditions := make([]Expr, 0, len(literals))
+	for _, literal := range literals {
+		condition, err := likeMatch(receiver, literal, prefix, suffix)
+		if err != nil {
+			return nil, err
+		}
+		conditions = append(conditions, condition)
+	}
+	return or(conditions...), nil
+}
+
+func noNewline(receiver Expr) (Expr, error) {
+	contains, err := likeMatch(receiver, "\n", true, true)
+	if err != nil {
+		return nil, err
+	}
+	return Not{X: contains}, nil
+}
+
+func prefixSuffixCondition(receiver Expr, plan regexPlan) (Expr, error) {
+	pairs := make([]Expr, 0, len(plan.pairs))
+	for _, pair := range plan.pairs {
+		startsWith, err := likeMatch(receiver, pair[0], false, true)
+		if err != nil {
+			return nil, err
+		}
+		endsWith, err := likeMatch(receiver, pair[1], true, false)
+		if err != nil {
+			return nil, err
+		}
+		long := charsAtLeast(receiver, len([]rune(pair[0]))+plan.min+len([]rune(pair[1])))
+		pairs = append(pairs, and(startsWith, endsWith, long))
+	}
+	condition, err := noNewline(receiver)
+	if err != nil {
+		return nil, err
+	}
+	return and(or(pairs...), condition), nil
 }
 
 // matches lowers `receiver.matches(pattern)`.

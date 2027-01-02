@@ -3,11 +3,12 @@
 module Cerbos
   module ActiveRecord
     class Translator
-      # `duration()`, `timeSince()`, and a timestamp shifted by a duration.
+      # `duration()`, `timeSince()`, `getFullYear()`, and a timestamp shifted by a duration.
       #
-      # SQL has no portable interval arithmetic, so nothing here reaches the database as
-      # arithmetic: the duration moves to the constant side of the comparison and is applied to
-      # the instant in Ruby, leaving `column <op> instant`.
+      # SQL has no portable interval arithmetic or UTC date part, so nothing here reaches the
+      # database as either: the duration moves to the constant side of the comparison and is
+      # applied to the instant in Ruby, and a year becomes the instants that bound it, leaving
+      # `column <op> instant`.
       #
       # @private
       module Durations
@@ -45,9 +46,49 @@ module Cerbos
             "timeSince() needs timestamp() over a temporal column, got #{describe(value)}"
         end
 
+        # `getFullYear()` reads the year in UTC. With a time zone operand it is refused.
+        def full_year(value, zone = nil)
+          unless zone.nil?
+            raise UnsupportedOperatorError, "getFullYear() with a time zone is not translated: only the UTC year is"
+          end
+          return value.year if value.is_a?(::Time)
+          return Values::TimestampYear.new(timestamp: value) if timestamp_operand?(value)
+
+          raise UnsupportedOperatorError,
+            "getFullYear() needs timestamp() over a temporal column, got #{describe(value)}"
+        end
+
+        # The year is `>= y` from January 1 of `y` on, and `> y` from January 1 of `y + 1` on.
+        YEAR_BOUNDS = {
+          "ge" => [["ge", 0]], "lt" => [["lt", 0]], "gt" => [["ge", 1]], "le" => [["lt", 1]],
+          "eq" => [["ge", 0], ["lt", 1]], "ne" => [["lt", 0], ["ge", 1]]
+        }.freeze
+
+        def compare_year(operator, column, year)
+          unless year.finite? && year == year.truncate && (1..9998).cover?(year)
+            raise UnsupportedOperatorError,
+              "getFullYear() compared with #{year}: only a whole year from 1 to 9998 has bounds a store holds"
+          end
+
+          bounds = YEAR_BOUNDS.fetch(operator).map { |bound, offset| compare(bound, column, ::Time.utc(year.to_i + offset)) }
+          (operator == "ne") ? ArelSupport.or_node(bounds) : ArelSupport.and_node(bounds)
+        end
+
         def temporal_value?(value)
           value.is_a?(Values::Duration) || value.is_a?(Values::TimeSince) ||
-            value.is_a?(Values::ShiftedTimestamp)
+            value.is_a?(Values::ShiftedTimestamp) || value.is_a?(Values::TimestampYear)
+        end
+
+        # The operators that resolve a held duration, timeSince(), shifted timestamp or
+        # getFullYear(), or pass it on to one that does. `in` does over a list literal, as `==`
+        # with each element.
+        TEMPORAL_OPERATORS = %w[eq ne lt gt le ge add sub list].freeze
+
+        def reject_temporal(operator, values)
+          return if TEMPORAL_OPERATORS.include?(operator) || (operator == "in" && values.last.is_a?(Array))
+
+          held = values.flatten.find { |value| temporal_value?(value) }
+          raise UnsupportedOperatorError, "#{operator} cannot take #{describe(held)}: only a comparison resolves it" if held
         end
 
         # `+` or `-` with a duration operand.
@@ -89,11 +130,15 @@ module Cerbos
             within_timestamp_range(left, compare(operator, left.timestamp, shifted(right, -left.seconds)))
           in [::Time, Values::ShiftedTimestamp]
             within_timestamp_range(right, compare(operator, shifted(left, -right.seconds), right.timestamp))
+          in [Values::TimestampYear, Numeric]
+            compare_year(operator, left.timestamp, right)
+          in [Numeric, Values::TimestampYear]
+            compare_year(MIRRORED.fetch(operator), right.timestamp, left)
           else
             raise UnsupportedOperatorError,
               "#{operator} between #{describe(left)} and #{describe(right)}: a duration compares " \
-              "only with a duration or timeSince(), and a shifted timestamp only with a timestamp " \
-              "literal"
+              "only with a duration or timeSince(), a shifted timestamp only with a timestamp " \
+              "literal, and getFullYear() only with a number"
           end
         end
 

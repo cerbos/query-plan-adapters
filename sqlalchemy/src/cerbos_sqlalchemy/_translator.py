@@ -1,4 +1,4 @@
-# Copyright 2021-2026 Zenauth Ltd.
+# Copyright 2021-2027 Zenauth Ltd.
 # SPDX-License-Identifier: Apache-2.0
 
 """Translate a parsed plan condition into a SQLAlchemy boolean expression.
@@ -13,6 +13,7 @@ from typing import Any, NoReturn
 from sqlalchemy import (
     Date,
     DateTime,
+    Float,
     Integer,
     Numeric,
     String,
@@ -61,6 +62,7 @@ from cerbos_sqlalchemy._plan import (
     substitute_lambda_operand,
     substitute_lambda_variable,
 )
+from cerbos_sqlalchemy._truth import conditional
 from cerbos_sqlalchemy.collection_storage import (
     INDEXED_VALUE_REFUSAL,
     MEMBERSHIP_REFUSAL,
@@ -73,7 +75,9 @@ from cerbos_sqlalchemy.collection_storage import (
 from cerbos_sqlalchemy.errors import UnsupportedPlanError
 
 _BOOLEAN_OPERATORS = frozenset({"and", "or", "not"})
-_MEMBERSHIP_OPERATORS = frozenset({"in", "hasIntersection"})
+#: Operators a value position hands to ``predicate``.
+_CONDITION_OPERATORS = _BOOLEAN_OPERATORS | {"in", "has"}
+_MEMBERSHIP_OPERATORS = frozenset({"in", "hasIntersection", "isSubset"})
 _LAMBDA_MACROS = frozenset({"exists", "all", "exists_one", "filter", "map"})
 
 # Operators whose CEL value is never null: an error, which SQL holds as NULL, must not reach an
@@ -107,7 +111,9 @@ _NULL_FREE_OPERATORS = frozenset(
         "exists_one",
         "all",
         "hasIntersection",
+        "isSubset",
         "upperAscii",
+        "lowerAscii",
         "timestamp",
         "duration",
         "timeSince",
@@ -136,6 +142,37 @@ def _never_null(operand: Operand | None) -> bool:
     if operand.operator == "if" and len(operand.operands) == 3:
         return _never_null(operand.operands[1]) and _never_null(operand.operands[2])
     return operand.operator in _NULL_FREE_OPERATORS
+
+
+def _expression_against_null(
+    operator: str, operands: tuple[Operand, ...], resolved: tuple[Any, Any]
+) -> Any:
+    """``==``/``!=`` between an expression and the null literal.
+
+    An expression CEL never evaluates to null differs from null wherever it has a value, and
+    its SQL NULL is an error, so IS NULL would return exactly the rows CEL denies. A ternary
+    that can select null holds a NULL for an error too, and the two cannot be told apart.
+    """
+    if operator not in ("eq", "ne"):
+        return None
+    for side in (0, 1):
+        expression, literal = operands[side], operands[1 - side]
+        if not (
+            isinstance(expression, Expr)
+            and isinstance(literal, Value)
+            and literal.value is None
+        ):
+            continue
+        if _never_null(expression):
+            return case(
+                (is_not_null(resolved[side]), true() if operator == "ne" else false())
+            )
+        if expression.operator == "if":
+            raise UnsupportedPlanError(
+                "a ternary that can select null, compared with null: its SQL NULL is also "
+                "what a missing condition or a missing branch yields, which CEL raises on"
+            )
+    return None
 
 
 _ORDERING_AND_EQUALITY = frozenset({"eq", "ne", "lt", "le", "gt", "ge"})
@@ -186,6 +223,9 @@ class Translator:
         self._null_fallback = null_fallback
         self._declared_collections = declared_collections
         self._declared_names = frozenset(declared_collections)
+        # True while only AND and OR stand between the node being translated and the
+        # condition's root: there alone an error may read as false instead of UNKNOWN.
+        self._decides_row = True
 
     # -- leaves and dispatch ---------------------------------------------------------------
 
@@ -352,8 +392,7 @@ class Translator:
             )
             for element in elements
         ]
-        folded = _combine_macro(operator, predicates)
-        return case((and_(*guards), folded)) if guards else folded
+        return _guarded(guards, _combine_macro(operator, predicates))
 
     def _element_guards(self, elements: tuple[Operand, ...]) -> list[Any]:
         """SQL conditions under which no element of a constructed list raises in CEL.
@@ -406,18 +445,7 @@ class Translator:
             return None
         needle, haystack = operands
         if isinstance(needle, Value) and isinstance(haystack, Value):
-            if isinstance(haystack.value, list):
-                return (
-                    true()
-                    if any(
-                        cel_literal_equal(needle.value, member)
-                        for member in haystack.value
-                    )
-                    else false()
-                )
-            if isinstance(haystack.value, dict):
-                return true() if needle.value in haystack.value else false()
-            raise UnsupportedPlanError("in requires a list or map on its right")
+            return _literal_membership(needle.value, haystack.value)
         if not isinstance(haystack, Expr):
             return None
         if haystack.operator == "list":
@@ -427,7 +455,7 @@ class Translator:
                 for element in haystack.operands
             ]
             membership = or_(*predicates) if predicates else false()
-            return case((and_(*guards), membership)) if guards else membership
+            return _guarded(guards, membership)
         if haystack.operator == "if" and len(haystack.operands) == 3:
             condition, then_list, else_list = haystack.operands
             return self.predicate(
@@ -445,25 +473,31 @@ class Translator:
             if mapped is not None:
                 return self._structural_membership((needle, mapped))
         if haystack.operator == "add" and len(haystack.operands) == 2:
-            for part in haystack.operands:
-                if isinstance(part, Value) and not isinstance(part.value, list):
-                    raise UnsupportedPlanError("in requires a list on its right")
-            guards = self._element_guards((needle,))
-            parts = [
-                _as_sql_boolean(
-                    require_boolean(
-                        self.predicate(Expr("in", (needle, part))), "'in' operand"
-                    )
-                )
-                for part in haystack.operands
-            ]
-            # A + B errors when either list does, which a true membership in the other
-            # must not hide.
-            membership = case(
-                (or_(*(is_null(part) for part in parts)), null()), else_=or_(*parts)
-            )
-            return case((and_(*guards), membership)) if guards else membership
+            return self._concatenated_membership(needle, haystack.operands)
         return None
+
+    def _concatenated_membership(
+        self, needle: Operand, lists: tuple[Operand, ...]
+    ) -> Any:
+        """``x in A + B`` as ``x in A || x in B``."""
+        for part in lists:
+            if isinstance(part, Value) and not isinstance(part.value, list):
+                raise UnsupportedPlanError("in requires a list on its right")
+        guards = self._element_guards((needle,))
+        parts = [
+            _as_sql_boolean(
+                require_boolean(
+                    self.predicate(Expr("in", (needle, part))), "'in' operand"
+                )
+            )
+            for part in lists
+        ]
+        # A + B errors when either list does, which a true membership in the other
+        # must not hide.
+        membership = case(
+            (or_(*(is_null(part) for part in parts)), null()), else_=or_(*parts)
+        )
+        return _guarded(guards, membership)
 
     def _literal_list_lambda(
         self, expression: Expr
@@ -504,6 +538,20 @@ class Translator:
                 for element in elements
             ),
         )
+
+    def _macro_size(self, collection: Operand) -> Any:
+        """``size()`` of a macro's list: ``filter()`` over a literal list is counted and
+        ``map()`` refused. Else None."""
+        if not isinstance(collection, Expr):
+            return None
+        if collection.operator == "map":
+            raise UnsupportedPlanError(
+                "size() over map() is not lowered: SQL has no list value to count, and a "
+                "projection that errors on an element denies the whole row"
+            )
+        if collection.operator == "filter":
+            return self._filtered_count(collection)
+        return None
 
     def _filtered_count(self, expression: Expr) -> Any:
         """``size(filter(literal list, body))``, else None.
@@ -702,7 +750,7 @@ class Translator:
         return None
 
     def _declared_membership(self, operator: str, operands: tuple[Operand, ...]) -> Any:
-        """Translate ``in``/``hasIntersection`` over a declared collection, else None.
+        """Translate ``in``/``hasIntersection``/``isSubset`` over a declared collection, else None.
 
         Only scalar literals are accepted. A column needle cannot be typed against a
         JSON element, so it is refused.
@@ -710,23 +758,23 @@ class Translator:
         if operator not in _MEMBERSHIP_OPERATORS or len(operands) != 2:
             return None
         declared = [self._storage_only_collection(operand) for operand in operands]
-        if not any(found is not None for found in declared):
+        if declared == [None, None]:
             return None
-        if operator == "in":
-            needle, _collection = operands
-            if declared[1] is None or not isinstance(needle, Value):
-                raise UnsupportedPlanError(MEMBERSHIP_REFUSAL)
-            if isinstance(needle.value, (list, dict)):
-                raise UnsupportedPlanError(MEMBERSHIP_REFUSAL)
-            return collection_membership(declared[1], [needle.value])
         # hasIntersection keeps source order, so the collection may be either side.
         position = 0 if declared[0] is not None else 1
-        values = operands[1 - position]
-        if not isinstance(values, Value) or not isinstance(values.value, list):
+        literal_operand = operands[1 - position]
+        values = literal_operand.value if isinstance(literal_operand, Value) else None
+        if operator == "in" and isinstance(literal_operand, Value):
+            values = [values]
+        if (
+            position != {"in": 1, "isSubset": 0}.get(operator, position)
+            or not isinstance(values, list)
+            or any(isinstance(value, (list, dict)) for value in values)
+        ):
             raise UnsupportedPlanError(MEMBERSHIP_REFUSAL)
-        if any(isinstance(value, (list, dict)) for value in values.value):
-            raise UnsupportedPlanError(MEMBERSHIP_REFUSAL)
-        return collection_membership(declared[position], values.value)
+        return collection_membership(
+            declared[position], values, within=operator == "isSubset"
+        )
 
     @staticmethod
     def _refuse_undeclared_index(collection: Operand | None) -> NoReturn:
@@ -767,13 +815,32 @@ class Translator:
             or (then_kind and else_kind and then_kind != else_kind)
         ):
             return ConditionalValue(condition, then_value, else_value)
-        return case((condition, then_value), (not_(condition), else_value))
+        return conditional(condition, then_value, else_value)
+
+    def _attribute_number(self, operands: tuple[Operand, ...]) -> Any:
+        """The column of a lone attribute operand mapped to a number, else None.
+
+        Every attribute number is a double in CEL, whatever the column's SQL type.
+        """
+        if len(operands) != 1 or not isinstance(operands[0], Variable):
+            return None
+        column = self._resolve_variable(operands[0].name)
+        if _is_plain_column(column) and scalar_kind(column) == "number":
+            return column
+        return None
 
     def _binary_value(self, operator: str, operands: tuple[Operand, ...]) -> Any:
         """Apply a binary value operator to operands in source order."""
         _require_int_arithmetic_lowerable(operator, operands)
         left = self._resolve(operands[0])
         right = self._resolve(operands[1])
+        if (
+            operator == "mod"
+            and "mod" not in self._overrides
+            and any(isinstance(o, Variable) for o in operands)
+        ):
+            # An attribute is never a CEL int, and `%` has no other overload: an error.
+            return null()
         if not (
             isinstance(left, SYMBOLIC_NUMBERS) or isinstance(right, SYMBOLIC_NUMBERS)
         ):
@@ -790,15 +857,14 @@ class Translator:
             lambda a, b: self._apply(operator, a, b), left, right
         )
 
-    def value(self, expression: Expr) -> Any:
-        """Translate a node in a value position."""
+    def _declared_storage_value(self, expression: Expr) -> Any:
+        """A node that reads declared storage, else None.
+
+        Declared storage wins over overrides: it names the attribute, an override
+        only the operator.
+        """
         operator = expression.operator
         operands = expression.operands
-        if operator == "if":
-            return self._ternary(operands)
-
-        # Declared storage wins over overrides: it names the attribute, an override
-        # only the operator.
         if self._reads_declared_index(operands):
             return self._indexed_comparison(operator, operands)
         declared = self._declared_collection(expression)
@@ -806,62 +872,59 @@ class Translator:
             return self._declared_collection_value(expression, declared)
         if operator == "index" and "index" not in self._overrides:
             self._refuse_undeclared_index(operands[0] if operands else None)
-        membership = self._declared_membership(operator, operands)
-        if membership is not None:
-            return membership
-        if operator == "in":
-            return self.predicate(expression)
+        return self._declared_membership(operator, operands)
 
-        if operator in EQUALITY_FAMILY and len(operands) == 2 and _all_leaves(operands):
-            # Lambda bodies arrive here. Apply the same NULL conventions as at the root.
-            return self.predicate(expression)
-
-        # e.g. an `and(...)` or `has(...)` lambda body.
-        if operator in _BOOLEAN_OPERATORS or operator == "has":
-            return self.predicate(expression)
-
-        folded = self._try_fold_value_list_macro(operator, operands)
-        if folded is not None:
-            return folded
-
+    def _refuse_list_value(self, operator: str, operands: tuple[Operand, ...]) -> None:
+        """Refuse a cast of a declared collection, and a list built from attributes."""
         if operator in ("string", "int", "double") and any(
             isinstance(o, Variable) and o.name in self._declared_names for o in operands
         ):
             raise UnsupportedPlanError(
                 f"{operator}() over a declared collection is a CEL no-overload error"
             )
-
         if operator == "list":
             raise UnsupportedPlanError(
                 "a list constructed from attributes is lowered only as the range of "
                 "exists()/all() or the right operand of in: SQL has no list value"
             )
 
-        if (
-            operator == "size"
-            and len(operands) == 1
-            and isinstance(operands[0], Expr)
-            and operands[0].operator == "filter"
+    def value(self, expression: Expr) -> Any:
+        """Translate a node in a value position."""
+        operator = expression.operator
+        operands = expression.operands
+        if operator == "if":
+            return self._ternary(operands)
+
+        stored = self._declared_storage_value(expression)
+        if stored is not None:
+            return stored
+        # Lambda bodies arrive here, e.g. `and(...)` or `has(...)`. A comparison of two
+        # leaves takes the same NULL conventions as at the root.
+        if operator in _CONDITION_OPERATORS or (
+            operator in EQUALITY_FAMILY and len(operands) == 2 and _all_leaves(operands)
         ):
-            count = self._filtered_count(operands[0])
+            return self.predicate(expression)
+
+        folded = self._try_fold_value_list_macro(operator, operands)
+        if folded is not None:
+            return folded
+
+        self._refuse_list_value(operator, operands)
+
+        if operator == "size" and len(operands) == 1:
+            count = self._macro_size(operands[0])
             if count is not None:
                 return count
-
-        if (
-            operator == "size"
-            and len(operands) == 1
-            and isinstance(operands[0], Expr)
-            and operands[0].operator == "map"
-        ):
-            raise UnsupportedPlanError(
-                "size() over map() is not lowered: SQL has no list value to count, and a "
-                "projection that errors on an element denies the whole row"
-            )
 
         if operator == "hierarchy":
             target = self._resolve(operands[0])
             delimiter = self._resolve(operands[1]) if len(operands) == 2 else None
             return self._apply(operator, target, delimiter)
+
+        if operator == "double" and "double" not in self._overrides:
+            number = self._attribute_number(operands)
+            if number is not None:
+                return number
 
         self._require_known(operator)
         if operator in UNARY_VALUE_OPERATORS:
@@ -877,48 +940,30 @@ class Translator:
     def predicate(self, operand: Operand) -> Any:
         """Translate a node in a boolean position."""
         if isinstance(operand, Variable):
-            if operand.name in self._declared_names:
-                # A list where CEL needs a boolean is a type error too.
-                return null()
-            column = self._resolve_variable(operand.name)
-            if isinstance(getattr(column, "type", None), _NON_BOOLEAN_TYPES) or is_uuid(
-                column
-            ):
-                # A column of another type is a CEL type error: one UNKNOWN, which
-                # AND and OR absorb as CEL's && and || absorb the error.
-                return null()
-            return column
+            return self._attribute_predicate(operand.name)
         if isinstance(operand, Value):
             return operand.value
+        decides_row = self._decides_row
+        self._decides_row = decides_row and operand.operator in ("and", "or")
+        try:
+            return self._expression_predicate(operand, decides_row)
+        finally:
+            self._decides_row = decides_row
 
+    def _expression_predicate(self, operand: Expr, decides_row: bool) -> Any:
         operator = operand.operator
         operands = operand.operands
 
         if operator in _BOOLEAN_OPERATORS:
-            if operator != "not" and not operands:
-                # and_() / or_() with no arguments render an empty clause that
-                # .where() drops, returning every row. See #498.
-                raise UnsupportedPlanError(
-                    f"{operator!r} with no operands has no SQL rendering: SQLAlchemy "
-                    "emits an empty clause that .where() drops, which would return "
-                    "every row"
-                )
-            branches = [
-                require_boolean(self.predicate(o), f"{operator!r} operand")
-                for o in operands
-            ]
-            if operator == "and":
-                return and_(*branches)
-            if operator == "or":
-                return or_(*branches)
-            return not_(*branches)
+            return self._logical(operator, operands)
         if operator == "has" and "has" not in self._overrides:
             return self._presence(operands)
-        if operator == "if":
-            return self.value(operand)
         if operator == "dyn" and len(operands) == 1:
             return self.predicate(operands[0])
-        if operator == "index" or self._declared_collection(operand) is not None:
+        if (
+            operator in ("if", "index")
+            or self._declared_collection(operand) is not None
+        ):
             return self.value(operand)
 
         # Fold before override dispatch: overrides handle relations and columns,
@@ -928,7 +973,10 @@ class Translator:
             return folded
 
         _require_exact_int_literals(operator, operands)
-        if operator in ("eq", "ne", "lt", "le", "gt", "ge"):
+        if operator in _ORDERING_AND_EQUALITY:
+            ranged = self._range_comparison(operator, operands)
+            if ranged is not None:
+                return self._ranged(*ranged, decides_row)
             lookup = self._map_literal_lookup(operator, operands)
             if lookup is not None:
                 return lookup
@@ -936,12 +984,8 @@ class Translator:
             structural = self._structural_membership(operands)
             if structural is not None:
                 return structural
-            needle, haystack = operands if len(operands) == 2 else (None, None)
             if _null_member_unreachable(operands):
-                kept = [member for member in haystack.value if member is not None]
-                if not kept:
-                    return case((is_not_null(self._resolve(needle)), false()))
-                operands = (needle, Value(kept))
+                return self._without_null_members(*operands)
 
         if self._reads_declared_index(operands):
             return self._indexed_comparison(operator, operands)
@@ -950,47 +994,179 @@ class Translator:
             return membership
 
         self._require_known(operator)
-        has_nested_expression = not _all_leaves(operands)
-
+        if len(operands) == 2 and _all_leaves(operands):
+            return self._leaf_pair(operator, *operands)
         # Anything but `leaf op leaf` goes straight to an override, e.g. size(tags).
         override = self._overrides.get(operator)
-        if override is not None and (has_nested_expression or len(operands) != 2):
-            if operator in _LAMBDA_MACROS and (
-                len(operands) != 2
-                or not isinstance(operands[1], Expr)
-                or operands[1].operator != "lambda"
-            ):
-                raise UnsupportedPlanError(f"{operator} without a lambda")
-            resolved = [self._resolve(o) for o in operands]
-            if len(resolved) == 1:
-                resolved.append(None)
-            return _error_needle_unknown(
-                operator, operands, resolved[0], override(*resolved)
-            )
-
-        if len(operands) == 2 and has_nested_expression:
-            left = self._resolve(operands[0])
-            right = self._resolve(operands[1])
-            plain = self._apply(operator, left, right)
-            explicit_null = self._explicit_null_beside_expression(
-                operator, operands, (left, right), plain
-            )
-            if explicit_null is not None:
-                return explicit_null
-            return _error_needle_unknown(operator, operands, left, plain)
-
+        if override is not None:
+            return self._overridden(operator, operands, override)
         if len(operands) != 2:
             raise UnsupportedPlanError(f"{operator} with {len(operands)} operands")
 
-        # Two leaves in source order: `1 < R.attr.x` arrives value-first.
-        left_operand, right_operand = operands
-        if isinstance(left_operand, Variable) and isinstance(right_operand, Variable):
-            return self._field_to_field(operator, left_operand, right_operand)
-        if isinstance(left_operand, Value) and isinstance(right_operand, Value):
-            return self._apply(operator, left_operand.value, right_operand.value)
-        if isinstance(left_operand, Value):
-            return self._value_first(operator, left_operand, right_operand)
-        return self._column_first(operator, left_operand, right_operand)
+        left = self._resolve(operands[0])
+        right = self._resolve(operands[1])
+        against_null = _expression_against_null(operator, operands, (left, right))
+        if against_null is not None:
+            return against_null
+        plain = self._apply(operator, left, right)
+        explicit_null = self._explicit_null_beside_expression(
+            operator, operands, (left, right), plain
+        )
+        if explicit_null is not None:
+            return explicit_null
+        return _error_needle_unknown(operator, operands, left, plain)
+
+    def _attribute_predicate(self, name: str) -> Any:
+        """A bare attribute as a condition: its column if boolean, else a CEL type error,
+        one UNKNOWN, which AND and OR absorb as CEL's && and || absorb the error."""
+        if name in self._declared_names:
+            return null()
+        column = self._resolve_variable(name)
+        if isinstance(getattr(column, "type", None), _NON_BOOLEAN_TYPES) or is_uuid(
+            column
+        ):
+            return null()
+        return column
+
+    def _logical(self, operator: str, operands: tuple[Operand, ...]) -> Any:
+        if operator != "not" and not operands:
+            # and_() / or_() with no arguments render an empty clause that
+            # .where() drops, returning every row. See #498.
+            raise UnsupportedPlanError(
+                f"{operator!r} with no operands has no SQL rendering: SQLAlchemy "
+                "emits an empty clause that .where() drops, which would return "
+                "every row"
+            )
+        branches = [
+            require_boolean(self.predicate(o), f"{operator!r} operand")
+            for o in operands
+        ]
+        return {"and": and_, "or": or_, "not": not_}[operator](*branches)
+
+    def _without_null_members(self, needle: Operand, haystack: Value) -> Any:
+        """``in`` over a literal list whose null member the needle can never equal."""
+        kept = [member for member in haystack.value if member is not None]
+        if not kept:
+            return case((is_not_null(self._resolve(needle)), false()))
+        return self.predicate(Expr("in", (needle, Value(kept))))
+
+    def _overridden(
+        self, operator: str, operands: tuple[Operand, ...], override: Any
+    ) -> Any:
+        if operator in _LAMBDA_MACROS and (
+            len(operands) != 2
+            or not isinstance(operands[1], Expr)
+            or operands[1].operator != "lambda"
+        ):
+            raise UnsupportedPlanError(f"{operator} without a lambda")
+        resolved = [self._resolve(o) for o in operands]
+        if len(resolved) == 1:
+            resolved.append(None)
+        return _error_needle_unknown(
+            operator, operands, resolved[0], override(*resolved)
+        )
+
+    def _leaf_pair(self, operator: str, left: Operand, right: Operand) -> Any:
+        """Two leaves in source order: ``1 < R.attr.x`` arrives value-first."""
+        if isinstance(left, Variable) and isinstance(right, Variable):
+            return self._field_to_field(operator, left, right)
+        if isinstance(left, Value) and isinstance(right, Value):
+            return self._apply(operator, left.value, right.value)
+        if isinstance(left, Value):
+            return self._value_first(operator, left, right)
+        return self._column_first(operator, left, right)
+
+    # -- whole-number steps of a column --------------------------------------------------
+
+    def _ranged(self, ranged: Expr, defined: Expr | None, decides_row: bool) -> Any:
+        """A range that is false where its conversion is an error. That filters the same
+        rows while only AND and OR stand above it, so the bare range is kept there for the
+        column's index; under a NOT or as any other operand it is UNKNOWN outside
+        ``defined``, which keeps the row denied under either polarity."""
+        predicate = self.predicate(ranged)
+        if defined is None or decides_row:
+            return predicate
+        return case((self.predicate(defined), predicate))
+
+    def _range_comparison(
+        self, operator: str, operands: tuple[Operand, ...]
+    ) -> tuple[Expr, Expr | None] | None:
+        """``int(x)`` or ``getFullYear(timestamp(x))`` against a whole literal, as the range
+        of ``x`` that gives it and the range where the conversion is defined (None for
+        everywhere the comparison itself is not UNKNOWN), else None.
+
+        Both step through the whole numbers as ``x`` grows, so each comparison is a
+        bound on ``x`` itself: the column stays bare, and an index on it still serves.
+        """
+        if len(operands) != 2:
+            return None
+        stepped, bound = operands
+        if isinstance(stepped, Value):
+            stepped, bound = bound, stepped
+            operator = MIRRORED_OPERATORS.get(operator, operator)
+        if (
+            not isinstance(stepped, Expr)
+            or len(stepped.operands) != 1
+            or stepped.operator in self._overrides
+            or not _small_whole(bound)
+        ):
+            return None
+        whole = int(bound.value)
+        defined = None
+        if stepped.operator == "int":
+            steps = self._int_steps(stepped.operands[0])
+            if steps is not None:
+                *steps, defined = steps
+        elif stepped.operator == "getFullYear" and 1 < whole < 9998:
+            steps = _year_steps(stepped.operands[0])
+        else:
+            return None
+        if steps is None:
+            return None
+        at_least, at_most = steps
+        if operator == "eq":
+            return Expr("and", (at_least(whole), at_most(whole))), defined
+        if operator == "ne":
+            return Expr("or", (at_most(whole - 1), at_least(whole + 1))), defined
+        if operator in ("ge", "gt"):
+            return at_least(whole + (operator == "gt")), defined
+        return at_most(whole - (operator == "lt")), defined
+
+    def _int_steps(self, subject: Operand) -> Any:
+        """Bounds on a number attribute for ``int()`` of it, which truncates toward zero
+        and is an error outside int64."""
+        if not isinstance(subject, Variable):
+            return None
+        type_ = getattr(self._attr_map.get(subject.name), "type", None)
+        if isinstance(type_, Integer):
+            # The integers whose double, which is what CEL reads, lies inside int64.
+            limit: float = 2**63 - 512
+        elif isinstance(type_, Float):
+            limit = float(2**63)
+        else:
+            return None
+
+        def at_least(whole: int) -> Expr:
+            floor = (
+                Expr("ge", (subject, Value(whole)))
+                if whole > 0
+                else Expr("gt", (subject, Value(whole - 1)))
+            )
+            return Expr("and", (floor, Expr("lt", (subject, Value(limit)))))
+
+        def at_most(whole: int) -> Expr:
+            ceiling = (
+                Expr("le", (subject, Value(whole)))
+                if whole < 0
+                else Expr("lt", (subject, Value(whole + 1)))
+            )
+            return Expr("and", (ceiling, Expr("gt", (subject, Value(-limit)))))
+
+        defined = Expr(
+            "and",
+            (Expr("gt", (subject, Value(-limit))), Expr("lt", (subject, Value(limit)))),
+        )
+        return at_least, at_most, defined
 
     def _presence(self, operands: tuple[Operand, ...]) -> Any:
         """``has(x)``, the presence test the planner emits from Cerbos 0.57.0.
@@ -1151,6 +1327,36 @@ def _small_whole(operand: Operand) -> bool:
         and not isinstance(value, bool)
         and float(value).is_integer()
         and abs(value) < _EXACT_INT_BOUND
+    )
+
+
+def _guarded(guards: list[Any], answer: Any) -> Any:
+    """``answer``, UNKNOWN unless every guard holds."""
+    return case((and_(*guards), answer)) if guards else answer
+
+
+def _literal_membership(needle: Any, haystack: Any) -> Any:
+    """``in`` between two plan literals, folded."""
+    if isinstance(haystack, list):
+        held = any(cel_literal_equal(needle, member) for member in haystack)
+    elif isinstance(haystack, dict):
+        held = needle in haystack
+    else:
+        raise UnsupportedPlanError("in requires a list or map on its right")
+    return true() if held else false()
+
+
+def _year_steps(subject: Operand) -> Any:
+    """Bounds on a timestamp for its UTC year."""
+    if not isinstance(subject, Expr) or subject.operator != "timestamp":
+        return None
+
+    def new_year(year: int) -> Expr:
+        return Expr("timestamp", (Value(f"{year:04d}-01-01T00:00:00Z"),))
+
+    return (
+        lambda year: Expr("ge", (subject, new_year(year))),
+        lambda year: Expr("lt", (subject, new_year(year + 1))),
     )
 
 

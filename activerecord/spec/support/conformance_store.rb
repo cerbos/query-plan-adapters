@@ -130,7 +130,7 @@ module ConformanceStore
       create_table :adversarial_categories, id: false, force: true do |t|
         t.string :id, null: false, primary_key: true
         t.string :name, null: false
-        t.string :resource_id, null: false
+        t.string :resource_id, null: false, index: {unique: true}
       end
 
       create_table :adversarial_sub_categories, id: false, force: true do |t|
@@ -290,6 +290,8 @@ class AdvResource < ActiveRecord::Base
   has_many :bool_list_elements,
     class_name: "AdvBoolListElement", foreign_key: :resource_id, primary_key: :id
   has_many :categories, class_name: "AdvCategory", foreign_key: :resource_id, primary_key: :id
+  # The same rows as a to-one: a seed owns at most one category, which the unique index holds.
+  has_one :main_category, class_name: "AdvCategory", foreign_key: :resource_id, primary_key: :id
   # To-one, so `parent.<column>` becomes a scalar subquery. The adapter refuses a `has_many`.
   has_one :parent, class_name: "AdvParent", foreign_key: :resource_id, primary_key: :id
   belongs_to :peer, class_name: "AdvResource", optional: true

@@ -831,6 +831,25 @@ function handleArithmeticComparison(
     );
   }
 
+  const nested = nestedColumnFunction(arithExpr, context);
+
+  if (nested !== undefined) {
+    const bound = resolveOperand(otherOperand, context);
+
+    if (!isResolvedValue(bound) || !isNumber(bound.value)) {
+      throw new UnsupportedQueryPlanError(
+        `${arithOp} operator with field references requires a value on the other side of the comparison`
+      );
+    }
+
+    return solveColumnFunction(
+      context,
+      nested,
+      arithIsLeft ? operator : mirrorOperator(operator),
+      bound.value
+    );
+  }
+
   const arithLeft = resolveOperand(arithLeftOp, context);
   const arithRight = resolveOperand(arithRightOp, context);
   const other = resolveOperand(otherOperand, context);
@@ -861,32 +880,49 @@ function handleArithmeticComparison(
     );
   }
 
-  let fieldRef: ResolvedFieldReference;
-  let constant: Value;
-  let fieldIsLeft: boolean;
+  const { fieldRef, constant, fieldIsLeft } = fieldAndConstant(arithOp, arithLeft, arithRight);
 
-  if (isResolvedFieldReference(arithLeft) && isResolvedValue(arithRight)) {
-    fieldRef = arithLeft;
-    constant = arithRight.value;
-    fieldIsLeft = true;
-  } else if (
-    isResolvedValue(arithLeft) &&
-    isResolvedFieldReference(arithRight)
-  ) {
-    fieldRef = arithRight;
-    constant = arithLeft.value;
-    fieldIsLeft = false;
-  } else {
+  // The comparison operator was normalized arithmetic-side-first by the caller; if the
+  // arithmetic was written on the RIGHT of the comparison, direction was already mirrored.
+  const effectiveOperator = arithIsLeft ? operator : mirrorOperator(operator);
+
+  if (arithOp === "add" && isString(constant)) {
+    return concatenationComparison(
+      context,
+      fieldRef,
+      constant,
+      fieldIsLeft,
+      effectiveOperator,
+      other.value
+    );
+  }
+
+  if (!isNumber(constant) || !isNumber(other.value)) {
+    throw new UnsupportedQueryPlanError(`${arithOp} comparison requires numeric operands`);
+  }
+
+  const step = arithmeticStep(arithOp, constant, fieldIsLeft);
+
+  return solveColumnFunction(context, { fieldRef, ...step }, effectiveOperator, other.value);
+}
+
+/** The one column and the one constant of a binary arithmetic, refusing a CEL no-overload pair. */
+function fieldAndConstant(
+  arithOp: string,
+  left: ResolvedOperand,
+  right: ResolvedOperand
+) {
+  const fieldIsLeft = isResolvedFieldReference(left);
+  const [field, value] = fieldIsLeft ? [left, right] : [right, left];
+
+  if (!isResolvedFieldReference(field) || !isResolvedValue(value)) {
     throw new UnsupportedQueryPlanError(
       `${arithOp} operator requires exactly one field reference and one value, or two values`
     );
   }
 
-  // The comparison operator was normalized arithmetic-side-first by the caller; if the
-  // arithmetic was written on the RIGHT of the comparison, direction was already mirrored.
-  let effectiveOperator = arithIsLeft ? operator : mirrorOperator(operator);
-
-  const declared = fieldRef.valueType;
+  const constant = value.value;
+  const declared = field.valueType;
   const declaredString = declared === "string";
 
   if (
@@ -899,80 +935,160 @@ function handleArithmeticComparison(
     );
   }
 
-  // String concatenation solving (eq/ne only).
-  if (arithOp === "add" && isString(constant)) {
-    if (effectiveOperator !== "eq" && effectiveOperator !== "ne") {
-      throw new UnsupportedQueryPlanError(
-        `Operator ${effectiveOperator} is not supported with string concatenation`
-      );
-    }
+  return { fieldRef: field, constant, fieldIsLeft };
+}
 
-    const solvedValue = solveAdd(other.value, constant, fieldIsLeft);
-
-    if (solvedValue === null) {
-      // A contradictory / exhaustive pair remains SQL UNKNOWN for a missing field.
-      // An empty IN or an empty filter loses that error when an outer NOT is applied.
-      const equality = buildFieldFilter(fieldRef, "equals", other.value);
-      const inequality = buildFieldFilter(fieldRef, "not", other.value);
-
-      return effectiveOperator === "eq"
-        ? { AND: [equality, inequality] }
-        : { OR: [equality, inequality] };
-    }
-
-    // null + "x" is a CEL error, so the solved comparison stays UNKNOWN for a NULL column even
-    // where the field is sent as an explicit null.
-    const erroring = { ...fieldRef, nullAttributeRepresentation: "omitted" as const };
-
-    return buildComparisonFilter(context, erroring, effectiveOperator, solvedValue);
+/** `column + "lit" == bound` (and `!=`), solved for the column by stripping the literal. */
+function concatenationComparison(
+  context: TranslationContext,
+  fieldRef: ResolvedFieldReference,
+  constant: string,
+  fieldIsLeft: boolean,
+  operator: string,
+  bound: Value
+): PrismaFilter {
+  if (operator !== "eq" && operator !== "ne") {
+    throw new UnsupportedQueryPlanError(
+      `Operator ${operator} is not supported with string concatenation`
+    );
   }
 
-  if (!isNumber(constant) || !isNumber(other.value)) {
-    throw new UnsupportedQueryPlanError(`${arithOp} comparison requires numeric operands`);
+  const solvedValue = solveAdd(bound, constant, fieldIsLeft);
+
+  if (solvedValue === null) {
+    // A contradictory / exhaustive pair remains SQL UNKNOWN for a missing field.
+    // An empty IN or an empty filter loses that error when an outer NOT is applied.
+    const equality = buildFieldFilter(fieldRef, "equals", bound);
+    const inequality = buildFieldFilter(fieldRef, "not", bound);
+
+    return operator === "eq" ? { AND: [equality, inequality] } : { OR: [equality, inequality] };
   }
 
-  if (arithOp === "mult" && constant === 0) {
+  // null + "x" is a CEL error, so the solved comparison stays UNKNOWN for a NULL column even
+  // where the field is sent as an explicit null.
+  const erroring = { ...fieldRef, nullAttributeRepresentation: "omitted" as const };
+
+  return buildComparisonFilter(context, erroring, operator, solvedValue);
+}
+
+/** The column side of a comparison as a monotone function of its one column. */
+type ColumnFunction = {
+  fieldRef: ResolvedFieldReference;
+  apply: (x: number) => number;
+  /** Whether `apply` reverses the order of its argument. */
+  decreasing: boolean;
+};
+
+/**
+ * `v ⊕ c` (or `c ⊕ v`) as a function of `v`. Adding, subtracting, and multiplying or dividing by a
+ * non-zero constant are each monotone over the doubles, whatever rounding does to them.
+ */
+function arithmeticStep(
+  arithOp: string,
+  c: number,
+  columnIsLeft: boolean
+): Pick<ColumnFunction, "apply" | "decreasing"> {
+  if (arithOp === "mult" && c === 0) {
     throw new UnsupportedQueryPlanError(
       "Multiplication by a constant zero must be folded by the Cerbos planner"
     );
   }
 
-  if (arithOp === "div" && !fieldIsLeft) {
+  if (arithOp === "div" && !columnIsLeft) {
     throw new UnsupportedQueryPlanError(
       "Division by a column is not supported: the comparison cannot be solved to a plain column filter"
     );
   }
 
-  if (arithOp === "div" && constant === 0) {
+  if (arithOp === "div" && c === 0) {
     throw new UnsupportedQueryPlanError("Division by a constant zero is not supported");
   }
 
-  if (!ARITHMETIC_OPERATORS.has(arithOp)) {
-    throw new UnsupportedQueryPlanError(`Unsupported operator: ${arithOp}`);
+  switch (arithOp) {
+    case "add":
+      return { apply: (v) => v + c, decreasing: false };
+    case "sub":
+      return columnIsLeft
+        ? { apply: (v) => v - c, decreasing: false }
+        : { apply: (v) => c - v, decreasing: true };
+    case "mult":
+      return { apply: (v) => v * c, decreasing: c < 0 };
+    case "div":
+      return { apply: (v) => v / c, decreasing: c < 0 };
+    default:
+      throw new UnsupportedQueryPlanError(`Unsupported operator: ${arithOp}`);
+  }
+}
+
+/**
+ * `(column ⊕ c1) ⊕ c2 ...`: arithmetic whose column side is itself arithmetic over one number
+ * column and constants. Each step is monotone, so the chain is, and is solved like one step.
+ * Undefined for anything else, which the caller translates or refuses as before.
+ */
+function nestedColumnFunction(
+  expr: OperatorOperand,
+  context: TranslationContext
+): ColumnFunction | undefined {
+  if (expr.operands.length !== 2) return undefined;
+
+  const isChain = (operand: PlanExpressionOperand): operand is OperatorOperand =>
+    isOperatorOperand(operand) &&
+    ARITHMETIC_OPERATORS.has(operand.operator) &&
+    tryFoldValueExpression(operand, context) === null;
+
+  const columnIndex = expr.operands.findIndex(isChain);
+  const inner = expr.operands[columnIndex];
+
+  if (inner === undefined || !isChain(inner)) return undefined;
+  const constant = resolveOperand(expr.operands[1 - columnIndex]!, context);
+
+  if (!isResolvedValue(constant) || !isNumber(constant.value)) return undefined;
+  const column = nestedColumnFunction(inner, context) ?? singleColumnFunction(inner, context);
+
+  if (column === undefined) return undefined;
+  const step = arithmeticStep(expr.operator, constant.value, columnIndex === 0);
+
+  return {
+    fieldRef: column.fieldRef,
+    apply: (x) => step.apply(column.apply(x)),
+    decreasing: column.decreasing !== step.decreasing,
+  };
+}
+
+/** `column ⊕ c` or `c ⊕ column` over a number column and a number constant. */
+function singleColumnFunction(
+  expr: OperatorOperand,
+  context: TranslationContext
+): ColumnFunction | undefined {
+  const columnIndex = expr.operands.findIndex(isNamedOperand);
+  const column = expr.operands[columnIndex];
+
+  if (expr.operands.length !== 2 || column === undefined || !isNamedOperand(column)) {
+    return undefined;
   }
 
-  // The column side as a non-decreasing function of `y`, where `y` is the column or, when the
-  // arithmetic reverses the order (`c - x`, a negative multiplier or divisor), its negation —
-  // negating a double is exact, so `c - x` is `c + y` and `x * c` is `y * -c`.
-  const c = constant;
+  const constant = resolveOperand(expr.operands[1 - columnIndex]!, context);
+  const fieldRef = resolveFieldReference(column.name, context);
 
-  const decreasing =
-    (arithOp === "sub" && !fieldIsLeft) || ((arithOp === "mult" || arithOp === "div") && c < 0);
+  if (
+    !isResolvedValue(constant) ||
+    !isNumber(constant.value) ||
+    (fieldRef.valueType !== undefined && fieldRef.valueType !== "number")
+  ) {
+    return undefined;
+  }
 
-  const f = (y: number): number => {
-    switch (arithOp) {
-      case "add":
-        return y + c;
-      case "sub":
-        return fieldIsLeft ? y - c : c + y;
-      case "mult":
-        return decreasing ? y * -c : y * c;
-      default:
-        return decreasing ? y / -c : y / c;
-    }
-  };
+  return { fieldRef, ...arithmeticStep(expr.operator, constant.value, columnIndex === 0) };
+}
 
-  const solvedOperator = effectiveOperator === "ne" ? "eq" : effectiveOperator;
+/** `g(column) CMP value`, solved for the column over the doubles (see solveMonotone). */
+function solveColumnFunction(
+  context: TranslationContext,
+  { fieldRef, apply, decreasing }: ColumnFunction,
+  operator: string,
+  value: number
+): PrismaFilter {
+  const solvedOperator = operator === "ne" ? "eq" : operator;
 
   if (
     solvedOperator !== "eq" &&
@@ -981,14 +1097,20 @@ function handleArithmeticComparison(
     solvedOperator !== "gt" &&
     solvedOperator !== "ge"
   ) {
-    throw new UnsupportedQueryPlanError(`Operator ${effectiveOperator} is not supported with arithmetic`);
+    throw new UnsupportedQueryPlanError(`Operator ${operator} is not supported with arithmetic`);
   }
 
-  const solved = solveMonotone(f, solvedOperator, other.value);
+  // Solved as a non-decreasing function of `y`: the column, or its negation when the arithmetic
+  // reverses the order (`c - x`, a negative multiplier or divisor). Negating a double is exact.
+  const solved = solveMonotone(
+    decreasing ? (y) => apply(-y) : apply,
+    solvedOperator,
+    value
+  );
 
   const interval = decreasing ? negateInterval(solved) : solved;
 
-  if (effectiveOperator !== "ne") {
+  if (operator !== "ne") {
     return buildIntervalFilter(context, fieldRef, interval);
   }
 

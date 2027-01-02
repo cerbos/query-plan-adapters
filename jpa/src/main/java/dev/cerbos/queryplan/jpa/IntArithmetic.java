@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -18,6 +18,7 @@ import com.google.protobuf.Value;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /**
@@ -52,15 +53,23 @@ final class IntArithmetic {
     /** 2^53: within it a double holds every integer, so a bigint-to-double cast is exact. */
     private static final BigInteger EXACT_DOUBLE = BigInteger.ONE.shiftLeft(53);
     private static final double INT64_LIMIT = 0x1p63;
+    /** The inclusive value range of each integral column type narrower than int64. */
+    private static final Map<Class<?>, long[]> INTEGRAL_RANGES = Map.of(
+            Integer.class, new long[] {Integer.MIN_VALUE, Integer.MAX_VALUE},
+            Short.class, new long[] {Short.MIN_VALUE, Short.MAX_VALUE},
+            Byte.class, new long[] {Byte.MIN_VALUE, Byte.MAX_VALUE});
 
     private final CriteriaBuilder cb;
     private final TriPredicate tri;
     private final LeafTranslator leaf;
     private final ArithmeticTranslator doubles;
     private final ComparisonTranslator comparisons;
+    private final SizeTranslator sizes;
 
     IntArithmetic(CriteriaBuilder cb, TriPredicate tri, LeafTranslator leaf,
-                  ArithmeticTranslator doubles, ComparisonTranslator comparisons) {
+                  ArithmeticTranslator doubles, ComparisonTranslator comparisons,
+                  SizeTranslator sizes) {
+        this.sizes = sizes;
         this.cb = cb;
         this.tri = tri;
         this.leaf = leaf;
@@ -90,23 +99,15 @@ final class IntArithmetic {
                 return switch (e.getOperator()) {
                     case "int", "size" -> CelType.INT;
                     case "double" -> CelType.DOUBLE;
-                    case "mod" -> {
-                        if (e.getOperandsCount() != 2) {
-                            yield null;
-                        }
-                        CelType l = typeOf(e.getOperands(0), scope);
-                        CelType r = typeOf(e.getOperands(1), scope);
-                        if (l == null || r == null) {
-                            yield null;
-                        }
-                        yield l == CelType.DOUBLE || r == CelType.DOUBLE
-                                || l == CelType.ERROR || r == CelType.ERROR
-                                ? CelType.ERROR : CelType.INT;
+                    case "add", "sub", "mult", "div", "mod" -> {
+                        CelType type = e.getOperandsCount() == 2
+                                ? combine(typeOf(e.getOperands(0), scope),
+                                        typeOf(e.getOperands(1), scope))
+                                : null;
+                        // % has no double overload, and types its literals as ints.
+                        yield type == null || !"mod".equals(e.getOperator()) ? type
+                                : type == CelType.INT || type == CelType.LITERAL ? CelType.INT : CelType.ERROR;
                     }
-                    case "add", "sub", "mult", "div" -> e.getOperandsCount() == 2
-                            ? combine(typeOf(e.getOperands(0), scope),
-                                    typeOf(e.getOperands(1), scope))
-                            : null;
                     default -> null;
                 };
             }
@@ -185,7 +186,7 @@ final class IntArithmetic {
             return tri.unknown();
         }
         if (l instanceof IntNode.Constant lc && r instanceof IntNode.Constant rc) {
-            return constant(holds(op, Long.compare(lc.value(), rc.value())));
+            return tri.constant(ComparisonTranslator.holds(op, Long.compare(lc.value(), rc.value())));
         }
         if (r instanceof IntNode.Constant rc) {
             return againstConstant(op, (IntNode.Sql) l, rc.value());
@@ -193,7 +194,8 @@ final class IntArithmetic {
         if (l instanceof IntNode.Constant lc) {
             return againstConstant(NormalizedBinary.mirror(op), (IntNode.Sql) r, lc.value());
         }
-        return compare(op, ((IntNode.Sql) l).build().get(), ((IntNode.Sql) r).build().get());
+        return LeafTranslator.compare(cb, op, ((IntNode.Sql) l).build().get(),
+                ((IntNode.Sql) r).build().get());
     }
 
     private static boolean containsDivision(Operand o) {
@@ -215,27 +217,7 @@ final class IntArithmetic {
     }
 
     private Predicate compare(String op, Expression<Long> e, long c) {
-        return switch (op) {
-            case "eq" -> cb.equal(e, c);
-            case "ne" -> cb.notEqual(e, c);
-            case "lt" -> cb.lt(e, c);
-            case "gt" -> cb.gt(e, c);
-            case "le" -> cb.le(e, c);
-            case "ge" -> cb.ge(e, c);
-            default -> throw Refusals.internal("Unsupported int comparison operator: " + op);
-        };
-    }
-
-    private Predicate compare(String op, Expression<Long> l, Expression<Long> r) {
-        return switch (op) {
-            case "eq" -> cb.equal(l, r);
-            case "ne" -> cb.notEqual(l, r);
-            case "lt" -> cb.lessThan(l, r);
-            case "gt" -> cb.greaterThan(l, r);
-            case "le" -> cb.lessThanOrEqualTo(l, r);
-            case "ge" -> cb.greaterThanOrEqualTo(l, r);
-            default -> throw Refusals.internal("Unsupported int comparison operator: " + op);
-        };
+        return LeafTranslator.compare(cb, op, e, (Object) c);
     }
 
     /**
@@ -309,23 +291,7 @@ final class IntArithmetic {
     }
 
     private Predicate nullUnless(IntNode.Sql e, boolean result) {
-        return tri.baseUnlessUnknown(constant(result), () -> cb.isNull(e.build().get()));
-    }
-
-    private Predicate constant(boolean result) {
-        return result ? cb.conjunction() : cb.disjunction();
-    }
-
-    private static boolean holds(String op, int cmp) {
-        return switch (op) {
-            case "eq" -> cmp == 0;
-            case "ne" -> cmp != 0;
-            case "lt" -> cmp < 0;
-            case "gt" -> cmp > 0;
-            case "le" -> cmp <= 0;
-            case "ge" -> cmp >= 0;
-            default -> throw Refusals.internal("Unsupported int comparison operator: " + op);
-        };
+        return tri.baseUnlessUnknown(tri.constant(result), () -> cb.isNull(e.build().get()));
     }
 
     private IntNode lower(Operand o, Scope scope) {
@@ -347,6 +313,11 @@ final class IntArithmetic {
                 String op = e.getOperator();
                 yield switch (op) {
                     case "int" -> conversion(e, scope);
+                    case "size" -> {
+                        Supplier<Expression<Long>> count = sizes.count(e, scope);
+                        yield count == null ? new IntNode.Error() : new IntNode.Sql(count,
+                                BigInteger.ZERO, BigInteger.valueOf(Integer.MAX_VALUE));
+                    }
                     case "add", "sub", "mult", "div", "mod" -> {
                         if (e.getOperandsCount() != 2) {
                             throw Refusals.malformed(op + " requires exactly 2 operands");
@@ -385,13 +356,10 @@ final class IntArithmetic {
         }
         String variable = arg.getVariable();
         Class<?> type = scope.path(variable).getJavaType();
-        if (Integer.class.equals(type) || Short.class.equals(type) || Byte.class.equals(type)) {
-            long lo = Integer.class.equals(type) ? Integer.MIN_VALUE
-                    : Short.class.equals(type) ? Short.MIN_VALUE : Byte.MIN_VALUE;
-            long hi = Integer.class.equals(type) ? Integer.MAX_VALUE
-                    : Short.class.equals(type) ? Short.MAX_VALUE : Byte.MAX_VALUE;
+        long[] range = INTEGRAL_RANGES.get(type);
+        if (range != null) {
             return new IntNode.Sql(() -> cb.toLong(numericPath(variable, scope)),
-                    BigInteger.valueOf(lo), BigInteger.valueOf(hi));
+                    BigInteger.valueOf(range[0]), BigInteger.valueOf(range[1]));
         }
         if (Long.class.equals(type)) {
             return new IntNode.Sql(() -> longPath(variable, scope), INT64_MIN, INT64_MAX);

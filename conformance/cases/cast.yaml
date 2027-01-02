@@ -31,6 +31,13 @@ cases:
   condition:
     match:
       expr: 'int(R.attr.aDouble) == 22 || R.attr.parent.inner.aString.endsWith("dept")'
+- id: 'cast/int/negated-double-out-of-range'
+  tier: adversarial
+  intent: 'The negation of int() of a double attribute ordered against zero (!(int(aDouble) >= 0)).'
+  trap: 'g1''s -9.5e18 is below int64, a range error CEL denies under both polarities: only a5 and b3 are allowed. A range solved for the positive polarity (aDouble > -1 and below 2^63) turns true for g1 once NOT wraps it. Found by fuzzing (fuzz/s197/0162, sqlalchemy / sqlite).'
+  condition:
+    match:
+      expr: '!(int(R.attr.aDouble) >= 0)'
 - id: 'cast/int/malformed-string'
   tier: adversarial
   intent: 'int() over a string attribute compared with a threshold (int(aString) > 50).'
@@ -246,3 +253,24 @@ cases:
   degenerate:
     oracle: empty
     reason: 'CEL prints a number attribute without a sign on zero, so no seed prints "-0". A translation that solves for the double -0.0 grants every zero row.'
+- id: 'cast/double/number-attribute'
+  tier: adversarial
+  intent: 'double() of a number attribute compared with double literals (double(aNumber) == 2147483647.0 || double(aNumber) < -4.5).'
+  trap: 'An attribute is already a double, so the conversion is the identity. A cast to a single-precision float rounds n1''s 2147483647 to 2147483648, and a literal truncated to fit an integer column turns < -4.5 into < -4 or < -5: only n1 and a5 (-5) are allowed.'
+  condition:
+    match:
+      expr: 'double(R.attr.aNumber) == 2147483647.0 || double(R.attr.aNumber) < -4.5'
+- id: 'cast/double/negated-number-through-to-one'
+  tier: adversarial
+  intent: 'The negation of double() of a number read through the to-one peer (!(double(peer.aNumber) >= 10.0)).'
+  trap: 'A row with no peer is a missing attribute, so it is denied under both polarities: only a3 and b1, whose peers hold 2 and 5, are allowed. A LEFT JOIN read as NULL under NOT, or a cast wrapped in COALESCE, grants the peerless rows.'
+  condition:
+    match:
+      expr: '!(double(R.attr.peer.aNumber) >= 10.0)'
+- id: 'cast/double/negated-double-attribute'
+  tier: adversarial
+  intent: 'The negation of double() of a double attribute ordered against zero (!(double(aDouble) < 0.0)).'
+  trap: 'a3 has no aDouble: the conversion errors and the row stays denied under the negation. i5 holds -0.0, which is not below 0.0, so it is allowed.'
+  condition:
+    match:
+      expr: '!(double(R.attr.aDouble) < 0.0)'

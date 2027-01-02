@@ -26,6 +26,9 @@ module Cerbos
 
       def boolean?(value) = value == true || value == false
 
+      # Whether a constant is a list or a map, which a scalar never equals.
+      def composite?(value) = value.is_a?(Array) || value.is_a?(Hash)
+
       # A whole number, whatever its Ruby class: the gRPC SDK delivers every plan number as a
       # Float, and the JSON wire as an Integer when it is integral.
       def integral?(value)

@@ -19,7 +19,7 @@ import {
   valueTypeOf,
 } from "./mapper";
 import { getOperandAt, isExpression, isValue, isVariable } from "./operands";
-import { isBoolean, isString, triple } from "./narrowing";
+import { isBoolean, isString, lookup, triple } from "./narrowing";
 import type { MongoValue } from "./expression";
 
 /**
@@ -68,34 +68,27 @@ export const truth = (node: PlanExpressionOperand, mapper: ScopedMapper, bound: 
 
   if (!isExpression(node)) throw new UnsupportedQueryPlanError("Invalid Cerbos expression structure");
 
-  switch (node.operator) {
-    case "and":
-      return allOf(node.operands.map((child) => truth(child, mapper, bound)));
-    case "or":
-      return anyOf(node.operands.map((child) => truth(child, mapper, bound)));
-    case "not":
-      return negate(truth(getOperandAt(node.operands, 0, "not requires an operand"), mapper, bound));
-    case "exists":
-    case "all":
-    case "exists_one":
-      return macro(node, mapper, bound);
-    case "if":
-      return ternary(node, mapper, bound);
-    case "has":
-      return presence(node, mapper, bound);
-    case "filter":
-    case "map":
-    case "except":
-    case "intersect":
-    case "list":
-    case "struct":
-      // A list or map where CEL needs a boolean is a runtime type error.
-      return null;
-    default:
-      if (LEAF_OPERATORS.has(node.operator)) return leaf(node, mapper, bound);
-      throw new UnsupportedQueryPlanError(`${node.operator} has no three-valued aggregation form`);
+  const { operator, operands } = node;
+
+  if (operator === "and" || operator === "or") {
+    const values = operands.map((child) => truth(child, mapper, bound));
+
+    return operator === "and" ? allOf(values) : anyOf(values);
   }
+
+  if (operator === "not") return negate(truth(getOperandAt(operands, 0, "not requires an operand"), mapper, bound));
+
+  // A list or map where CEL needs a boolean is a runtime type error.
+  if (NON_BOOLEAN_OPERATORS.has(operator)) return null;
+
+  const evaluate = lookup(TRUTH_OPERATORS, operator) ?? (LEAF_OPERATORS.has(operator) ? leaf : undefined);
+
+  if (!evaluate) throw new UnsupportedQueryPlanError(`${operator} has no three-valued aggregation form`);
+
+  return evaluate(node, mapper, bound);
 };
+
+const NON_BOOLEAN_OPERATORS = new Set(["filter", "map", "except", "intersect", "list", "struct"]);
 
 const allOf = (values: MongoValue[]): MongoValue =>
   withValues(values, (list) => ({
@@ -152,7 +145,65 @@ const leaf = (node: PlanExpression, mapper: ScopedMapper, bound: Bound): MongoVa
     );
   }
 
-  return guarded(evaluates(node, mapper, bound), buildAggregationExpression(node, mapper));
+  return guardedValue(node, mapper, bound);
+};
+
+/** Every filter() and map() under `node` that its scope evaluates: none inside another macro's lambda. */
+const listMacrosIn = (node: PlanExpressionOperand): PlanExpression[] => {
+  if (!isExpression(node)) return [];
+
+  if (node.operator === "filter" || node.operator === "map") return [node];
+
+  return LAMBDA_OPERATORS.has(node.operator) ? [] : node.operands.flatMap(listMacrosIn);
+};
+
+type Sharing = {
+  /** The mapper that reads each bound macro through its variable. */
+  scope: ScopedMapper;
+  /** Wraps what was rendered in `scope` in the bindings it reads. */
+  bind: (rendered: MongoValue) => MongoValue;
+};
+
+/**
+ * A scope that binds each filter() and map() under `node` to a variable, which the guard of
+ * `node` and its value then both read, and `bind`, which wraps what is rendered in that scope.
+ * Rendered by each reader instead, a macro nested in another is written out again at every level,
+ * and the expression doubles per level. A filter() or map() is null where it raises and never
+ * aborts the query, so evaluating it ahead of a branch that would have skipped it returns the same
+ * value.
+ */
+const sharing = (node: PlanExpressionOperand, mapper: ScopedMapper, bound: Bound): Sharing => {
+  const macros = listMacrosIn(node).filter((macro) => !mapper.shared?.has(macro));
+
+  if (macros.length === 0) return { scope: mapper, bind: (rendered) => rendered };
+
+  const shared = new Map(mapper.shared);
+  const vars: Record<string, MongoValue> = {};
+
+  for (const macro of macros) {
+    // Numbered past the enclosing scope's, so a nested binding never shadows one still read.
+    const name = `cerbos_shared${shared.size}`;
+
+    vars[name] = macro.operator === "filter" ? filterValue(macro, mapper, bound) : mapValue(macro, mapper, bound);
+    shared.set(macro, `$$${name}`);
+  }
+
+  return { scope: { ...mapper, shared }, bind: (rendered) => ({ $let: { vars, in: rendered } }) };
+};
+
+/**
+ * `node` where every operand evaluates and `otherwise` where one raises, each filter() and map()
+ * under it read once. `wrap` is applied to the value.
+ */
+const guardedValue = (
+  node: PlanExpressionOperand,
+  mapper: ScopedMapper,
+  bound: Bound,
+  wrap: (value: MongoValue) => MongoValue = (value) => value,
+): MongoValue => {
+  const { scope, bind } = sharing(node, mapper, bound);
+
+  return bind(guarded(evaluates(node, scope, bound), wrap(buildAggregationExpression(node, scope))));
 };
 
 /**
@@ -183,16 +234,22 @@ const evaluates = (node: PlanExpressionOperand, mapper: ScopedMapper, bound: Bou
   if (node.operator === "and" || node.operator === "or") {
     const decisive = node.operator === "or";
 
-    const operands = node.operands.map((child) => ({
-      evaluates: evaluates(child, mapper, bound),
-      value: buildAggregationExpression(child, mapper),
-    }));
+    // Each operand's value where it evaluates and null where it raises, read once: an operand
+    // written out per test would double a nested `&&` or `||` at every level.
+    const operands = node.operands.map((child) =>
+      guarded(evaluates(child, mapper, bound), buildAggregationExpression(child, mapper)),
+    );
 
     return {
-      $or: [
-        ...operands.map(({ evaluates: e, value }) => ok([e, { $eq: [value, decisive] }])),
-        ok(operands.map(({ evaluates: e, value }) => ok([e, { $eq: [{ $type: value }, "bool"] }]))),
-      ],
+      $let: {
+        vars: { cerbos_operands: operands },
+        in: {
+          $or: [
+            { $in: [decisive, "$$cerbos_operands"] },
+            { $allElementsTrue: [{ $map: { input: "$$cerbos_operands", in: { $eq: [{ $type: "$$this" }, "bool"] } } }] },
+          ],
+        },
+      },
     };
   }
 
@@ -346,7 +403,7 @@ const macro = (node: PlanExpression, mapper: ScopedMapper, bound: Bound): MongoV
   const { collection, lambda, variable } = lambdaParts(node, node.operator);
 
   if (lambda.operands.length === 3) return twoVariableMacro(node, mapper, bound);
-  const { input, listOk, scoped } = elementScope(collection, variable, mapper, bound);
+  const { input, listOk, scoped, bind } = elementScope(collection, variable, mapper, bound);
 
   const values = {
     $map: {
@@ -356,7 +413,7 @@ const macro = (node: PlanExpression, mapper: ScopedMapper, bound: Bound): MongoV
     },
   };
 
-  return guarded(listOk, foldMacro(node.operator, values));
+  return bind(guarded(listOk, foldMacro(node.operator, values)));
 };
 
 /**
@@ -385,7 +442,7 @@ const twoVariableMacro = (node: PlanExpression, mapper: ScopedMapper, bound: Bou
 
   const index = indexVariable.name;
   const element = elementVariable.name;
-  const { input, listOk, scoped: elementScoped } = elementScope(collection, element, mapper, bound);
+  const { input, listOk, scoped: elementScoped, bind } = elementScope(collection, element, mapper, bound);
   const scoped = elementMapper(elementScoped, index, `$${BINDING_PREFIX}${index}`, undefined);
 
   const values = {
@@ -401,7 +458,7 @@ const twoVariableMacro = (node: PlanExpression, mapper: ScopedMapper, bound: Bou
     },
   };
 
-  return guarded(listOk, foldMacro(node.operator, values));
+  return bind(guarded(listOk, foldMacro(node.operator, values)));
 };
 
 /** The elements' truths, folded as CEL folds them for `operator`. */
@@ -431,11 +488,31 @@ const foldMacro = (operator: string, values: MongoValue): MongoValue => {
  * each kept element.
  */
 export const filterValue = (node: PlanExpression, mapper: ScopedMapper, bound: Bound = mapper.bound): MongoValue => {
+  const shared = mapper.shared?.get(node);
+
+  if (shared !== undefined) return shared;
+
   const { collection, lambda, variable } = lambdaParts(node, "filter");
   const binding = `${BINDING_PREFIX}${variable}`;
-  const { input, listOk, scoped } = elementScope(collection, variable, mapper, bound);
-  const condition = truth(lambda.operands[0]!, scoped, [...bound, variable]);
-  let kept: MongoValue = { $filter: { input, as: binding, cond: { $eq: [condition, true] } } };
+  const { input, listOk, scoped, bind } = elementScope(collection, variable, mapper, bound);
+  const truths = { $map: { input, as: binding, in: truth(lambda.operands[0]!, scoped, [...bound, variable]) } };
+
+  // Each element beside its truth, so the condition is written once for both the error test and
+  // the selection.
+  let kept: MongoValue = {
+    $map: {
+      input: {
+        $filter: {
+          input: { $zip: { inputs: [input, "$$cerbos_truths"] } },
+          as: "cerbos_pair",
+          cond: { $arrayElemAt: ["$$cerbos_pair", 1] },
+        },
+      },
+      as: "cerbos_pair",
+      in: { $arrayElemAt: ["$$cerbos_pair", 0] },
+    },
+  };
+
   const relation = isVariable(collection) ? mapper.lookup(collection.name)?.relation : undefined;
 
   if (relation?.field) {
@@ -443,9 +520,11 @@ export const filterValue = (node: PlanExpression, mapper: ScopedMapper, bound: B
     kept = { $map: { input: kept, as: binding, in: `$$${binding}.${field}` } };
   }
 
-  const values = { $map: { input, as: binding, in: condition } };
-
-  return guarded(listOk, { $cond: [{ $in: [null, values] }, null, kept] });
+  return bind(
+    guarded(listOk, {
+      $let: { vars: { cerbos_truths: truths }, in: { $cond: [{ $in: [null, "$$cerbos_truths"] }, null, kept] } },
+    }),
+  );
 };
 
 /**
@@ -453,6 +532,10 @@ export const filterValue = (node: PlanExpression, mapper: ScopedMapper, bound: B
  * projection raises.
  */
 export const mapValue = (node: PlanExpression, mapper: ScopedMapper, bound: Bound = mapper.bound): MongoValue => {
+  const shared = mapper.shared?.get(node);
+
+  if (shared !== undefined) return shared;
+
   const { collection, lambda, variable } = lambdaParts(node, "map");
 
   if (lambda.operands.length !== 2) {
@@ -460,16 +543,47 @@ export const mapValue = (node: PlanExpression, mapper: ScopedMapper, bound: Boun
   }
 
   const binding = `${BINDING_PREFIX}${variable}`;
-  const { input, listOk, scoped } = elementScope(collection, variable, mapper, bound);
-  const projection = lambda.operands[0]!;
-  const inner = [...bound, variable];
-  const projected = { $map: { input, as: binding, in: buildAggregationExpression(projection, scoped) } };
-  const evaluated = { $allElementsTrue: [{ $map: { input, as: binding, in: evaluates(projection, scoped, inner) } }] };
+  const { input, listOk, scoped, bind } = elementScope(collection, variable, mapper, bound);
 
-  return guarded(listOk, { $cond: [evaluated, projected, null] });
+  // Each projection in a one-element list where it evaluates, and null where it raises: one pass
+  // that writes the projection's guard and its value once each.
+  const projections = {
+    $map: {
+      input,
+      as: binding,
+      in: guardedValue(lambda.operands[0]!, scoped, [...bound, variable], (value) => [value]),
+    },
+  };
+
+  const projected = { $map: { input: "$$cerbos_projections", in: { $arrayElemAt: ["$$this", 0] } } };
+
+  return bind(
+    guarded(listOk, {
+      $let: {
+        vars: { cerbos_projections: projections },
+        in: { $cond: [{ $in: [null, "$$cerbos_projections"] }, null, projected] },
+      },
+    }),
+  );
 };
 
-type ElementScope = { input: MongoValue; listOk: MongoValue; scoped: ScopedMapper };
+type ElementScope = {
+  input: MongoValue;
+  listOk: MongoValue;
+  scoped: ScopedMapper;
+  /** Wraps the macro's whole expression in what `input` and `listOk` read. */
+  bind: (macro: MongoValue) => MongoValue;
+};
+
+/**
+ * A macro reads its list several times over: to test it is one, to range over it, and to pick
+ * from it. Anything but a path is bound to `$$cerbos_list` and read through that, or a macro over
+ * the result of another would write the inner one out at each read.
+ */
+const listOnce = (list: MongoValue): Pick<ElementScope, "input" | "bind"> =>
+  isString(list)
+    ? { input: list, bind: (macro) => macro }
+    : { input: "$$cerbos_list", bind: (macro) => ({ $let: { vars: { cerbos_list: list }, in: macro } }) };
 
 /**
  * The array a macro ranges over, what must hold for it to be one, and the mapper its body reads
@@ -488,18 +602,24 @@ const elementScope = (
       throw new UnsupportedQueryPlanError("A macro over a constant that is not a list");
     }
 
-    return { input: buildConstant(collection.value), listOk: true, scoped: elementMapper(mapper, variable, binding, undefined) };
+    return {
+      ...listOnce(buildConstant(collection.value)),
+      listOk: true,
+      scoped: elementMapper(mapper, variable, binding, undefined),
+    };
   }
 
   // A list the plan builds from attributes (`[R.attr.a, R.attr.b].exists(...)`, a
   // concatenation): it errors where any part of it does.
   if (isExpression(collection) && isListTyped(collection)) {
-    const input = buildAggregationExpression(collection, mapper);
+    const shared = sharing(collection, mapper, bound);
+    const list = listOnce(buildAggregationExpression(collection, shared.scope));
 
     return {
-      input,
-      listOk: ok([evaluates(collection, mapper, bound), { $isArray: [input] }]),
-      scoped: elementMapper(mapper, variable, binding, undefined),
+      input: list.input,
+      listOk: ok([evaluates(collection, shared.scope, bound), { $isArray: [list.input] }]),
+      scoped: elementMapper(shared.scope, variable, binding, undefined),
+      bind: (macro) => shared.bind(list.bind(macro)),
     };
   }
 
@@ -510,19 +630,20 @@ const elementScope = (
     throw new UnsupportedQueryPlanError("A macro over a to-one relation ranges over its keys, which have no three-valued form");
   }
 
-  let input: MongoValue;
+  let elements: MongoValue;
 
   if (relation?.requiresParent !== undefined) {
-    input = relationElements(relation, undefined);
+    elements = relationElements(relation, undefined);
   } else if (relation) {
-    input = `$${relation.name}`;
+    elements = `$${relation.name}`;
   } else {
-    input = buildAggregationExpression(collection, mapper);
+    elements = buildAggregationExpression(collection, mapper);
   }
 
+  const { input, bind } = listOnce(elements);
   const listOk = ok([...variableOks([collection.name], mapper, bound), { $isArray: [input] }]);
 
-  return { input, listOk, scoped: elementMapper(mapper, variable, binding, relation) };
+  return { input, listOk, scoped: elementMapper(mapper, variable, binding, relation), bind };
 };
 
 /**
@@ -562,5 +683,13 @@ const elementMapper = (
     return scoped;
   };
 
-  return { lookup, nullableDefault, bound: [...outer.bound, variable] };
+  return { lookup, nullableDefault, bound: [...outer.bound, variable], ...(outer.shared && { shared: outer.shared }) };
 };
+
+const TRUTH_OPERATORS = {
+  exists: macro,
+  all: macro,
+  exists_one: macro,
+  if: ternary,
+  has: presence,
+} satisfies Record<string, (node: PlanExpression, mapper: ScopedMapper, bound: Bound) => MongoValue>;

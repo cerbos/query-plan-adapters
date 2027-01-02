@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 package queryplan
@@ -66,11 +66,8 @@ const (
 // CastType is an abstract target type for a CEL type conversion.
 type CastType string
 
-// There is deliberately no integer cast: CEL's int() fails closed rather than lowering to SQL
-// CAST (see the "double", "int" arm in translate.go), so a CastInt would be a constant no
-// translation reaches and a render path no test could reach either
-// (cerbos/query-plan-adapters#319). Re-introducing it belongs with the corpus action that drives
-// it and the caller-declared numeric ValueType it needs.
+// There is deliberately no integer cast: SQL CAST rounds where CEL's int() truncates toward zero,
+// so int() over a number is FuncTrunc under a range guard (numericCast in translate.go).
 const (
 	CastText  CastType = "text"
 	CastFloat CastType = "float"
@@ -165,9 +162,14 @@ const (
 // witnesses. It is what lets a collection macro keep a CEL evaluation error as UNKNOWN instead of
 // letting it decay into FALSE — the difference between `!tags.exists(...)` denying a row (correct)
 // and allowing it (an authorization bug).
+//
+// Negate asks the opposite question, `IS NOT TRUE` and its kin. It is a field rather than a Not
+// around the test because the test must stay two-valued either way, and a dialect that spells
+// `IS TRUE` as a comparison gets NULL from negating it.
 type TruthTest struct {
-	X    Expr
-	Want TruthValue
+	X      Expr
+	Want   TruthValue
+	Negate bool
 }
 
 // Like is a pattern match with an explicit escape character. Metacharacters in the needle are
@@ -220,9 +222,18 @@ type When struct {
 // Case is a searched CASE. A nil Else yields SQL NULL, which is the whole point for the ternary
 // and division shapes: an UNKNOWN condition must produce NULL rather than falling through to the
 // else-branch, so the row stays excluded under both polarities.
+//
+// With Subject set it is a simple CASE instead: an arm is taken when Subject equals its Cond. That
+// spells a condition once where the searched form needs it once per arm (ternary in truth.go).
+//
+// Exclusive records that no two arms can be taken together, so each is taken exactly when its own
+// condition holds. It changes nothing in the rendered SQL: it lets isAs read one truth value off
+// the arms instead of testing the whole CASE (truth.go).
 type Case struct {
-	Else  Expr
-	Whens []When
+	Subject   Expr
+	Else      Expr
+	Whens     []When
+	Exclusive bool
 }
 
 // FuncName is an abstract function the renderer spells for its dialect.
@@ -239,6 +250,11 @@ const (
 	// FuncNullIf guards the finite arm of a division so dialects that evaluate CASE arms eagerly
 	// do not abort the query on a division by zero that can never be selected.
 	FuncNullIf FuncName = "nullIf"
+	// FuncTrunc drops a number's fraction, rounding toward zero.
+	FuncTrunc FuncName = "trunc"
+	// FuncCount is the aggregate counting the rows on which its argument is not NULL. It appears
+	// only in the Result of a Fold.
+	FuncCount FuncName = "count"
 )
 
 // Call is a dialect function application.
@@ -296,6 +312,24 @@ type Subquery struct {
 	Kind   SubqueryKind
 }
 
+// FoldValue is the column a Fold's Result reads each row's value from.
+const FoldValue = "value"
+
+// Fold evaluates Row once for each correlated row and reduces the values to one result:
+//
+//	(SELECT <Result> FROM (SELECT <Row> AS "value" FROM <From> WHERE <Correlate>) AS <Alias>)
+//
+// Result reads the value as Column{Qualifier: Alias, Name: FoldValue}, inside FuncCount. It is how
+// a macro asks several questions of a body it spells once: two EXISTS over the same rows each
+// carry the body, which doubles the SQL per level when the body is itself such a macro (truth.go).
+type Fold struct {
+	Result    Expr
+	Row       Expr
+	Correlate Expr
+	Alias     string
+	From      []FromItem
+}
+
 func (Column) isExpr()      {}
 func (Lit) isExpr()         {}
 func (BoolConst) isExpr()   {}
@@ -313,6 +347,7 @@ func (Case) isExpr()        {}
 func (Call) isExpr()        {}
 func (Cast) isExpr()        {}
 func (Subquery) isExpr()    {}
+func (Fold) isExpr()        {}
 
 // and combines predicates, flattening the single-operand case so the rendered SQL stays readable.
 func and(xs ...Expr) Expr {

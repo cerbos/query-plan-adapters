@@ -1,0 +1,82 @@
+{
+  "allowed": [
+    "a2",
+    "a7",
+    "b1",
+    "b2",
+    "d1",
+    "f1"
+  ],
+  "degenerateReason": null,
+  "id": "collection/has-only/empty-projection-against-list-holding-missing-relation",
+  "intent": "hasOnly of a map() projection and a list built from the to-one parent (tags.map(t, t.name).hasOnly([parent.aString, \"other\"])).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.tags"
+                },
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "t.name"
+                      },
+                      {
+                        "variable": "t"
+                      }
+                    ],
+                    "operator": "lambda"
+                  }
+                }
+              ],
+              "operator": "map"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.parent.aString"
+                },
+                {
+                  "value": "other"
+                }
+              ],
+              "operator": "list"
+            }
+          }
+        ],
+        "operator": "hasOnly"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/has-only/empty-projection-against-list-holding-missing-relation",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.tags.map(t, t.name).hasOnly([R.attr.parent.aString, \"other\"])"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "A row with no parent cannot build the argument list: an error, not a list every empty projection fits inside. Guarding the parent per tag leaves the tagless, parentless rows (b3, c2, d2, g1 and the rest) true. Found by fuzzing (fuzz/s197/0231, mongoose / mongo)."
+}

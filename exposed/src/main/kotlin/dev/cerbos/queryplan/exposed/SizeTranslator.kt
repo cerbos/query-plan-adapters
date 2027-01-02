@@ -10,17 +10,12 @@ import org.jetbrains.exposed.v1.core.Alias
 import org.jetbrains.exposed.v1.core.Coalesce
 import org.jetbrains.exposed.v1.core.EqOp
 import org.jetbrains.exposed.v1.core.Expression
-import org.jetbrains.exposed.v1.core.GreaterEqOp
-import org.jetbrains.exposed.v1.core.GreaterOp
 import org.jetbrains.exposed.v1.core.IntegerColumnType
 import org.jetbrains.exposed.v1.core.IsNullOp
-import org.jetbrains.exposed.v1.core.LessEqOp
-import org.jetbrains.exposed.v1.core.LessOp
 import org.jetbrains.exposed.v1.core.Max
 import org.jetbrains.exposed.v1.core.NeqOp
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.PlusOp
-import org.jetbrains.exposed.v1.core.Sum
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.intLiteral
 import kotlin.math.ceil
@@ -149,13 +144,8 @@ internal class SizeTranslator(private val translation: Translation) {
                 }
                 if (comparison.vacuous) EqOp(poison, intLiteral(0)) else NeqOp(poison, intLiteral(0))
             } else {
-                val matched = translation.subqueries.chainAggregate(resolved, IntegerColumnType()) { alias ->
-                    val element = body(resolved, target, scope, alias)
-                    PlusOp<Int, Int>(
-                        Coalesce<Int, Int?>(Sum<Int>(ScoreCase(element, 1, 0, 0, alias), IntegerColumnType()), intLiteral(0)),
-                        undeterminedPoison(element, alias),
-                        IntegerColumnType(),
-                    )
+                val matched = translation.collections.strictCount(resolved) { alias ->
+                    body(resolved, target, scope, alias)
                 }
                 compare(matched, comparison)
             }
@@ -175,16 +165,15 @@ internal class SizeTranslator(private val translation: Translation) {
                 // size([]) is 0: decided, whatever the comparison.
                 return@enterMacro compare(intLiteral(0), comparison)
             }
-            val poison: Expression<Int> = bodies
-                .map { nullIfUndetermined(ScoreCase(it, 0, 0, 1)) as Expression<Int> }
+            // One score per body, NULL for an UNKNOWN one, which makes the sum NULL.
+            fun total(whenTrue: Int): Expression<Int> = bodies
+                .map<Op<Boolean>, Expression<Int>> { ScoreCase(it, whenTrue, 0, whenUndetermined = null) }
                 .reduce { a, b -> PlusOp<Int, Int>(a, b, IntegerColumnType()) }
             if (comparison.vacuous != null) {
+                val poison = total(whenTrue = 0)
                 return@enterMacro if (comparison.vacuous) EqOp(poison, intLiteral(0)) else NeqOp(poison, intLiteral(0))
             }
-            val matched = bodies
-                .map { ScoreCase(it, 1, 0, 0) as Expression<Int> }
-                .reduce { a, b -> PlusOp<Int, Int>(a, b, IntegerColumnType()) }
-            compare(PlusOp<Int, Int>(matched, poison, IntegerColumnType()), comparison)
+            compare(total(whenTrue = 1), comparison)
         }
 
     private fun body(
@@ -199,22 +188,13 @@ internal class SizeTranslator(private val translation: Translation) {
 
     /** 0 when every element body is determined (and for the empty collection), SQL NULL otherwise. */
     private fun undeterminedPoison(element: Op<Boolean>, alias: Alias<Table>) = nullIfUndetermined(
-        Coalesce<Int, Int?>(Max<Int, Int>(ScoreCase(element, 0, 0, 1, alias), IntegerColumnType()), intLiteral(0)),
+        Coalesce<Int, Int?>(Max<Int, Int>(ScoreCase(element, 0, 0, intLiteral(1), alias), IntegerColumnType()), intLiteral(0)),
     )
 
     /** A count or a length against the plan's own constant, bound by the VALUE's type. */
-    private fun compare(size: Expression<*>, comparison: Threshold): Op<Boolean> {
-        val constant = Params.of(comparison.value)
-        return when (comparison.operator) {
-            "eq" -> EqOp(size, constant)
-            "ne" -> NeqOp(size, constant)
-            "lt" -> LessOp(size, constant)
-            "le" -> LessEqOp(size, constant)
-            "gt" -> GreaterOp(size, constant)
-            "ge" -> GreaterEqOp(size, constant)
-            else -> throw Refusals.malformed("Unsupported size comparison operator: ${comparison.operator}")
-        }
-    }
+    private fun compare(size: Expression<*>, comparison: Threshold): Op<Boolean> =
+        ComparisonTranslator.comparisonOp(comparison.operator, size, Params.of(comparison.value))
+            ?: throw Refusals.malformed("Unsupported size comparison operator: ${comparison.operator}")
 
     /**
      * What `size()` is applied to. `except()` is called out rather than falling into the generic

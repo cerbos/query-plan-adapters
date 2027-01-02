@@ -1,0 +1,55 @@
+{
+  "allowed": [
+    "a9",
+    "b4"
+  ],
+  "degenerateReason": null,
+  "id": "collection/has-all/list-holding-attribute",
+  "intent": "hasAll of a resource list and a list built from an attribute (tagNames.hasAll([aString])).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.tagNames"
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.aString"
+                }
+              ],
+              "operator": "list"
+            }
+          }
+        ],
+        "operator": "hasAll"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/has-all/list-holding-attribute",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.tagNames.hasAll([R.attr.aString])"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "The argument is read per row, so it cannot be folded into an IN list: only a9 and b4 name themselves in their tags. j1 has no aString, an error, not an empty list every row contains."
+}

@@ -4,12 +4,16 @@ import com.google.protobuf.Value
 import dev.cerbos.api.v1.engine.Engine.PlanResourcesFilter
 import dev.cerbos.api.v1.engine.Engine.PlanResourcesFilter.Expression.Operand
 import dev.cerbos.queryplan.exposed.sql.NeverNull
+import dev.cerbos.queryplan.exposed.sql.NullIfPoisoned
 import dev.cerbos.queryplan.exposed.sql.ScoreCase
 import dev.cerbos.queryplan.exposed.sql.nullIfUndetermined
 import org.jetbrains.exposed.v1.core.Alias
 import org.jetbrains.exposed.v1.core.Coalesce
+import org.jetbrains.exposed.v1.core.CustomOperator
 import org.jetbrains.exposed.v1.core.EqOp
+import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.IntegerColumnType
+import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.Max
 import org.jetbrains.exposed.v1.core.NotOp
 import org.jetbrains.exposed.v1.core.Op
@@ -111,37 +115,44 @@ internal class CollectionTranslator(private val translation: Translation) {
         }
         val score = nullIfUndetermined(
             Coalesce<Int, Int?>(
-                Max<Int, Int>(ScoreCase(body, trueScore, falseScore, 1, chain.tail), IntegerColumnType()),
+                Max<Int, Int>(ScoreCase(body, trueScore, falseScore, intLiteral(1), chain.tail), IntegerColumnType()),
                 intLiteral(0),
             ),
         )
         return EqOp(subqueries.aggregateOver(collection, chain, IntegerColumnType(), score), intLiteral(witness))
     }
 
-    /**
-     * `COALESCE(SUM(CASE WHEN body THEN 1 ELSE 0 END), 0) + <poison> = 1`; the poison is NULL when any
-     * element is undetermined, since `exists_one` absorbs no error.
-     */
+    /** `exists_one`: exactly one element satisfies the body, and none is undetermined. */
     private fun strictlyOne(
         collection: Resolution.Collection,
         lambda: ParsedLambda,
         scope: Scope,
-    ): Op<Boolean> {
-        val total = translation.subqueries.chainAggregate(collection, IntegerColumnType()) { alias ->
-            val body = translateBody(collection, lambda, scope, alias)
-            val matches = Coalesce<Int, Int?>(
-                Sum<Int>(ScoreCase(body, 1, 0, 0, alias), IntegerColumnType()),
-                intLiteral(0),
-            )
-            val poison = nullIfUndetermined(
-                Coalesce<Int, Int?>(
-                    Max<Int, Int>(ScoreCase(body, 0, 0, 1, alias), IntegerColumnType()),
-                    intLiteral(0),
-                ),
-            )
-            PlusOp<Int, Int>(matches, poison, IntegerColumnType())
-        }
-        return EqOp(total, intLiteral(1))
+    ): Op<Boolean> =
+        EqOp(strictCount(collection) { alias -> translateBody(collection, lambda, scope, alias) }, intLiteral(1))
+
+    /**
+     * How many elements [body] holds for, SQL NULL when it is undetermined for any: `exists_one` and
+     * `filter` absorb no error.
+     *
+     * `NULLIF(GREATEST(COALESCE(SUM(score), 0), -1), -1)` over one score per element: 1 for a match,
+     * 0 for none, and minus the collection's row count for an undetermined one. No number of matches
+     * outweighs one undetermined element, so the sum is negative exactly when there is one. One
+     * aggregate holds the body once, and the count is read only for an undetermined element.
+     */
+    fun strictCount(collection: Resolution.Collection, body: (Alias<Table>) -> Op<Boolean>): Expression<Int?> {
+        val subqueries = translation.subqueries
+        val chain = subqueries.chain(collection.owner, collection.hops)
+        val outweighsEveryMatch = CustomOperator(
+            "-",
+            LongColumnType(),
+            intLiteral(0),
+            subqueries.rowCount(collection.owner, collection.hops),
+        )
+        val total = Coalesce<Int, Int?>(
+            Sum<Int>(ScoreCase(body(chain.tail), 1, 0, outweighsEveryMatch, chain.tail), IntegerColumnType()),
+            intLiteral(0),
+        )
+        return subqueries.aggregateOver(collection, chain, IntegerColumnType(), NullIfPoisoned(total))
     }
 
     /** The lambda body against the subquery's element; outer references correlate through delegation. */
@@ -255,24 +266,13 @@ internal class CollectionTranslator(private val translation: Translation) {
         }
 
     /**
-     * `exists_one` over a literal list: `OR_i (b_i AND AND_{j != i} NOT b_j)`, made UNKNOWN when any body
-     * is. Quadratic, so lists past [EXISTS_ONE_FOLD_LIMIT] are refused.
+     * `exists_one` over a literal list: `score_1 + score_2 + ... = 1`, each score 1 for a body that
+     * holds, 0 for one that does not and NULL for an undetermined one, which makes the sum NULL.
      */
     private fun exactlyOneOf(bodies: List<Op<Boolean>>): Op<Boolean> {
-        if (bodies.size > EXISTS_ONE_FOLD_LIMIT) {
-            throw Refusals.unsupported(
-                "exists_one over a literal list of ${bodies.size} elements is not supported: it " +
-                    "lowers to a pairwise exclusion, quadratic in the list, and is refused past " +
-                    "$EXISTS_ONE_FOLD_LIMIT elements",
-            )
-        }
-        val exactlyOne = TriLogic.or(
-            bodies.indices.map { i ->
-                TriLogic.and(listOf(bodies[i]) + bodies.indices.filter { it != i }.map { TriLogic.not(bodies[it]) })
-            },
-        )
-        val undetermined = TriLogic.or(bodies.map { TriLogic.not(TriLogic.determined(it)) })
-        return TriLogic.baseUnlessUnknown(exactlyOne, undetermined)
+        val matches = bodies.map<Op<Boolean>, Expression<Int>> { ScoreCase(it, 1, 0, whenUndetermined = null) }
+            .reduce { sum, score -> PlusOp<Int, Int>(sum, score, IntegerColumnType()) }
+        return EqOp(matches, intLiteral(1))
     }
 
     /** Substitutes a lambda's iteration variable with one element, stopping at a nested macro that rebinds it. */
@@ -336,8 +336,5 @@ internal class CollectionTranslator(private val translation: Translation) {
     private companion object {
         /** Operators whose second operand is a lambda that binds an iteration variable. */
         val LAMBDA_BINDING_OPERATORS = setOf("exists", "exists_one", "all", "filter", "map", "except")
-
-        /** The longest literal list `exists_one` is folded over; see [exactlyOneOf]. */
-        const val EXISTS_ONE_FOLD_LIMIT = 32
     }
 }

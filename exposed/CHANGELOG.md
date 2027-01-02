@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- Faster: the SQL for nested collection macros and nested ternaries now grows linearly with the
+  nesting instead of multiplying at every level, and returns the same rows. `exists` and `all`
+  held their body twice, `exists_one` and `size(filter(...))` four times, and a ternary held its
+  condition four times: six nested `exists_one` emitted 476 KB of SQL with 1,365 subqueries and now
+  emit 2 KB with 12. A ternary renders as `CASE (c) WHEN TRUE THEN a WHEN FALSE THEN b END`.
+- `exists_one` over a literal list of more than 32 elements now translates instead of throwing
+  `UnsupportedPlanShapeException`: it lowers to one score per element, no longer to a pairwise
+  exclusion.
+- Fixed an over-grant: a list read through a to-one relation, negated under `in` against a list
+  of scalars (`!(R.attr.mainCategory.subNames in ["x", "y"])`), matched the rows that have no
+  such relation. The membership is false only where the relation exists; an absent one is CEL's
+  missing-attribute error, which now stays denied.
+- These shapes now translate instead of throwing `UnsupportedPlanShapeException` or
+  `UnmappedAttributeException`:
+  - int arithmetic over one `size()` of a text column and constants (`size(R.attr.aString) / 2 > 1`),
+    solved for the length as `int()` chains are. `size(...)` combined with an attribute number
+    (`size(R.attr.aString) + R.attr.aNumber > 0`) has no CEL overload and is UNKNOWN.
+  - a relation-mapped attribute compared with a scalar (`R.attr.tagNames == "public"`,
+    `R.attr.aNumberList < 3`): CEL compares the list whole, so `==` is false, `!=` is true and an
+    ordering is UNKNOWN.
+  - a bare attribute `==` or `!=` a `timestamp()` literal: the attribute is a JSON value, never a
+    timestamp, so `==` is false and `!=` is true where it is present.
+  - an attribute compared with a condition (`R.attr.aBool == (R.attr.aString == R.attr.owner)`)
+    and a condition looked for in a list attribute (`(R.attr.aNumber > 2) in R.attr.aBoolList`).
+  - arithmetic `in` a list of numbers (`(R.attr.aNumber - R.attr.parent.aNumber) in [3.25, 10]`).
 - **Breaking:** a single-precision `float` column is compared only against constants a float holds
   exactly (`0.5`, `3`); `R.attr.aFloat > 0.1`, arithmetic over it and a comparison with a double
   column now throw `UnsupportedPlanShapeException`. `!= 0.1` returned the row holding `0.1f`, which

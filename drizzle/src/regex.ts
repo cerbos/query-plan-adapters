@@ -172,7 +172,7 @@ class Parser {
 
       if (next === undefined || next === "|" || next === ")") return nodes;
       const atom = this.atom();
-      nodes.push(this.quantified(atom));
+      nodes.push(optionalAnchor(this.quantified(atom)));
     }
   }
 
@@ -194,10 +194,6 @@ class Parser {
 
       // RE2 rejects a repeated repetition (`a**`, "invalid nested repetition operator").
       if (node.kind === "repeat") throw new InvalidPattern();
-
-      if (node.kind === "begin" || node.kind === "end") {
-        throw unsupported(this.pattern, "a repeated anchor is not read");
-      }
 
       // A trailing `?` makes the repetition lazy, which changes WHERE it matches, not WHETHER.
       if (this.peek() === "?") this.position += 1;
@@ -414,6 +410,59 @@ class Parser {
   }
 }
 
+const isAnchor = (node: Node): boolean => node.kind === "begin" || node.kind === "end";
+
+const NOTHING: Node = { kind: "group", alternatives: [[]] };
+
+/**
+ * A repeated anchor. An anchor consumes nothing, so one copy is as good as several, and a match
+ * through an optional anchor is one the pattern without it already has: `^*` is nothing at all.
+ */
+const optionalAnchor = (node: Node): Node => {
+  if (node.kind !== "repeat" || !isAnchor(node.node)) return node;
+
+  return node.min === 0 ? NOTHING : node.node;
+};
+
+/** The fewest characters a node consumes. */
+const minLength = (node: Node): number => {
+  switch (node.kind) {
+    case "begin":
+    case "end":
+      return 0;
+    case "group":
+      return Math.min(...node.alternatives.map((sequence) => sequence.reduce((sum, inner) => sum + minLength(inner), 0)));
+    case "repeat":
+      return node.min * minLength(node.node);
+    default:
+      return 1;
+  }
+};
+
+/**
+ * Whether an anchor inside the sequence can never hold: text after the end, or before the start.
+ * `$` is the end of the text, since no multi-line flag is read.
+ */
+const anchorsContradict = (nodes: Node[]): boolean =>
+  nodes.some(
+    (node, index) =>
+      (node.kind === "end" && nodes.slice(index + 1).some((after) => minLength(after) > 0)) ||
+      (node.kind === "begin" && nodes.slice(0, index).some((before) => minLength(before) > 0)),
+  );
+
+/**
+ * A pattern that is one group matches what the group's alternatives match, so an anchor inside
+ * such a group (`(^o|e$)`) is read where it would be at the top level.
+ */
+const topLevelAlternatives = (sequence: Node[]): Node[][] => {
+  const [only] = sequence;
+
+  if (sequence.length !== 1 || only?.kind !== "group") return [sequence];
+  const alternatives = only.alternatives.flatMap(topLevelAlternatives);
+
+  return alternatives.some((alternative) => alternative.some(isAnchor)) ? alternatives : [sequence];
+};
+
 /**
  * Go's `repeatIsValid`: each repetition divides the budget by its count (its maximum, or its
  * minimum when unbounded), and a count beyond what is left is invalid.
@@ -503,33 +552,14 @@ const finiteNode = (node: Node): string[] | undefined => {
   }
 };
 
+const atLeast = (node: Node): Node => (node.kind === "repeat" ? { ...node, max: node.min } : node);
+
 /**
- * One top-level alternative, its anchors removed. An end without an anchor is free: a match may
- * start (or stop) anywhere, so a repetition there needs only its minimum number of copies —
- * `a+b` somewhere is exactly `ab` somewhere — and `.*` there needs none.
+ * An end without an anchor is free: a match may start (or stop) anywhere, so a repetition there
+ * needs only its minimum number of copies — `a+b` somewhere is exactly `ab` somewhere — and `.*`
+ * there needs none.
  */
-const planAlternative = (pattern: string, sequence: Node[]): RegexPlan | "never" => {
-  const nodes = [...sequence];
-  let anchoredStart = false;
-  let anchoredEnd = false;
-
-  while (nodes[0]?.kind === "begin") {
-    anchoredStart = true;
-    nodes.shift();
-  }
-
-  while (nodes[nodes.length - 1]?.kind === "end") {
-    anchoredEnd = true;
-    nodes.pop();
-  }
-
-  if (nodes.some((node) => node.kind === "begin" || node.kind === "end")) {
-    throw unsupported(pattern, "an anchor inside the pattern is not read");
-  }
-
-  const atLeast = (node: Node): Node =>
-    node.kind === "repeat" ? { ...node, max: node.min } : node;
-
+const trimFreeEnds = (nodes: Node[], anchoredStart: boolean, anchoredEnd: boolean): void => {
   if (!anchoredStart) {
     while (nodes[0]?.kind === "repeat" && nodes[0].min === 0) nodes.shift();
 
@@ -537,72 +567,85 @@ const planAlternative = (pattern: string, sequence: Node[]): RegexPlan | "never"
   }
 
   if (!anchoredEnd) {
-    for (let last = nodes[nodes.length - 1]; last?.kind === "repeat" && last.min === 0; ) {
+    for (let last = nodes.at(-1); last?.kind === "repeat" && last.min === 0; last = nodes.at(-1)) {
       nodes.pop();
-      last = nodes[nodes.length - 1];
     }
 
-    if (nodes.length > 0) nodes[nodes.length - 1] = atLeast(nodes[nodes.length - 1]!);
+    if (nodes.length > 0) nodes[nodes.length - 1] = atLeast(nodes.at(-1)!);
+  }
+};
+
+/** `^X*$`, `^X+$`, `^X{n,}$` over a set or `.`. */
+const planWholeRun = (nodes: Node[]): RegexPlan | undefined => {
+  const [only] = nodes;
+
+  if (nodes.length !== 1 || only?.kind !== "repeat" || only.max !== undefined) return undefined;
+
+  if (only.node.kind === "dot") return { kind: "noNewline", min: only.min };
+
+  return only.node.kind === "set" && only.node.characters.length <= MAX_SET_SIZE
+    ? { kind: "allCharactersIn", characters: only.node.characters, min: only.min }
+    : undefined;
+};
+
+/** `^P.*S$`: finite prefix and suffix around one unbounded run of `.`. */
+const planPrefixSuffix = (nodes: Node[]): RegexPlan | "never" | undefined => {
+  const runs = nodes.flatMap((node, index) =>
+    node.kind === "repeat" && node.node.kind === "dot" && node.max === undefined
+      ? [{ index, min: node.min }]
+      : [],
+  );
+
+  const [run] = runs;
+  const prefixes = run && finiteSequence(nodes.slice(0, run.index));
+  const suffixes = run && finiteSequence(nodes.slice(run.index + 1));
+
+  if (runs.length !== 1 || !run || prefixes === undefined || suffixes === undefined) return undefined;
+
+  const pairs = prefixes.flatMap((prefix) =>
+    suffixes.map((suffix): [string, string] => [prefix, suffix]),
+  );
+
+  if (pairs.length === 0) return "never";
+
+  return pairs.length <= MAX_LITERALS && pairs.every(([prefix, suffix]) => !`${prefix}${suffix}`.includes("\n"))
+    ? { kind: "prefixSuffix", pairs, min: run.min }
+    : undefined;
+};
+
+const LITERAL_KINDS = {
+  true: { true: "equals", false: "startsWith" },
+  false: { true: "endsWith", false: "contains" },
+} as const;
+
+/** One top-level alternative, its anchors removed. */
+const planAlternative = (pattern: string, sequence: Node[]): RegexPlan | "never" => {
+  const nodes = [...sequence];
+  const anchoredStart = nodes[0]?.kind === "begin";
+  const anchoredEnd = nodes.at(-1)?.kind === "end";
+
+  while (nodes[0]?.kind === "begin") nodes.shift();
+
+  while (nodes.at(-1)?.kind === "end") nodes.pop();
+
+  if (anchorsContradict(nodes)) return "never";
+
+  if (nodes.some(isAnchor)) {
+    throw unsupported(pattern, "an anchor inside the pattern is not read");
   }
 
+  trimFreeEnds(nodes, anchoredStart, anchoredEnd);
   const literals = finiteSequence(nodes);
 
   if (literals !== undefined) {
-    if (literals.length === 0) return "never";
-
-    const kind = anchoredStart
-      ? anchoredEnd
-        ? "equals"
-        : "startsWith"
-      : anchoredEnd
-        ? "endsWith"
-        : "contains";
-
-    return { kind, literals };
+    return literals.length === 0 ? "never" : { kind: LITERAL_KINDS[`${anchoredStart}`][`${anchoredEnd}`], literals };
   }
 
-  if (anchoredStart && anchoredEnd) {
-    // `^X*$`, `^X+$`, `^X{n,}$` over a set or `.`.
-    const [only] = nodes;
+  const plan = anchoredStart && anchoredEnd ? planWholeRun(nodes) ?? planPrefixSuffix(nodes) : undefined;
 
-    if (nodes.length === 1 && only?.kind === "repeat" && only.max === undefined) {
-      if (only.node.kind === "dot") return { kind: "noNewline", min: only.min };
+  if (plan === undefined) throw unsupported(pattern, "what it matches is not a finite set of literals");
 
-      if (only.node.kind === "set" && only.node.characters.length <= MAX_SET_SIZE) {
-        return { kind: "allCharactersIn", characters: only.node.characters, min: only.min };
-      }
-    }
-
-    // `^P.*S$`: finite prefix and suffix around one unbounded run of `.`.
-    const runs = nodes.flatMap((node, index) =>
-      node.kind === "repeat" && node.node.kind === "dot" && node.max === undefined
-        ? [{ index, min: node.min }]
-        : [],
-    );
-
-    if (runs.length === 1) {
-      const run = runs[0]!;
-      const prefixes = finiteSequence(nodes.slice(0, run.index));
-      const suffixes = finiteSequence(nodes.slice(run.index + 1));
-
-      if (prefixes !== undefined && suffixes !== undefined) {
-        const pairs = prefixes.flatMap((prefix) =>
-          suffixes.map((suffix): [string, string] => [prefix, suffix]),
-        );
-
-        if (pairs.length === 0) return "never";
-
-        if (
-          pairs.length <= MAX_LITERALS &&
-          pairs.every(([prefix, suffix]) => !`${prefix}${suffix}`.includes("\n"))
-        ) {
-          return { kind: "prefixSuffix", pairs, min: run.min };
-        }
-      }
-    }
-  }
-
-  throw unsupported(pattern, "what it matches is not a finite set of literals");
+  return plan;
 };
 
 export const compileRegex = (pattern: string): RegexPlan[] | "error" => {
@@ -615,7 +658,7 @@ export const compileRegex = (pattern: string): RegexPlan[] | "error" => {
     throw error;
   }
 
-  return alternatives.flatMap((alternative) => {
+  return alternatives.flatMap(topLevelAlternatives).flatMap((alternative) => {
     const plan = planAlternative(pattern, alternative);
 
     return plan === "never" ? [] : [plan];

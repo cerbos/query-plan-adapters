@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -59,7 +59,7 @@ class RefusalTypesTest {
      * {@code createdBy} is a String column, which does not pin an instant, and
      * {@code aOptionalString} is a Field where {@code in} needs a Relation, and
      * {@code aNumberList} is a Relation where {@code string()} needs a scalar, and {@code aBoolList}
-     * is a Relation where a condition needs a scalar, and the corpus mapping declares no
+     * and {@code tagNames} are Relations where a condition needs a scalar, and the corpus mapping declares no
      * {@code stepParent}, {@code obj.aString}, {@code mainCategory.name} or
      * {@code categories.name}, and {@code aStatus}, {@code aUuid}, {@code aLetter}, {@code aFloat}
      * and {@code aChar} are column types the adapter refuses. Every other corpus
@@ -69,6 +69,9 @@ class RefusalTypesTest {
             "cast/timestamp/malformed-string",
             "cast/timestamp/negated-malformed-string",
             "cast/timestamp/non-timestamp-string-not-equal",
+            "collection/has-any/bool-list-against-number-list",
+            "collection/has-any/negated-list-through-to-one",
+            "collection/has-only/empty-list-against-list-through-to-one",
             "column/ends-with/char-padded",
             "column/equals/char",
             "column/equals/char-case-sensitive",

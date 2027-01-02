@@ -1,4 +1,4 @@
-# Copyright 2021-2026 Zenauth Ltd.
+# Copyright 2021-2027 Zenauth Ltd.
 # SPDX-License-Identifier: Apache-2.0
 
 """Declared collection storage for CEL ``size()``, constant indexing and literal membership.
@@ -114,11 +114,15 @@ MEMBERSHIP_REFUSAL = (
 )
 
 
-def collection_membership(declared: CollectionColumn, values: Any) -> Any:
+def collection_membership(
+    declared: CollectionColumn, values: Any, *, within: bool = False
+) -> Any:
     """Test whether a declared collection holds any of ``values``, keeping JSON types.
 
     ``"2" in [2]`` is false. A NULL or non-array collection is UNKNOWN, so negation
     still denies it. An empty ``values`` is FALSE for a present collection.
+
+    With ``within`` the test is that it holds nothing else: ``isSubset``.
     """
     matches = []
     for value in values:
@@ -136,7 +140,8 @@ def collection_membership(declared: CollectionColumn, values: Any) -> Any:
             matches.append(_MemberEqualsString(literal(value)))
         else:
             raise UnsupportedPlanError(MEMBERSHIP_REFUSAL)
-    return _CollectionContains(_document(declared), *matches)
+    quantifier = _CollectionWithin if within else _CollectionContains
+    return quantifier(_document(declared), *matches)
 
 
 def _document(declared: CollectionColumn) -> Any:
@@ -203,8 +208,24 @@ class _CollectionContains(FunctionElement):
     inherit_cache = True
 
 
+class _CollectionWithin(_CollectionContains):
+    """True if every element passes one of the ``_Member*`` tests after the document."""
+
+    name = "cerbos_collection_within"
+    inherit_cache = True
+
+
 # Alias of the element `_CollectionContains` iterates. `_Member*` tests render only inside it.
 _ELEMENT = "cerbos_element"
+
+
+def _quantified(element, is_array: str, elements: str, condition: str) -> str:
+    """``EXISTS`` an element passing ``condition``, or for ``_CollectionWithin`` none failing it."""
+    if isinstance(element, _CollectionWithin):
+        test = f"NOT EXISTS (SELECT 1 FROM {elements} AS {_ELEMENT} WHERE ({condition}) IS NOT TRUE)"
+    else:
+        test = f"EXISTS (SELECT 1 FROM {elements} AS {_ELEMENT} WHERE {condition})"
+    return f"CASE WHEN {is_array} THEN {test} END"
 
 
 class _MemberIsNull(FunctionElement):
@@ -367,9 +388,11 @@ def _sqlite_contains(element, compiler, **kw):
     document, *matches = _args(element, compiler, **kw)
     # json_each().type tells true from 1 and "2" from 2, which `value` cannot.
     condition = " OR ".join(f"({match})" for match in matches) or "0"
-    return (
-        f"CASE WHEN json_type({document}) = 'array' THEN EXISTS "
-        f"(SELECT 1 FROM json_each({document}) AS {_ELEMENT} WHERE {condition}) END"
+    return _quantified(
+        element,
+        f"json_type({document}) = 'array'",
+        f"json_each({document})",
+        condition,
     )
 
 
@@ -500,10 +523,11 @@ def _postgresql_equals_string(element, compiler, **kw):
 def _postgresql_contains(element, compiler, **kw):
     document, *matches = _args(element, compiler, **kw)
     condition = " OR ".join(f"({match})" for match in matches) or "false"
-    return (
-        f"CASE WHEN jsonb_typeof({document}) = 'array' THEN EXISTS "
-        f"(SELECT 1 FROM jsonb_array_elements({document}) AS {_ELEMENT} "
-        f"WHERE {condition}) END"
+    return _quantified(
+        element,
+        f"jsonb_typeof({document}) = 'array'",
+        f"jsonb_array_elements({document})",
+        condition,
     )
 
 
@@ -646,10 +670,11 @@ def _mysql_contains(element, compiler, **kw):
     document, *matches = _args(element, compiler, **kw)
     condition = " OR ".join(f"({match})" for match in matches) or "false"
     # A JSON column keeps a null element as the JSON null, not SQL NULL.
-    return (
-        f"CASE WHEN {_mysql_is(document, 'ARRAY')} THEN EXISTS "
-        f"(SELECT 1 FROM JSON_TABLE({document}, '$[*]' COLUMNS "
-        f"(value JSON PATH '$')) AS {_ELEMENT} WHERE {condition}) END"
+    return _quantified(
+        element,
+        _mysql_is(document, "ARRAY"),
+        f"JSON_TABLE({document}, '$[*]' COLUMNS (value JSON PATH '$'))",
+        condition,
     )
 
 

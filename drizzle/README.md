@@ -235,8 +235,22 @@ still reads that column by position.
   element, UNKNOWN wherever the projection or predicate is UNKNOWN on any element, since CEL builds
   the whole list first. `x in L + ["a"]` is `x in L || x in ["a"]`, UNKNOWN where `L` is missing.
 - `L.except(K) == []` and `L.isSubset(K)` are `L.all(t, t in K)`, and `intersect(L, K) == []` is
-  `L.all(t, !(t in K))`, for a literal `K`. `size(intersect(...))` throws: Cerbos keeps the
-  duplicates of whichever list is shorter.
+  `L.all(t, !(t in K))`, for a literal `K`. Over a list held in one `indexable` column, the first
+  two (and so `hasOnly` and `hasExactly`) search the column for an element outside `K`.
+  `size(intersect(...))` throws: Cerbos keeps the duplicates of whichever list is shorter.
+- `e in [c1, c2]` with a computed needle (a comparison, a connective, arithmetic, `size()`, a macro
+  or a ternary) is `e == c1 || e == c2`, and a null element is dropped where `e` cannot be null. An
+  empty list, or one holding a list or a map, still throws.
+- `(a && b) == true` and `(a || b) == false` are the connective itself and its negation, as
+  `pred == true` is for every other predicate.
+- `size(x) / 2` and `size(x) % 3` are CEL int arithmetic, as `int(<integer column>)` is: the
+  division truncates, over a string or a list held in one column and a non-zero whole constant.
+- Arithmetic, string `+` and the ASCII case folds over a field read through a to-one relation
+  (`R.attr.parent.aNumber - 0.5 != 2.5`, `R.attr.parent.aString + R.attr.peer.aString == "ab"`) are
+  compared inside that relation's subquery, over one or two relations. An absent hop, or a NULL
+  column on it, is UNKNOWN under both polarities.
+- `double(x)` over a number column is `x`: an attribute reaches CEL from JSON, where every number
+  is already a double. `double()` of a string still throws.
 - A two-variable macro (`L.exists(i, v, ...)`) throws: an element's index or a map's key is not a
   column the adapter reads.
 - `filter()` is supported inside `size(filter(...))`. On its own — like `map()`, or `except()` with
@@ -455,7 +469,9 @@ with the exact string predicates above:
 - every character from a small set: `^[ab@#]+$`;
 - a prefix and a suffix around a run of `.`, which excludes a newline: `^a.*b$`.
 
-A top-level alternation (`^o|e$`) is the OR of its branches. `(?i)` folds case as RE2 does, including
+A top-level alternation (`^o|e$`) is the OR of its branches, and so is a pattern that is one group
+holding anchors (`(^o|e$)`). A repeated anchor is the anchor, or nothing when it is optional (`^*a$`
+is `a$`), and a branch with text after `$` or before `^` (`a$b`) matches nothing. `(?i)` folds case as RE2 does, including
 `k` to KELVIN SIGN and `s` to LONG S, and refuses a non-ASCII letter. A pattern RE2 rejects — a
 lookahead, `a**`, a backreference `(a)\1` — is an error in CEL, so it becomes an UNKNOWN condition. Anything else throws:
 negated classes, `\b`, flags other than a leading `(?i)`, a pattern whose literal expansion passes 256
@@ -494,9 +510,9 @@ and `customType`.
 | --- | --- |
 | Logical | `and`, `or`, `not` |
 | Comparison | `eq`, `ne`, `lt`, `gt`, `le`, `ge`, `in` |
-| String | `contains`, `startsWith`, `endsWith` (via `REPLACE`), `size()` over a string, `+` (concatenation), `upperAscii()` (26 `REPLACE`s, so only ASCII letters fold), `matches()` (see below) |
+| String | `contains`, `startsWith`, `endsWith` (via `REPLACE`), `size()` over a string, `+` (concatenation), `upperAscii()` and `lowerAscii()` (26 `REPLACE`s, so only ASCII letters fold), `matches()` (see below) |
 | Null | `eq` / `ne` against null become `IS NULL` / `IS NOT NULL` (the planner has no existence operator) |
-| Collections | `hasIntersection`, `hasAny`, `hasAll`, `hasOnly`, `hasExactly` (against a literal list), `exists`, `exists_one`, `all`, `size`, `size(filter(...))`, `except`, `isSubset`, `except` / `intersect` compared with `[]`, membership (including in `map()`, `filter()` and `L + [...]`) |
+| Collections | `hasIntersection` (and its deprecated spelling `has_intersection`), `hasAny`, `hasAll`, `hasOnly`, `hasExactly` (against a literal list), `exists`, `exists_one`, `all`, `size`, `size(filter(...))`, `except`, `isSubset`, `except` / `intersect` compared with `[]`, membership (including in `map()`, `filter()` and `L + [...]`) |
 | Other | arithmetic, ternaries (including a list ternary compared with or searched for a constant), hierarchy operations, typed timestamps and constant `duration()` shifts, `timeSince()`, index access (including a constant map indexed by an attribute, and `R.attr.m["key"]`), `string()` over a boolean (a column, a predicate, a ternary, or a boolean read through a to-one relation) or text column compared with a string, `string()` of a number, an `int()` or a `size()` compared for equality with a string, a field of a positioned relation's row read by constant index (`R.attr.tags[0].name`) compared with a constant, and `map()` or `except()` over a positioned relation compared for equality with a list literal |
 
 Shapes the adapter cannot express throw `UnsupportedQueryPlanError` rather than emit a broader
@@ -531,8 +547,8 @@ case in the tier; planner-divergence cases are skipped, not run, and count as no
 | Tier | Passed / total |
 | --- | --- |
 | core | 45 / 45 |
-| extended | 116 / 124 |
-| adversarial | 593 / 755 |
+| extended | 117 / 124 |
+| adversarial | 631 / 790 |
 
 Every case that runs and does not pass is refused with `UnsupportedQueryPlanError`; none returns
 wrong rows on 0.58.0. [`conformance-ledger.json`](conformance-ledger.json) lists each one with its

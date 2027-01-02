@@ -1,0 +1,58 @@
+{
+  "allowed": [
+    "a1",
+    "a6",
+    "a8",
+    "c1",
+    "i9"
+  ],
+  "degenerateReason": null,
+  "id": "collection/has-any/negated-list-through-to-one",
+  "intent": "The negation of hasAny between a resource list and a list read through a to-one hop (!tagNames.hasAny(mainCategory.subNames)).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.tagNames"
+                },
+                {
+                  "variable": "request.resource.attr.mainCategory.subNames"
+                }
+              ],
+              "operator": "hasAny"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/has-any/negated-list-through-to-one",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!R.attr.tagNames.hasAny(R.attr.mainCategory.subNames)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "No row's tag names meet its category's names, so the negation allows exactly the five rows that have a mainCategory. NOT EXISTS over the joined lists grants every row without one."
+}

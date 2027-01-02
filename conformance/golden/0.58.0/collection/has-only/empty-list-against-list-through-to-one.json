@@ -1,0 +1,47 @@
+{
+  "allowed": [
+    "i9"
+  ],
+  "degenerateReason": null,
+  "id": "collection/has-only/empty-list-against-list-through-to-one",
+  "intent": "hasOnly between a resource list and a list read through a to-one hop (tagNames.hasOnly(mainCategory.subNames)).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "variable": "request.resource.attr.tagNames"
+          },
+          {
+            "variable": "request.resource.attr.mainCategory.subNames"
+          }
+        ],
+        "operator": "hasOnly"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/has-only/empty-list-against-list-through-to-one",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.tagNames.hasOnly(R.attr.mainCategory.subNames)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "Only i9 has a mainCategory and no tag name outside it. A row without a mainCategory is a missing attribute; reading the absent list as empty, or testing it only per tag name, grants every such row whose tagNames is empty."
+}

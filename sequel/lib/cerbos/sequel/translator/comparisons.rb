@@ -8,79 +8,100 @@ module Cerbos
         private
 
         def compare(operator, left, right)
-          if left.is_a?(Values::DoubleText) || right.is_a?(Values::DoubleText)
-            return compare_double_text(operator, left, right)
-          end
+          return cel_type_error if [left, right].any? { |value| cel_error?(value) }
+          return compare_double_text(operator, left, right) if [left, right].any?(Values::DoubleText)
 
           # This is a ternary that the translator kept. It compares each arm and then makes the
           # branches again. This CASE also has no ELSE clause. Thus an UNKNOWN condition stays
           # UNKNOWN.
-          if left.is_a?(Values::ConditionalValue)
-            return branches(left.condition,
-              compare(operator, left.then_value, right), compare(operator, left.else_value, right))
-          end
-          if right.is_a?(Values::ConditionalValue)
-            return branches(right.condition,
-              compare(operator, left, right.then_value), compare(operator, left, right.else_value))
-          end
+          arms = over_arms(left, right) { |arm_left, arm_right| compare(operator, arm_left, arm_right) }
+          return branches(*arms) if arms
+          return compare_non_finite(operator, left, right) if [left, right].any?(Values::IEEEConstant)
+          return compare_temporal(operator, left, right) if [left, right].any? { |value| temporal_value?(value) }
+          return compare_set_operation(operator, left, right) if [left, right].any?(Values::SetOperation)
 
-          if left.is_a?(Values::IEEEConstant) || right.is_a?(Values::IEEEConstant)
-            return compare_non_finite(operator, left, right)
-          end
+          compare_collection(operator, left, right)
+        end
 
-          return compare_temporal(operator, left, right) if temporal_value?(left) || temporal_value?(right)
-          if left.is_a?(Values::SetOperation) || right.is_a?(Values::SetOperation)
-            return compare_set_operation(operator, left, right)
-          end
+        # `==` and `!=` of an association with a list literal, where they have a translation.
+        # Every other use of a collection is refused.
+        def compare_collection(operator, left, right)
+          equality = %w[eq ne].include?(operator)
           # `except(...) == []` and its `!=`: a list is empty exactly when its size is 0.
-          if %w[eq ne].include?(operator) && [left, right].include?([]) && [left, right].any? { |value| filtered_list?(value) }
-            return compare(operator, size(filtered_list?(left) ? left : right), 0)
+          filtered = [left, right].find { |value| filtered_list?(value) }
+          return compare(operator, size(filtered), 0) if equality && filtered && [left, right].include?([])
+
+          ordered = [left, right].find { |value| ordered_list?(value) }
+          if equality && ordered && [left, right].any?(Array)
+            return ordered_list_equality(operator, ordered, ordered.equal?(left) ? right : left)
           end
 
           reject_collection(operator, left)
           reject_collection(operator, right)
           assert_timestamp_wrapped(left, right)
           assert_no_bare_temporal_string(left, right)
+          compare_values(operator, left, right)
+        end
+
+        # A comparison of two values that are each a scalar or a list or map literal.
+        def compare_values(operator, left, right)
+          return compare_sub_microsecond(operator, left, right) if sub_microsecond_comparison?(left, right)
           if [left, right].any? { |side| cel_type(side) == :int }
             [left, right].each { |side| int_operand(side) if side.is_a?(Numeric) && side.finite? }
           end
-          if [left, right].any? { |value| value.is_a?(Array) || value.is_a?(Hash) }
-            return compare_list_literal(operator, left, right)
-          end
+          return compare_list_literal(operator, left, right) if [left, right].any? { |value| composite?(value) }
 
           # A timestamp against a value CEL does not hold as one: a bare temporal column is the
           # RFC-3339 string the request carried. No ordering overload exists, so the comparison
           # is an error; `==` across types is false. Comparing the column as an instant would
           # grant the rows the error denies.
-          if left.is_a?(::Time) ^ right.is_a?(::Time)
-            other = left.is_a?(::Time) ? right : left
-            if not_a_timestamp?(other)
-              return heterogeneous_comparison(operator, left, right, explicit_null?(left), explicit_null?(right))
-            end
+          if [left, right].one?(::Time) && [left, right].any? { |value| !value.is_a?(::Time) && not_a_timestamp?(value) }
+            return heterogeneous_comparison(operator, left, right, explicit_null?(left), explicit_null?(right))
           end
 
           # Both sides are constants. The translator calculates the result here. It does not
           # make SQL that is always true or always false.
-          if constant?(left) && constant?(right)
-            return fold_comparison(operator, left, right)
-          end
-
-          if (left.nil? || right.nil?) && %w[eq ne].include?(operator)
-            operand = left.nil? ? right : left
-            # CEL never holds a computed value as null, so a NULL one is an error, not a null.
-            if computed_node?(operand)
-              return unknown_if_any([SqlSupport.is_null(operand)], operator == "ne")
-            end
-            # `= NULL` is never true. In CEL, `null == x` is a usual equality. Thus the adapter
-            # puts the null on the right, and SqlSupport.comparison makes IS NULL or IS NOT NULL.
-            return SqlSupport.comparison(operator, right, nil) if left.nil?
-          end
-
-          if different_scalar_types?(left, right)
-            return heterogeneous_comparison(operator, left, right, false, false)
-          end
+          return fold_comparison(operator, left, right) if constant?(left) && constant?(right)
+          return compare_null(operator, left, right) if (left.nil? || right.nil?) && %w[eq ne].include?(operator)
+          return heterogeneous_comparison(operator, left, right, false, false) if different_scalar_types?(left, right)
 
           SqlSupport.comparison(operator, left, right)
+        end
+
+        def sub_microsecond_comparison?(left, right)
+          [left, right].any? { |value| value.is_a?(::Time) && !Timestamps.on_grid?(value) } &&
+            [left, right].any? { |value| timestamp_operand?(value) }
+        end
+
+        # `x == null` and its `!=`, where one side is a column or a computed value.
+        def compare_null(operator, left, right)
+          operand = left.nil? ? right : left
+          # CEL never holds a computed value as null, so a NULL one is an error, not a null.
+          return unknown_if_any([SqlSupport.is_null(operand)], operator == "ne") if computed_node?(operand)
+
+          # `= NULL` is never true. In CEL, `null == x` is a usual equality. Thus the adapter
+          # puts the null on the right, and SqlSupport.comparison makes IS NULL or IS NOT NULL.
+          SqlSupport.comparison(operator, operand, nil)
+        end
+
+        # A timestamp literal finer than a microsecond, which the planner folds `now()` to,
+        # against a temporal column. Every supported store keeps at most six fractional digits,
+        # so the column's instant is on the microsecond grid, and an ordering against the
+        # literal is the same ordering against the grid point on the right side of it: `< t` is
+        # `< ceil(t)` and `<= t` is `<= floor(t)`. Equality with an instant off the grid is
+        # false on every row that holds a value, and a missing one stays the error.
+        def compare_sub_microsecond(operator, left, right)
+          time_first = left.is_a?(::Time)
+          time, other = time_first ? [left, right] : [right, left]
+          floor = time.floor(Timestamps::MAX_SUBSECOND_DIGITS)
+          ceil = floor + Rational(1, 10**Timestamps::MAX_SUBSECOND_DIGITS)
+          rounded =
+            case time_first ? Durations::MIRRORED.fetch(operator) : operator
+            when "lt", "ge" then ceil
+            when "le", "gt" then floor
+            else return unknown_if_any([SqlSupport.is_null(other)], operator == "ne")
+            end
+          time_first ? compare(operator, rounded, other) : compare(operator, other, rounded)
         end
 
         # A list or map literal. CEL compares lists element by element, in order, and maps key

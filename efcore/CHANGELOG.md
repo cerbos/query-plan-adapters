@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- Performance, same rows: a condition that asks whether a nested boolean is decided no longer repeats
+  it once per polarity. `exists_one`, `filter` and `map` whose body holds another macro, a boolean
+  compared with a boolean (`R.attr.tags.exists(t, ...) == R.attr.aBool`) and `true in
+  R.attr.tags.map(t, ...)` now grow with the square of the nesting depth, where each level
+  multiplied the SQL by three to five: `exists_one` nested four deep went from 109 subqueries to 15.
+  `exists_one` over a list literal of N elements reads each element once, where it read it N times.
+
+- Fixed an over-grant: a negated `hasIntersection` between a stored list and a list that cannot be
+  read on some row (`!hasIntersection(R.attr.tagNames, R.attr.mainCategory.subNames)` with no
+  `mainCategory`, `!hasIntersection(R.attr.tagNames, [R.attr.aOptionalString])` with no
+  `aOptionalString`) matched that row. The call is CEL's missing-attribute error there, which now
+  stays denied under the negation.
+
+- **Breaking:** `hierarchy(string(R.attr.n))` over a numeric column now throws
+  `QueryPlanRefusedException`. It was translated as a CEL error, so a condition holding it denied
+  rows Cerbos allows.
+
+- `AttributeMap.Field` maps a `Guid` column (compared as its lowercase hyphenated text) and a
+  `DateOnly` column (compared as `YYYY-MM-DD`), and a new `Field(name, path, text)` overload maps an
+  enum column by the text the application sends for each value. Each threw `ArgumentException`.
+
+- Translates `getFullYear()` of a timestamp column against a number literal, `dyn()`, the deprecated
+  `has_intersection` spelling, `hasAll`, `hasAny`, `hasOnly`, `hasExactly` and `isSubset` between
+  two lists neither of which is a literal, and `except` less a list read from the store. Each was
+  refused.
+
+- A shape CEL errors on whatever the row holds is translated as that error, which denies the row
+  under both polarities, where it was refused: `hasIntersection` with an operand that is no list,
+  `string()` of a list, a field selected from a list outside a macro, and arithmetic between a bare
+  timestamp column and a number.
+
 - **Breaking:** `QueryPlanOptions` takes the context's model: `new QueryPlanOptions<T>(provider,
   db.Model, attributes)`. The adapter reads each mapped column's store type from it.
 

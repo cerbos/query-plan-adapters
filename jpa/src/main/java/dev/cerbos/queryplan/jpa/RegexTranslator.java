@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -94,50 +94,24 @@ final class RegexTranslator {
     private Predicate alternative(Expression<String> column, Node alternative, String pattern) {
         List<Node> parts = new ArrayList<>(alternative instanceof Node.Cat cat
                 ? cat.parts() : List.of(alternative));
-        boolean start = false;
-        boolean end = false;
-        while (!parts.isEmpty() && parts.get(0) instanceof Node.Begin) {
-            parts.remove(0);
-            start = true;
-        }
-        while (!parts.isEmpty() && parts.get(parts.size() - 1) instanceof Node.End) {
-            parts.remove(parts.size() - 1);
-            end = true;
-        }
+        boolean start = stripAnchors(parts, true);
+        boolean end = stripAnchors(parts, false);
         for (Node part : parts) {
             if (containsAnchor(part)) {
                 throw unsupported(pattern, "an anchor inside the pattern");
             }
         }
-        // Searched from either end, an unbounded repetition there is redundant past its minimum:
-        // every match of x*y holds a match of y, and of x{n,}y a match of x{n}y.
-        while (!start && !parts.isEmpty() && parts.get(0) instanceof Node.Rep rep
-                && rep.max() < 0) {
-            parts.remove(0);
-            if (rep.min() > 0) {
-                parts.add(0, atMinimum(rep));
-                break;
-            }
+        if (!start) {
+            dropUnboundedRun(parts, true);
         }
-        while (!end && !parts.isEmpty() && parts.get(parts.size() - 1) instanceof Node.Rep rep
-                && rep.max() < 0) {
-            parts.remove(parts.size() - 1);
-            if (rep.min() > 0) {
-                parts.add(atMinimum(rep));
-                break;
-            }
+        if (!end) {
+            dropUnboundedRun(parts, false);
         }
 
         // ^[set]*$ and ^[set]+$: every character is a member.
         if (start && end && parts.size() == 1 && parts.get(0) instanceof Node.Rep rep
                 && rep.max() < 0 && rep.node() instanceof Node.Cls cls && rep.min() <= 1) {
-            Expression<String> rest = column;
-            for (int member : cls.members()) {
-                rest = cb.function("replace", String.class, rest,
-                        cb.literal(Character.toString(member)), cb.literal(""));
-            }
-            Predicate onlyMembers = cb.equal(rest, "");
-            return rep.min() == 0 ? onlyMembers : cb.and(onlyMembers, cb.notEqual(column, ""));
+            return onlyMembers(column, cls, rep.min() == 0);
         }
 
         // Finite segments separated by .* / .+ wildcards.
@@ -157,25 +131,73 @@ final class RegexTranslator {
         segments.add(expand(new Node.Cat(pending), pattern));
 
         if (wildcards.isEmpty()) {
-            Set<String> strings = segments.get(0);
-            if (strings.contains("") && !(start && end)) {
-                return null;
-            }
-            if (start && end) {
-                return strings.size() == 1 ? cb.equal(column, strings.iterator().next())
-                        : column.in(strings);
-            }
-            List<Predicate> likes = new ArrayList<>();
-            for (String s : strings) {
-                likes.add(cb.like(column, (start ? "" : "%") + PlanValues.escapeLike(s)
-                        + (end ? "" : "%"), PlanValues.LIKE_ESCAPE));
-            }
-            return likes.size() == 1 ? likes.get(0) : cb.or(likes.toArray(Predicate[]::new));
+            return finite(column, segments.get(0), start, end);
         }
-
         if (!start || !end) {
             throw unsupported(pattern, "an unanchored .* or .+");
         }
+        // RE2's . excludes a newline, and no finite part holds one.
+        return cb.and(anyLike(column, wildcardPatterns(segments, wildcards, pattern)),
+                tri.not(cb.like(column, "%\n%")));
+    }
+
+    private Predicate onlyMembers(Expression<String> column, Node.Cls cls, boolean orEmpty) {
+        Expression<String> rest = column;
+        for (int member : cls.members()) {
+            rest = cb.function("replace", String.class, rest,
+                    cb.literal(Character.toString(member)), cb.literal(""));
+        }
+        Predicate onlyMembers = cb.equal(rest, "");
+        return orEmpty ? onlyMembers : cb.and(onlyMembers, cb.notEqual(column, ""));
+    }
+
+    /** Removes the run of anchors at one end of {@code parts}, and says whether there was one. */
+    private static boolean stripAnchors(List<Node> parts, boolean atStart) {
+        boolean anchored = false;
+        while (!parts.isEmpty() && (atStart ? parts.get(0) instanceof Node.Begin
+                : parts.get(parts.size() - 1) instanceof Node.End)) {
+            parts.remove(atStart ? 0 : parts.size() - 1);
+            anchored = true;
+        }
+        return anchored;
+    }
+
+    /**
+     * Searched from either end, an unbounded repetition there is redundant past its minimum:
+     * every match of x*y holds a match of y, and of x{n,}y a match of x{n}y.
+     */
+    private static void dropUnboundedRun(List<Node> parts, boolean atStart) {
+        while (!parts.isEmpty()
+                && parts.get(atStart ? 0 : parts.size() - 1) instanceof Node.Rep rep
+                && rep.max() < 0) {
+            parts.remove(atStart ? 0 : parts.size() - 1);
+            if (rep.min() > 0) {
+                parts.add(atStart ? 0 : parts.size(), atMinimum(rep));
+                break;
+            }
+        }
+    }
+
+    /** A pattern with no wildcard: one of {@code strings}, anchored as the pattern is. */
+    private Predicate finite(Expression<String> column, Set<String> strings, boolean start,
+                             boolean end) {
+        if (start && end) {
+            return strings.size() == 1 ? cb.equal(column, strings.iterator().next())
+                    : column.in(strings);
+        }
+        if (strings.contains("")) {
+            return null;
+        }
+        List<String> likes = new ArrayList<>();
+        for (String s : strings) {
+            likes.add((start ? "" : "%") + PlanValues.escapeLike(s) + (end ? "" : "%"));
+        }
+        return anyLike(column, likes);
+    }
+
+    /** Every LIKE pattern the segments spell, joined by their wildcards. */
+    private static List<String> wildcardPatterns(List<Set<String>> segments,
+                                                 List<String> wildcards, String pattern) {
         List<String> likePatterns = List.of("");
         for (int i = 0; i < segments.size(); i++) {
             List<String> next = new ArrayList<>();
@@ -193,13 +215,15 @@ final class RegexTranslator {
             }
             likePatterns = next;
         }
+        return likePatterns;
+    }
+
+    private Predicate anyLike(Expression<String> column, List<String> patterns) {
         List<Predicate> likes = new ArrayList<>();
-        for (String like : likePatterns) {
+        for (String like : patterns) {
             likes.add(cb.like(column, like, PlanValues.LIKE_ESCAPE));
         }
-        Predicate shape = likes.size() == 1 ? likes.get(0) : cb.or(likes.toArray(Predicate[]::new));
-        // RE2's . excludes a newline, and no finite part holds one.
-        return cb.and(shape, tri.not(cb.like(column, "%\n%")));
+        return likes.size() == 1 ? likes.get(0) : cb.or(likes.toArray(Predicate[]::new));
     }
 
     private static Node atMinimum(Node.Rep rep) {

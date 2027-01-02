@@ -114,17 +114,27 @@ module Cerbos
       # The macro variables whose elements this mapper reads (Logic), innermost last.
       attr_reader :bound
 
-      def initialize(lookup, nullable_default: false, bound: [])
+      # The +$$variable+ each filter() and map() already bound in this scope is read through
+      # (Logic.sharing), keyed by the plan node itself.
+      attr_reader :shared
+
+      def initialize(lookup, nullable_default: false, bound: [], shared: {}.compare_by_identity)
         @lookup = lookup
         @nullable_default = nullable_default
         @bound = bound
+        @shared = shared
       end
 
       # This mapper with +nullable_default+ for every entry that does not declare +nullable+.
       def with_nullable_default(nullable_default)
         return self if nullable_default == @nullable_default
 
-        Mapper.new(@lookup, nullable_default: nullable_default, bound: @bound)
+        Mapper.new(@lookup, nullable_default: nullable_default, bound: @bound, shared: @shared)
+      end
+
+      # This mapper reading each node of +shared+ through the variable it is bound to.
+      def sharing(shared)
+        Mapper.new(@lookup, nullable_default: @nullable_default, bound: @bound, shared: shared)
       end
 
       # The caller's entry for exactly +reference+.

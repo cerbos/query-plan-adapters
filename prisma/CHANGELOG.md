@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Performance: a ternary whose condition is itself a ternary (`((a ? b : c) ? d : e) ? f : g`) no longer multiplies the `where` filter by four at every level of nesting. Five levels were more bound parameters than SQLite accepts and eight were a 3.7 MB filter; eight are now 6 kB, and the size grows polynomially with the depth. Every ternary's filter is also about a quarter smaller. The rows returned are unchanged.
+
+- A mapped list compared with a string, number or boolean literal (`R.attr.tagNames == "public"`, `R.attr.aNumberList < 3.0`) is now settled as CEL decides it, `==` false, `!=` true and an ordering an error, where it was refused with `UnsupportedQueryPlanError`. A list reached through a to-one relation is still refused.
+
+- `b in [true, null]` over a boolean expression `b` (a comparison, `&&`, `||`, a macro) is now translated as `b`, and `b in [false, ...]` as `!b`, where the membership was refused. `size()` of a number or boolean column as the member is settled as CEL's error.
+
+- Fixed: `hasIntersection`, `hasAny`, `hasAll` and `in` reading a string, number or boolean column through a to-one relation as their list (`R.attr.parent.name.hasAny(["a"])`, `"a" in R.attr.parent.name`) were translated as an equality on that column, which returned rows the PDP denies: CEL has no such overload and raises an error on every row. They are now settled as that error.
+
+- More CEL type errors are settled as the error decides the row, where they were refused with `UnsupportedQueryPlanError`: `hasIntersection` (and `hasAny`, `hasAll`) with a scalar column or a string or map literal on either side, `in` over a scalar column, and a comparison over arithmetic CEL has no overload for (`R.attr.aString * 0.0 == 0.0`, `R.attr.aBool + R.attr.n == 6.0`, `null + "x"`) or over a ternary whose condition is not a boolean.
+
+- `dyn(x)` left in a plan is now read as `x`, its value in CEL, where the operator was refused with `UnsupportedQueryPlanError`.
+
+- A field that is not a boolean read where CEL needs one (`R.attr.aString || R.attr.n == 5`, `!R.attr.aNumber`, a list, `R.attr.aNumber ? a : b`) is CEL's type error on every row. It is now settled as that error decides the row wherever the enclosing `!`, `&&`, `||`, `exists` and `all` fix it, like any other no-overload call, where it was refused with `UnsupportedQueryPlanError`. It is still refused elsewhere (a ternary's branch, an operand of `==`).
+
+- Arithmetic nested on one number column with constants (`R.attr.n - 3.0 - 2.0 > 0.0`, `(R.attr.n + 1.0) * 2.0 > 11.0`) is now solved for the column like a single step, where it was refused with `UnsupportedQueryPlanError`.
+
+- An ordering of an `Int` column against a number outside the 32-bit range (`R.attr.n < 3000000000`) is now translated as the ordering against the end of that range, which decides the same rows, where it was refused. `==`, `!=` and `in` against such a number are still refused.
+
 ## v8.0.0
 
 - **Breaking:** `queryPlanToPrisma` now throws `TypeError` for a call-level `nullAttributeRepresentation` other than `"omitted"` or `"explicit"`, even on unconditional plans.

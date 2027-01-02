@@ -186,6 +186,38 @@ function toRelationConfig(relation: PreparedRelation): RelationConfig {
   };
 }
 
+function longestMappedPrefix(
+  parts: string[],
+  context: TranslationContext
+) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const prefix = parts.slice(0, i + 1).join(".");
+    const config = lookupMapping(context.mapper, prefix);
+
+    if (config) return { prefix, config };
+  }
+
+  return { prefix: "", config: undefined };
+}
+
+/** A reference that names a column of the model itself, mapped or not. */
+function scalarReference(
+  reference: string,
+  config: PreparedMapperConfig | undefined
+): ResolvedFieldReference {
+  assertSupportedColumn(reference, config);
+
+  return {
+    path: [config?.field || reference],
+    valueType: config?.valueType ?? stringDomain(config),
+    int32: config?.int32,
+    enumValues: config?.enumValues,
+    uuid: config?.uuid,
+    nullable: config?.nullable,
+    nullAttributeRepresentation: config?.nullAttributeRepresentation,
+  };
+}
+
 /**
  * Resolves a field reference considering relations and nested fields.
  */
@@ -197,21 +229,9 @@ export function resolveFieldReference(
   const config = lookupMapping(context.mapper, reference);
 
   // Without a direct match, the longest dotted prefix that has a mapping applies.
-  let matchedPrefix = "";
-  let matchedConfig: PreparedMapperConfig | undefined;
-
-  if (!config) {
-    for (let i = parts.length - 1; i >= 0; i--) {
-      const prefix = parts.slice(0, i + 1).join(".");
-      const prefixConfig = lookupMapping(context.mapper, prefix);
-
-      if (prefixConfig) {
-        matchedPrefix = prefix;
-        matchedConfig = prefixConfig;
-        break;
-      }
-    }
-  }
+  const { prefix: matchedPrefix, config: matchedConfig } = config
+    ? { prefix: "", config: undefined }
+    : longestMappedPrefix(parts, context);
 
   const activeConfig = config ?? matchedConfig;
 
@@ -228,19 +248,7 @@ export function resolveFieldReference(
     );
   }
 
-  if (!activeConfig?.relation) {
-    assertSupportedColumn(reference, activeConfig);
-
-    return {
-      path: [activeConfig?.field || reference],
-      valueType: activeConfig?.valueType ?? stringDomain(activeConfig),
-      int32: activeConfig?.int32,
-      enumValues: activeConfig?.enumValues,
-      uuid: activeConfig?.uuid,
-      nullable: activeConfig?.nullable,
-      nullAttributeRepresentation: activeConfig?.nullAttributeRepresentation,
-    };
-  }
+  if (!activeConfig?.relation) return scalarReference(reference, activeConfig);
 
   const { fields } = activeConfig.relation;
 

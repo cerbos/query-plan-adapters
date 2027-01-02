@@ -2,10 +2,12 @@ package dev.cerbos.queryplan.exposed
 
 import com.google.protobuf.Value
 import dev.cerbos.api.v1.engine.Engine.PlanResourcesFilter.Expression.Operand
+import dev.cerbos.queryplan.exposed.sql.CountChars
 import dev.cerbos.queryplan.exposed.sql.IeeeDoubleCast
 import dev.cerbos.queryplan.exposed.sql.ScalarColumnTypes
 import dev.cerbos.queryplan.exposed.sql.ScalarValueFamily
 import dev.cerbos.queryplan.exposed.sql.StringIntCast
+import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.GreaterEqOp
 import org.jetbrains.exposed.v1.core.GreaterOp
 import org.jetbrains.exposed.v1.core.IsNullOp
@@ -27,6 +29,8 @@ import java.math.RoundingMode
  */
 internal class IntChain private constructor(
     private val variable: String,
+    /** `int` or `size`: what reads the column as an integer. */
+    private val base: String,
     private val steps: List<Step>,
 ) {
     private class Step(val operator: String, val constant: BigInteger, val constantFirst: Boolean)
@@ -50,9 +54,27 @@ internal class IntChain private constructor(
 
     fun compare(operator: String, bound: BigDecimal, scope: Scope): Op<Boolean> {
         val target = scope.scalar(variable)
-        val text = ScalarColumnTypes.familyOf(target.column) == ScalarValueFamily.TEXT
-        if (!text && !ScalarColumnTypes.isNumeric(target.column)) throw ScalarRefusals.numericCastUnsupported("int")
-        if (evaluate(BigInteger.ZERO) == null) throw ScalarRefusals.numericCastUnsupported("int")
+        val family = ScalarColumnTypes.familyOf(target.column)
+        val text = family == ScalarValueFamily.TEXT
+        val integer = when {
+            // size() has no overload for a number or a boolean: CEL raises on every row.
+            base == "size" && (family == ScalarValueFamily.NUMERIC || family == ScalarValueFamily.BOOLEAN) ->
+                return TriLogic.unknown()
+            base == "size" && !text -> throw ScalarRefusals.textColumnRequired("size()", variable, target.column)
+            base == "size" -> CountChars(target.expression)
+            text -> StringIntCast(target.expression)
+            ScalarColumnTypes.isNumeric(target.column) -> null
+            else -> throw ScalarRefusals.numericCastUnsupported("int")
+        }
+        if (evaluate(BigInteger.ZERO) == null) {
+            if (base == "size") {
+                throw Refusals.unsupported(
+                    "size() arithmetic that raises for an empty string (a division by zero, an " +
+                        "overflow) is not translated",
+                )
+            }
+            throw ScalarRefusals.numericCastUnsupported("int")
+        }
         val low = edge(MIN, BigInteger.ZERO) { evaluate(it) != null }
         val high = edge(MAX, BigInteger.ZERO) { evaluate(it) != null }
         val rising = evaluate(low)!! <= evaluate(high)!!
@@ -66,7 +88,7 @@ internal class IntChain private constructor(
                 else -> throw Refusals.internal("Unsupported int comparison operator: $op")
             }
         }
-        val bounds = Bounds(target.expression, text)
+        val bounds = Bounds(IeeeDoubleCast(target.expression), integer)
         fun side(op: String): Op<Boolean> {
             val atHighEnd = (op == "ge" || op == "gt") == rising
             val (end, other) = if (atHighEnd) high to low else low to high
@@ -97,13 +119,13 @@ internal class IntChain private constructor(
         return good
     }
 
-    /** `int(x) >= m` and `int(x) <= m` as bounds on the column itself. */
-    private class Bounds(private val expression: org.jetbrains.exposed.v1.core.Expression<*>, private val text: Boolean) {
-        private val asInt = StringIntCast(expression)
-        private val asDouble = IeeeDoubleCast(expression)
-
-        /** Where `int(x)` exists at all. */
-        fun cast(): Op<Boolean> = if (text) {
+    /**
+     * `int(x) >= m` and `int(x) <= m` as bounds on the column itself: on [asInt], the exact integer a
+     * text column's `int()` or `size()` reads, or else on the numeric column [asDouble].
+     */
+    private class Bounds(private val asDouble: IeeeDoubleCast, private val asInt: Expression<*>?) {
+        /** Where the integer exists at all. */
+        fun cast(): Op<Boolean> = if (asInt != null) {
             TriLogic.not(IsNullOp(asInt))
         } else {
             TriLogic.and(GreaterOp(asDouble, doubleParam(-TWO_63)), LessOp(asDouble, doubleParam(TWO_63)))
@@ -111,7 +133,7 @@ internal class IntChain private constructor(
 
         fun atLeast(m: BigInteger): Op<Boolean> = when {
             m <= MIN -> Op.TRUE
-            text -> GreaterEqOp(asInt, longParam(m.toLong()))
+            asInt != null -> GreaterEqOp(asInt, longParam(m.toLong()))
             // int() truncates toward zero: int(x) >= 1 is x >= 1, int(x) >= 0 is x > -1.
             m.signum() > 0 -> GreaterEqOp(asDouble, doubleParam(roundUp(BigDecimal(m))))
             else -> GreaterOp(asDouble, doubleParam(roundDown(BigDecimal(m - BigInteger.ONE))))
@@ -119,7 +141,7 @@ internal class IntChain private constructor(
 
         fun atMost(m: BigInteger): Op<Boolean> = when {
             m >= MAX -> Op.TRUE
-            text -> LessEqOp(asInt, longParam(m.toLong()))
+            asInt != null -> LessEqOp(asInt, longParam(m.toLong()))
             m.signum() < 0 -> LessEqOp(asDouble, doubleParam(roundDown(BigDecimal(m))))
             else -> LessOp(asDouble, doubleParam(roundUp(BigDecimal(m + BigInteger.ONE))))
         }
@@ -142,14 +164,20 @@ internal class IntChain private constructor(
         private const val TWO_63 = 9.223372036854775808E18
         private val OPERATORS = setOf("add", "sub", "mult", "div")
 
-        /** The chain [operand] spells, or `null` when it is not one `int(variable)` under int constants. */
+        /** The conversions a chain starts from: each reads one column as a CEL int. */
+        val BASES: Set<String> = setOf("int", "size")
+
+        /**
+         * The chain [operand] spells, or `null` when it is not one `int(variable)` or `size(variable)`
+         * under int constants.
+         */
         fun of(operand: Operand): IntChain? {
             if (operand.nodeCase != Operand.NodeCase.EXPRESSION) return null
             val expression = operand.expression
-            if (expression.operator == "int" && expression.operandsCount == 1 &&
+            if (expression.operator in BASES && expression.operandsCount == 1 &&
                 expression.getOperands(0).nodeCase == Operand.NodeCase.VARIABLE
             ) {
-                return IntChain(expression.getOperands(0).variable, emptyList())
+                return IntChain(expression.getOperands(0).variable, expression.operator, emptyList())
             }
             if (expression.operator !in OPERATORS || expression.operandsCount != 2) return null
             val (a, b) = expression.operandsList
@@ -159,7 +187,7 @@ internal class IntChain private constructor(
             if (constantFirst && expression.operator == "div") return null
             val value = integer(constant) ?: return null
             val chain = of(inner) ?: return null
-            return IntChain(chain.variable, chain.steps + Step(expression.operator, value, constantFirst))
+            return IntChain(chain.variable, chain.base, chain.steps + Step(expression.operator, value, constantFirst))
         }
 
         private fun integer(operand: Operand): BigInteger? {

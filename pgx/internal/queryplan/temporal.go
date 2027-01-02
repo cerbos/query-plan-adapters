@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 package queryplan
@@ -91,27 +91,29 @@ func temporalArith(op ArithOp, l, r value) (value, bool, error) {
 		return nil, true, errTemporalArith
 	}
 
+	shifted, err := shiftBy(l, d.d)
+	return shifted, true, err
+}
+
+// shiftBy adds d to a duration, an instant or a stored timestamp.
+func shiftBy(l value, d time.Duration) (value, error) {
 	switch t := l.(type) {
 	case durationConst:
-		return durationConst{d: t.d + d.d}, true, nil
+		return durationConst{d: t.d + d}, nil
 	case time.Time:
-		shifted := t.Add(d.d)
+		shifted := t.Add(d)
 		if shifted.Before(minCELTimestamp) || shifted.After(maxCELTimestamp) {
-			return nil, true, errors.New("timestamp arithmetic leaves CEL's supported instant range")
+			return nil, errors.New("timestamp arithmetic leaves CEL's supported instant range")
 		}
-		return shifted, true, nil
+		return shifted, nil
 	case timestampShift:
-		return timestampShift{x: t.x, d: t.d + d.d}, true, nil
-	case Column:
-		if t.Type == ValueTimestamp {
-			return timestampShift{x: t, d: d.d}, true, nil
-		}
-	case Subquery:
-		if col, isColumn := t.Select.(Column); t.Kind == SubqueryScalar && isColumn && col.Type == ValueTimestamp {
-			return timestampShift{x: t, d: d.d}, true, nil
-		}
+		return timestampShift{x: t.x, d: t.d + d}, nil
 	}
-	return nil, true, errTemporalArith
+	if col, ok := scalarColumn(l); ok && col.Type == ValueTimestamp {
+		x, _ := l.(Expr)
+		return timestampShift{x: x, d: d}, nil
+	}
+	return nil, errTemporalArith
 }
 
 var errTemporalArith = errors.New(

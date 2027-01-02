@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- A condition nested in another no longer multiplies its SQL at each level; the rows are unchanged.
+  `exists`, `all`, `exists_one` and `size(filter())` read their list once instead of twice, and a
+  ternary, a division, an `int` modulus and an `in` state a nested operand once instead of once per
+  use. Three nested `exists` went from 3,270 characters reading the innermost list 8 times to 760
+  reading it once; the 0.58.0 corpus went from 339,936 characters to 232,002.
+- `hasIntersection`, `isSubset`, `hasAny`, `hasAll`, `hasOnly` and `hasExactly` are now translated
+  between two stored lists, a `list()` of attributes, and one `map()` projection, instead of only
+  a stored list against a literal list.
+- `int()` over a `NUMBER` or `STRING` value and `double()` over a `NUMBER` value are now translated
+  instead of refused. Int arithmetic (`+`, `-`, `*`, `/`, `%` beside `int()` or `size()`) is exact
+  in 64 bits and UNKNOWN where CEL raises: an overflow, a zero divisor, a malformed string.
+  `string()` of an int spells it as CEL does. `double()` over a string, and an `int()` value
+  compared with a double attribute, stay refused.
+- **Breaking:** fixed over-grants. A computed value (arithmetic, `size()`, `upperAscii()`, a
+  ternary whose condition is UNKNOWN or whose arm reads an omitted attribute) compared with `null`
+  matched the rows where CEL raises, and is now UNKNOWN there. `%` over a double expression such as `(x + 1.0) % 2` was computed where
+  CEL has no overload, and is now refused like `%` over an attribute. `x in` a scalar read
+  through a `Join` was translated as an equality where CEL has no overload, and is now UNKNOWN.
+  `size()` or `upperAscii()` compared with a constant of another type went through DuckDB's
+  implicit cast (`size(tags) == "2"` matched), and is now unequal as in CEL.
 - `ValueType.FLOAT` declares a single-precision column. It is compared only with constants a float
   holds exactly, and refused elsewhere: `NUMBER` on such a column over-grants `> 0.1` and `!= 0.1`
   for an application that sends the PDP the value it reads as text.

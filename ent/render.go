@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 package cerbosent
@@ -122,15 +122,7 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		return nil
 
 	case queryplan.Lit:
-		if t.V == nil {
-			b.WriteString("NULL")
-			return nil
-		}
-		if s, ok := t.V.(string); ok && strings.ContainsRune(s, 0) {
-			return errPostgresNUL
-		}
-		bindValue(b, t.V)
-		return nil
+		return writeLit(b, t)
 
 	case queryplan.BoolConst:
 		// Spelled as a tautology rather than the TRUE/FALSE keywords: MySQL accepts both, but a
@@ -143,40 +135,7 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		return nil
 
 	case queryplan.Cmp:
-		if t.Untyped && collated(b.Dialect(), t.Op) {
-			return errUntypedComparison
-		}
-		if b.Dialect() != dialect.SQLite {
-			t = queryplan.OnMicrosecondGrid(t)
-		}
-		op, err := symbol(cmpSymbols, "comparison", t.Op)
-		if err != nil {
-			return err
-		}
-		if b.Dialect() == dialect.Postgres && (t.Op == queryplan.OpEq || t.Op == queryplan.OpNe) {
-			if col, constants, typ, ok := queryplan.PostgresNativeEquality(t.L, t.R); ok {
-				writeNative(b, col, op, constants, typ)
-				return nil
-			}
-		}
-		if b.Dialect() == dialect.Postgres && t.Op == queryplan.OpEq {
-			if col, constants, ok := queryplan.PostgresCharPrefilterEquality(t.L, t.R); ok {
-				return writePrefiltered(b, col, constants, func(b *sql.Builder) error {
-					return writeBinary(b, op, t.L, t.R)
-				})
-			}
-		}
-		if b.Dialect() == dialect.Postgres && t.Op != queryplan.OpEq && t.Op != queryplan.OpNe &&
-			(isText(t.L) || isText(t.R)) {
-			return wrap(b, func(b *sql.Builder) error {
-				if err := writeCollated(b, t.L, `"C"`); err != nil {
-					return err
-				}
-				b.WriteString(" ").WriteString(op).WriteString(" ")
-				return writeCollated(b, t.R, `"C"`)
-			})
-		}
-		return writeBinary(b, op, t.L, t.R)
+		return writeCmp(b, t)
 
 	case queryplan.Arith:
 		op, err := symbol(arithSymbols, "arithmetic", t.Op)
@@ -229,36 +188,10 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 		return writeTruthTest(b, t)
 
 	case queryplan.Like:
-		if b.Dialect() == dialect.SQLite {
-			return writeSQLiteLike(b, t)
-		}
-		return wrap(b, func(b *sql.Builder) error {
-			if err := write(b, t.Receiver); err != nil {
-				return err
-			}
-			b.WriteString(" LIKE ")
-			if err := write(b, t.Pattern); err != nil {
-				return err
-			}
-			// The escape character is bound rather than inlined so no dialect's string-literal
-			// backslash handling can change its meaning.
-			b.WriteString(" ESCAPE ")
-			b.Arg(`\`)
-			return nil
-		})
+		return writeLike(b, t)
 
 	case queryplan.InList:
-		if col, constants, typ, ok := queryplan.PostgresNative(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
-			writeNative(b, col, "IN", constants, typ)
-			return nil
-		}
-		if b.Dialect() == dialect.MySQL {
-			return writeMySQLInList(b, t)
-		}
-		if col, constants, ok := queryplan.PostgresCharPrefilter(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
-			return writePrefiltered(b, col, constants, func(b *sql.Builder) error { return writeInList(b, t) })
-		}
-		return writeInList(b, t)
+		return writeIn(b, t)
 
 	case queryplan.Case:
 		return writeCase(b, t)
@@ -272,9 +205,95 @@ func write(b *sql.Builder, e queryplan.Expr) error {
 	case queryplan.Subquery:
 		return writeSubquery(b, t)
 
+	case queryplan.Fold:
+		return writeFold(b, t)
+
 	default:
 		return fmt.Errorf("cannot render expression of type %T", e)
 	}
+}
+
+func writeLit(b *sql.Builder, t queryplan.Lit) error {
+	if t.V == nil {
+		b.WriteString("NULL")
+		return nil
+	}
+	if s, ok := t.V.(string); ok && strings.ContainsRune(s, 0) {
+		return errPostgresNUL
+	}
+	bindValue(b, t.V)
+	return nil
+}
+
+func writeCmp(b *sql.Builder, t queryplan.Cmp) error {
+	if t.Untyped && collated(b.Dialect(), t.Op) {
+		return errUntypedComparison
+	}
+	if b.Dialect() != dialect.SQLite {
+		t = queryplan.OnMicrosecondGrid(t)
+	}
+	op, err := symbol(cmpSymbols, "comparison", t.Op)
+	if err != nil {
+		return err
+	}
+	if b.Dialect() == dialect.Postgres && (t.Op == queryplan.OpEq || t.Op == queryplan.OpNe) {
+		if col, constants, typ, ok := queryplan.PostgresNativeEquality(t.L, t.R); ok {
+			writeNative(b, col, op, constants, typ)
+			return nil
+		}
+	}
+	if b.Dialect() == dialect.Postgres && t.Op == queryplan.OpEq {
+		if col, constants, ok := queryplan.PostgresCharPrefilterEquality(t.L, t.R); ok {
+			return writePrefiltered(b, col, constants, func(b *sql.Builder) error {
+				return writeBinary(b, op, t.L, t.R)
+			})
+		}
+	}
+	if b.Dialect() == dialect.Postgres && t.Op != queryplan.OpEq && t.Op != queryplan.OpNe &&
+		(isText(t.L) || isText(t.R)) {
+		return wrap(b, func(b *sql.Builder) error {
+			if err := writeCollated(b, t.L, `"C"`); err != nil {
+				return err
+			}
+			b.WriteString(" ").WriteString(op).WriteString(" ")
+			return writeCollated(b, t.R, `"C"`)
+		})
+	}
+	return writeBinary(b, op, t.L, t.R)
+}
+
+func writeLike(b *sql.Builder, t queryplan.Like) error {
+	if b.Dialect() == dialect.SQLite {
+		return writeSQLiteLike(b, t)
+	}
+	return wrap(b, func(b *sql.Builder) error {
+		if err := write(b, t.Receiver); err != nil {
+			return err
+		}
+		b.WriteString(" LIKE ")
+		if err := write(b, t.Pattern); err != nil {
+			return err
+		}
+		// The escape character is bound rather than inlined so no dialect's string-literal
+		// backslash handling can change its meaning.
+		b.WriteString(" ESCAPE ")
+		b.Arg(`\`)
+		return nil
+	})
+}
+
+func writeIn(b *sql.Builder, t queryplan.InList) error {
+	if col, constants, typ, ok := queryplan.PostgresNative(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
+		writeNative(b, col, "IN", constants, typ)
+		return nil
+	}
+	if b.Dialect() == dialect.MySQL {
+		return writeMySQLInList(b, t)
+	}
+	if col, constants, ok := queryplan.PostgresCharPrefilter(t.X, t.Vs); ok && b.Dialect() == dialect.Postgres {
+		return writePrefiltered(b, col, constants, func(b *sql.Builder) error { return writeInList(b, t) })
+	}
+	return writeInList(b, t)
 }
 
 // wrap emits a parenthesised group, propagating an error out of the closure.
@@ -514,23 +533,40 @@ func writeNotDistinct(b *sql.Builder, t queryplan.NotDistinct) error {
 // `IS TRUE` / `IS FALSE` are not available on every dialect ent supports, so the test is expanded
 // into comparisons that mean the same thing wherever booleans are stored as 0/1 or as a native
 // boolean: `x = TRUE`, `x = FALSE`, and `x IS NULL`.
+//
+// The comparison is NULL rather than FALSE for a NULL operand, which reads the same wherever the
+// test is a condition. Its negation would be NULL too, where `IS NOT TRUE` is TRUE, so a negated
+// test is spelled `COALESCE(x <> TRUE, TRUE)`.
 func writeTruthTest(b *sql.Builder, t queryplan.TruthTest) error {
 	switch t.Want {
 	case queryplan.TruthUnknown:
-		return write(b, queryplan.IsNull{X: t.X})
+		return write(b, queryplan.IsNull{X: t.X, Negate: t.Negate})
 
 	case queryplan.TruthTrue, queryplan.TruthFalse:
 		// PostgreSQL types an untyped NULL beside a parameter as text, which a boolean cannot bind to.
 		if lit, ok := t.X.(queryplan.Lit); ok && lit.V == nil {
-			return write(b, queryplan.BoolConst{V: false})
+			return write(b, queryplan.BoolConst{V: t.Negate})
 		}
+		compare := func(symbol string) func(*sql.Builder) error {
+			return func(b *sql.Builder) error {
+				if err := write(b, t.X); err != nil {
+					return err
+				}
+				b.WriteString(symbol)
+				b.Arg(t.Want == queryplan.TruthTrue)
+				return nil
+			}
+		}
+		if !t.Negate {
+			return wrap(b, compare(" = "))
+		}
+		b.WriteString("COALESCE")
 		return wrap(b, func(b *sql.Builder) error {
-			if err := write(b, t.X); err != nil {
+			if err := wrap(b, compare(" <> ")); err != nil {
 				return err
 			}
-			b.WriteString(" = ")
-			b.Arg(t.Want == queryplan.TruthTrue)
-			return nil
+			b.WriteString(", ")
+			return write(b, queryplan.BoolConst{V: true})
 		})
 
 	default:
@@ -541,6 +577,12 @@ func writeTruthTest(b *sql.Builder, t queryplan.TruthTest) error {
 func writeCase(b *sql.Builder, t queryplan.Case) error {
 	return wrap(b, func(b *sql.Builder) error {
 		b.WriteString("CASE")
+		if t.Subject != nil {
+			b.WriteString(" ")
+			if err := write(b, t.Subject); err != nil {
+				return err
+			}
+		}
 		for _, w := range t.Whens {
 			b.WriteString(" WHEN ")
 			if err := write(b, w.Cond); err != nil {
@@ -584,6 +626,21 @@ func writeCall(b *sql.Builder, c queryplan.Call) error {
 			return err
 		}
 		b.WriteString(`), '\\', char(1)), '\u0000', ' '), char(1), '\\'), '$'))`)
+		return nil
+	}
+
+	// Truncation toward zero: MySQL spells it TRUNCATE(x, 0), and SQLite builds trunc() only with
+	// its optional math functions, where a CAST to INTEGER truncates a REAL in every build.
+	if c.Name == queryplan.FuncTrunc && b.Dialect() != dialect.Postgres {
+		open, end := "truncate", ", 0)"
+		if b.Dialect() == dialect.SQLite {
+			open, end = "CAST", " AS integer)"
+		}
+		b.WriteString(open).WriteString("(")
+		if err := write(b, c.Args[0]); err != nil {
+			return err
+		}
+		b.WriteString(end)
 		return nil
 	}
 
@@ -693,7 +750,7 @@ func writeSubquery(b *sql.Builder, s queryplan.Subquery) error {
 		return wrap(b, func(b *sql.Builder) error {
 			switch s.Kind {
 			case queryplan.SubqueryExists:
-				b.WriteString("SELECT 1 FROM ")
+				b.WriteString("SELECT 1")
 			case queryplan.SubqueryScalar:
 				// The projection of a to-one hop. No row correlates -> SQL NULL, which is the
 				// missing-attribute error the check side raises (#375).
@@ -701,32 +758,85 @@ func writeSubquery(b *sql.Builder, s queryplan.Subquery) error {
 				if err := write(b, s.Select); err != nil {
 					return err
 				}
-				b.WriteString(" FROM ")
 			case queryplan.SubqueryCount:
-				b.WriteString("SELECT COUNT(*) FROM ")
+				b.WriteString("SELECT COUNT(*)")
 			default:
 				return fmt.Errorf("cannot render subquery kind %d", s.Kind)
 			}
 
-			for i, item := range s.From {
-				if i > 0 {
-					b.Comma()
-				}
-				b.Ident(item.Table).WriteString(" AS ").Ident(item.Alias)
-			}
-
-			b.WriteString(" WHERE ")
-			if err := write(b, s.Correlate); err != nil {
+			if err := writeFrom(b, s.From, s.Correlate); err != nil {
 				return err
 			}
 			if s.Where != nil {
 				b.WriteString(" AND ")
-				if err := write(b, s.Where); err != nil {
+				where := s.Where
+				if b.Dialect() == dialect.MySQL {
+					where = dependent(where)
+				}
+				if err := write(b, where); err != nil {
 					return err
 				}
 			}
 			return nil
 		})
+	})
+}
+
+// dependent keeps an EXISTS nested in another subquery's WHERE a dependent subquery on MySQL,
+// which otherwise merges a bare [NOT] EXISTS conjunct into a semijoin or antijoin of the enclosing
+// subquery and materialises it again for every outer row. EXISTS is never NULL, so comparing it
+// with TRUE selects the same rows. The outermost EXISTS stays bare: there the semijoin runs once.
+func dependent(e queryplan.Expr) queryplan.Expr {
+	switch x := e.(type) {
+	case queryplan.Subquery:
+		if x.Kind == queryplan.SubqueryExists {
+			return queryplan.TruthTest{X: x, Want: queryplan.TruthTrue}
+		}
+	case queryplan.Not:
+		return queryplan.Not{X: dependent(x.X)}
+	case queryplan.Logic:
+		operands := make([]queryplan.Expr, len(x.Xs))
+		for i, operand := range x.Xs {
+			operands[i] = dependent(operand)
+		}
+		return queryplan.Logic{And: x.And, Xs: operands}
+	}
+	return e
+}
+
+// writeFrom writes the FROM list of a correlated subquery and the predicate that correlates it.
+func writeFrom(b *sql.Builder, from []queryplan.FromItem, correlate queryplan.Expr) error {
+	b.WriteString(" FROM ")
+	for i, item := range from {
+		if i > 0 {
+			b.Comma()
+		}
+		b.Ident(item.Table).WriteString(" AS ").Ident(item.Alias)
+	}
+	b.WriteString(" WHERE ")
+	return write(b, correlate)
+}
+
+// writeFold reduces the values a derived table holds, one per correlated row, to one result.
+func writeFold(b *sql.Builder, f queryplan.Fold) error {
+	return wrap(b, func(b *sql.Builder) error {
+		b.WriteString("SELECT ")
+		if err := write(b, f.Result); err != nil {
+			return err
+		}
+		b.WriteString(" FROM ")
+		if err := wrap(b, func(b *sql.Builder) error {
+			b.WriteString("SELECT ")
+			if err := write(b, f.Row); err != nil {
+				return err
+			}
+			b.WriteString(" AS ").Ident(queryplan.FoldValue)
+			return writeFrom(b, f.From, f.Correlate)
+		}); err != nil {
+			return err
+		}
+		b.WriteString(" AS ").Ident(f.Alias)
+		return nil
 	})
 }
 
@@ -793,4 +903,6 @@ var functionNames = map[queryplan.FuncName]string{
 	queryplan.FuncCharLength: "length",
 	queryplan.FuncReplace:    "replace",
 	queryplan.FuncNullIf:     "nullif",
+	queryplan.FuncTrunc:      "trunc",
+	queryplan.FuncCount:      "COUNT",
 }

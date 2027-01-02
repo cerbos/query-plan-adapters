@@ -50,12 +50,14 @@ internal class MembershipTranslator(private val translation: Translation) {
         val values = elementsOf(constant)
         if (values.any { it is String && '\u0000' in it }) throw ScalarRefusals.nulConstant()
         val resolvedMember = scope.resolve(member.variable)
-        // `<list attribute> in [scalars]` compares the whole list with each scalar: never equal.
+        // `<list attribute> in [scalars]` compares the whole list with each scalar: never equal, and
+        // UNKNOWN where a to-one hop on the way to the list is absent.
         if (operands[0].nodeCase == Operand.NodeCase.VARIABLE && resolvedMember is Resolution.Collection) {
             if (constant !is List<*> || constant.any { it is List<*> || it is Map<*, *> }) {
                 throw RelationRefusals.membershipOperands("in")
             }
-            return Op.FALSE
+            val present = translation.subqueries.leadingHopsExist(resolvedMember) ?: return Op.FALSE
+            return TriLogic.baseUnlessUnknown(Op.FALSE, TriLogic.not(present))
         }
         return when (val resolved = resolvedMember) {
             is Resolution.Collection -> collectionContainsAny(resolved, values)

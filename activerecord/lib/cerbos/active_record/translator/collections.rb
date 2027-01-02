@@ -41,34 +41,53 @@ module Cerbos
         # * `exists` ignores errors if any element is true;
         # * `all` ignores errors if any element is false;
         # * `exists_one` never ignores them, since it counts every element.
+        #
+        # Require the parent hops, or `all` over a missing parent is TRUE and returns a denied
+        # row. See {Relations::Scope#guarded}.
         def quantifier(operator, scope, body)
-          return scope.guarded(total_quantifier(operator, scope, body)) if ArelSupport.never_null?(body)
-
-          error_witness = scope.exists(ArelSupport.is_null(body))
+          return scope.guarded_predicate(total_quantifier(operator, scope, body)) if ArelSupport.never_null?(body)
 
           quantified =
             case operator
-            when "exists"
-              ArelSupport.case_node(
-                [[scope.exists(body), true], [error_witness, nil]], else_value: false
-              )
-            when "all"
-              ArelSupport.case_node(
-                [[scope.exists(ArelSupport.not_node(body)), false], [error_witness, nil]],
-                else_value: true
-              )
+            when "exists" then decided_by(scope, body, true)
+            when "all" then decided_by(scope, body, false)
             when "exists_one"
               ArelSupport.case_node(
-                [[error_witness, nil]],
+                [[scope.exists(ArelSupport.is_null(body)), nil]],
                 else_value: ArelSupport.comparison("eq", scope.count(body), 1)
               )
             else
               raise UnsupportedOperatorError, "Unsupported collection macro: #{operator}"
             end
 
-          # Require the parent hops, or `all` over a missing parent is TRUE and returns a
-          # denied row. See {Relations::Scope#guarded}.
-          scope.guarded(quantified)
+          scope.guarded_predicate(quantified)
+        end
+
+        # `exists` (`decisive` true) or `all` (false): one element whose body is `decisive` decides
+        # the result, else one that errors makes it UNKNOWN, else it is the opposite.
+        #
+        # The opposite holds exactly where no element's body is anything but it. That is the
+        # witness a macro around this one reads, so its SQL holds this body once for TRUE and once
+        # for FALSE, whatever the nesting. See {Truth}. Over a body that itself holds a macro the
+        # CASE is written with that witness too: looking for an erroring element would read the
+        # inner macro for TRUE and for FALSE again.
+        def decided_by(scope, body, decisive)
+          decided = scope.exists(decisive ? body : ArelSupport.not_node(body))
+          opposite = nil
+          none_other = -> { opposite ||= ArelSupport.not_node(scope.exists(Truth.unsettled(body, !decisive))) }
+          quantified =
+            if Truth.witnessed?(body)
+              ArelSupport.case_node([[decided, decisive], [none_other.call, !decisive]])
+            else
+              ArelSupport.case_node(
+                [[decided, decisive], [scope.exists(ArelSupport.is_null(body)), nil]], else_value: !decisive
+              )
+            end
+          Truth::Witnessed.new(
+            quantified.expr,
+            when_true: decisive ? -> { decided } : none_other,
+            when_false: decisive ? none_other : -> { decided }
+          )
         end
 
         # A body that is never NULL has no erroring element to look for.
@@ -273,6 +292,16 @@ module Cerbos
             )
           when Values::SetOperation
             set_operation_size(target)
+          when Array
+            list_guard(target, target.length)
+          when Values::MappedCollection
+            # map() never ignores an element's error either.
+            list_guard(target, target.scope.count)
+          when Values::ConcatenatedList
+            sizes = target.parts.map { |part| part.is_a?(Array) ? part.length : part.scope.count }
+            target.parts.reduce(sizes.reduce { |sum, size| ArelSupport.infix("+", sum, size) }) { |sum, part| list_guard(part, sum) }
+          when Values::ConditionalValue
+            branches(target.condition, size(target.then_value), size(target.else_value))
           when ::String
             target.length
           else

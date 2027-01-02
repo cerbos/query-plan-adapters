@@ -1,0 +1,83 @@
+{
+  "allowed": [
+    "a1",
+    "c1",
+    "h7"
+  ],
+  "degenerateReason": null,
+  "id": "string/lower-ascii/non-ascii-untouched",
+  "intent": "lowerAscii() on a string attribute compared with two lower-case literals, one holding non-ASCII letters.",
+  "oracle": "discriminating",
+  "pdp": "0.57.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.aString"
+                      }
+                    ],
+                    "operator": "lowerAscii"
+                  }
+                },
+                {
+                  "value": "é-x-é"
+                }
+              ],
+              "operator": "eq"
+            }
+          },
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.aString"
+                      }
+                    ],
+                    "operator": "lowerAscii"
+                  }
+                },
+                {
+                  "value": "one"
+                }
+              ],
+              "operator": "eq"
+            }
+          }
+        ],
+        "operator": "or"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "string/lower-ascii/non-ascii-untouched",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "R.attr.aString.lowerAscii() == \"é-x-é\" || R.attr.aString.lowerAscii() == \"one\""
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "lowerAscii folds only ASCII letters, so h8 \"É-X-É\" becomes \"É-x-É\" and is denied; a Unicode-aware LOWER yields \"é-x-é\" and grants it beside h7. a1 and c1 both fold to \"one\"."
+}

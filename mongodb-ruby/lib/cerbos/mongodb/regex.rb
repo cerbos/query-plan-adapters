@@ -158,28 +158,27 @@ module Cerbos
           ["(?:#{inner})", true]
         end
 
+        # An escape outside a class, as its PCRE2 text and whether it can be repeated.
+        ATOM_ESCAPES = {
+          "d" => ["\\d", true], "D" => ["\\D", true],
+          "s" => ["[\\t\\n\\f\\r ]", true], "S" => ["[^\\t\\n\\f\\r ]", true],
+          "b" => ["\\b", false], "B" => ["\\B", false], "A" => ["\\A", false], "z" => ["\\z", false],
+          "t" => ["\\t", true], "n" => ["\\n", true], "r" => ["\\r", true], "f" => ["\\f", true],
+          "v" => ["\\x{0B}", true], "a" => ["\\x{07}", true]
+        }.freeze
+
         def escape_atom
           escaped = peek(1)
           raise Invalid, "trailing backslash" if escaped.nil?
 
           @index += 2
+          return ATOM_ESCAPES.fetch(escaped) if ATOM_ESCAPES.key?(escaped)
+
           case escaped
           # RE2 folds \w under (?i) to hold KELVIN SIGN and LONG S, and \W is its complement;
           # PCRE2's \w and \W stay ASCII without UCP.
           when "w" then [@caseless ? "[\\w\\x{17F}\\x{212A}]" : "\\w", true]
           when "W" then [@caseless ? "[^\\w\\x{17F}\\x{212A}]" : "\\W", true]
-          when "d", "D" then ["\\#{escaped}", true]
-          when "s" then ["[\\t\\n\\f\\r ]", true]
-          when "S" then ["[^\\t\\n\\f\\r ]", true]
-          when "b", "B" then ["\\#{escaped}", false]
-          when "A" then ["\\A", false]
-          when "z" then ["\\z", false]
-          when "t" then ["\\t", true]
-          when "n" then ["\\n", true]
-          when "r" then ["\\r", true]
-          when "f" then ["\\f", true]
-          when "v" then ["\\x{0B}", true]
-          when "a" then ["\\x{07}", true]
           when "1".."9" then raise Invalid, "invalid escape sequence"
           when "x" then [code_point(hex_escape), true]
           else
@@ -323,6 +322,12 @@ module Cerbos
           negated ? "[^#{items}]" : "[#{items}]"
         end
 
+        # An escape inside a class: a code point, or the PCRE2 text of an escaped class.
+        CLASS_ESCAPES = {
+          "d" => "\\d", "D" => "\\D", "s" => "\\t\\n\\f\\r ",
+          "t" => 0x09, "n" => 0x0A, "r" => 0x0D, "f" => 0x0C, "v" => 0x0B, "a" => 0x07
+        }.freeze
+
         # A code point, or the PCRE2 text of an escaped class (`\d`).
         def class_member
           character = peek
@@ -333,18 +338,12 @@ module Cerbos
           raise Invalid, "missing closing ]" if escaped.nil?
 
           @index += 1
+          return CLASS_ESCAPES.fetch(escaped) if CLASS_ESCAPES.key?(escaped)
+
           case escaped
           when "w", "W"
             unsupported("\\#{escaped} inside a case-insensitive class") if @caseless
             "\\#{escaped}"
-          when "d", "D" then "\\#{escaped}"
-          when "s" then "\\t\\n\\f\\r "
-          when "t" then 0x09
-          when "n" then 0x0A
-          when "r" then 0x0D
-          when "f" then 0x0C
-          when "v" then 0x0B
-          when "a" then 0x07
           when "x" then hex_escape
           when "1".."9" then raise Invalid, "invalid escape sequence"
           else

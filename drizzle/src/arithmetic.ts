@@ -167,33 +167,21 @@ export const foldWithSubstitution = (
     : arithmetic.apply(left, right);
 };
 
+/** JavaScript's own comparison: every ordering against NaN is false, as CEL's is. */
+const COMPARE: Record<LeafComparisonOperator, <T extends number | string>(left: T, right: T) => boolean> = {
+  eq: (left, right) => left === right,
+  ne: (left, right) => left !== right,
+  lt: (left, right) => left < right,
+  le: (left, right) => left <= right,
+  gt: (left, right) => left > right,
+  ge: (left, right) => left >= right,
+};
+
 export const evaluateConstantNumberComparison = (
   operator: LeafComparisonOperator,
   left: number,
   right: number,
-): boolean => {
-  if (
-    operator !== "eq" &&
-    operator !== "ne" &&
-    (Number.isNaN(left) || Number.isNaN(right))
-  )
-    return false;
-
-  switch (operator) {
-    case "eq":
-      return left === right;
-    case "ne":
-      return left !== right;
-    case "lt":
-      return left < right;
-    case "le":
-      return left <= right;
-    case "gt":
-      return left > right;
-    case "ge":
-      return left >= right;
-  }
-};
+): boolean => COMPARE[operator](left, right);
 
 /** A comparison between two literals of the same CEL type; `undefined` when CEL has no overload. */
 export const evaluateScalarValueComparison = (
@@ -201,27 +189,12 @@ export const evaluateScalarValueComparison = (
   left: Value,
   right: Value,
 ): boolean | undefined => {
-  const bothNumbers = isNumber(left) && isNumber(right);
-  const bothStrings = isString(left) && isString(right);
-  const bothBooleans = isBoolean(left) && isBoolean(right);
-  const bothNull = left === null && right === null;
+  if (isNumber(left) && isNumber(right)) return COMPARE[operator](left, right);
 
-  if (!bothNumbers && !bothStrings && !bothBooleans && !bothNull) {
-    return undefined;
-  }
+  if (isString(left) && isString(right)) return COMPARE[operator](left, right);
+  const sameType = (isBoolean(left) && isBoolean(right)) || (left === null && right === null);
 
-  switch (operator) {
-    case "eq":
-      return left === right;
-    case "ne":
-      return left !== right;
-    case "lt":
-      return bothNumbers || bothStrings ? left < right : undefined;
-    case "le":
-      return bothNumbers || bothStrings ? left <= right : undefined;
-    case "gt":
-      return bothNumbers || bothStrings ? left > right : undefined;
-    case "ge":
-      return bothNumbers || bothStrings ? left >= right : undefined;
-  }
+  if (!sameType || (operator !== "eq" && operator !== "ne")) return undefined;
+
+  return (left === right) === (operator === "eq");
 };

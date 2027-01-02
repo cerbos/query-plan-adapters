@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Fixed an under-grant: a ternary whose arm can be null, compared with null (`(R.attr.aBool ? R.attr.owner : "b") == null`), matched no row. The comparison is now made arm by arm, so a row that selects a null arm is returned and one whose condition is missing stays denied.
 - Fixed over-grants on PostgreSQL `uuid`, enum and `char(n)` columns and on `date` columns everywhere: each is compared as the text the application sends (a lower-case uuid, the enum's label, the value with its padding, `YYYY-MM-DD`). An upper-case uuid constant matched the column, `aDate == "2024-1-5"` matched 5 January, `code == "ab"` matched `"ab   "`, and an enum ordered by declaration. A principal id that is not a uuid, or a label outside the enum, no longer fails the whole query on PostgreSQL. Equality with a canonical uuid or date, or with a `char(n)` constant of exactly n characters, still compares the column, so its index serves the query.
 - Fixed an over-grant on MySQL and SQLite: a comparison or other predicate compared as a bool value (`R.attr.aBool == (R.attr.a == R.attr.b)`, `(R.attr.n > 2) in R.attr.flags`) is parenthesised, where `a = b = c` was read as `(a = b) = c`. PostgreSQL rejected the same SQL.
 - Fixed an over-grant: `int()` arithmetic that leaves int64 is CEL's overflow error, UNKNOWN under both polarities, where SQL computed it in doubles or widened it to a REAL. On PostgreSQL an integer column is computed in 64 bits, where `int(R.attr.n) * 3` failed the query past 32 bits. A whole constant of 2^53 or more beside an `int()` raises `Cerbos::ActiveRecord::UnsupportedOperatorError`: the plan carries it as a double, which cannot hold the int literal exactly.
@@ -12,6 +13,9 @@
 - A string literal holding a NUL character no longer fails the query on SQLite; on PostgreSQL, whose text cannot hold one, `==`, `!=` and `in` against it treat it as equal to no stored value, and other uses raise `Cerbos::ActiveRecord::UnsupportedOperatorError` instead of an `ArgumentError`.
 - Fixed an over-grant: a timestamp compared across a duration on a row whose shifted column leaves years 1 to 9999 is CEL's overflow error, UNKNOWN under both polarities, where the comparison was made on the moved literal.
 - Fixed an over-grant on MySQL and MariaDB: `upperAscii()` of a column compared against a list of literals or a relation's values compares under `utf8mb4_0900_bin`, where the default collation matched other spellings.
+- Fixed an over-grant: `hasIntersection` of a relation with a list literal holding a missing attribute (`!hasIntersection(R.attr.tagNames, [R.attr.nickname])`) is CEL's error, UNKNOWN under both polarities, where it was false and its negation granted the row.
+- `hasIntersection` between two list literals is computed member by member, where it was UNKNOWN and denied every row.
+- A duration, `timeSince()` or a timestamp shifted by a duration used where only a comparison can resolve it (as a condition, under `string()`, in `hasIntersection`, divided, or tested for membership in a relation) raises `Cerbos::ActiveRecord::UnsupportedOperatorError`, where it raised a `TypeError` or `ArgumentError`.
 - `int(...) % 0` no longer fails the whole query on PostgreSQL with a division by zero; it is UNKNOWN, as CEL's error denies the row under either polarity.
 
 ### Changed
@@ -23,6 +27,7 @@
 - **Breaking:** an `int()` compared with a whole number of 2^53 or more raises `Cerbos::ActiveRecord::UnsupportedOperatorError`: the plan carries it as a double, which cannot hold the int literal exactly.
 
 - `matches()` checks its 256-literal expansion limit before allocating prefix and suffix pairs, reducing memory use when a pattern exceeds that limit.
+- Nested `exists` and `all` no longer double their SQL at each level. A macro around another now reads the condition under which the inner one is true and the one under which it is false, each holding the inner body once, where it embedded the inner macro's whole `CASE` in both of its own subqueries. `R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))` emits 7 `SELECT`s instead of 15, 2 of them over the innermost table instead of 8, and each further level adds 2 where it doubled the count; a ternary whose condition is a macro holds 2 subqueries instead of 4. On PostgreSQL the old shape crossed the JIT cost threshold, so that filter took 3 s on a 58-row table, nearly all of it JIT compilation; it now takes 2 ms. The rows returned are unchanged.
 
 - **Breaking:** a PostgreSQL array column mapped as a field raises `Cerbos::ActiveRecord::UnmappedAttributeError`, as an enum or serialized column does: CEL reads a list there, where the filter would compare one value per row.
 
@@ -122,6 +127,13 @@
 - `+`, `-` and `*` over a division that may be NaN or Infinity (`x / x + 1`), carried into the division's branches ([#577](https://github.com/cerbos/query-plan-adapters/issues/577))
 
   They previously raised `Cerbos::ActiveRecord::UnsupportedOperatorError`. A non-finite constant is computed in Ruby with IEEE-754, and NaN beside a double stays NaN wherever that value is present. An Infinity beside a column, which might hold the opposite Infinity, and arithmetic between two such values still raise.
+- `lowerAscii()` is translated, as `upperAscii()` is: each ASCII letter is replaced on its own, so `É` stays `É`.
+- `hasAny`, `hasAll`, `hasOnly`, `hasExactly`, `hasIntersection` and `isSubset` are translated between two lists, where one of them had to be a list of constants: each list is a relation of scalar members, a `map()` projection to a scalar, or a list literal that may hold columns (`R.attr.tagNames.hasAny(R.attr.owners)`, `hasIntersection(R.attr.tagNames, R.attr.tags.map(t, t.id))`, `R.attr.tags.map(t, t.name).hasOnly(["public"])`).
+- `size()` is translated over a `map()` projection, a list literal, a list built with `+` and a ternary of lists.
+- A relation or a `map()` projection compared with a string, number, boolean or scalar column is translated as CEL decides it: `==` is false, `!=` is true and an ordering is an error that denies the row. `string()` of a list is that error too. Both raised `Cerbos::ActiveRecord::UnmappedAttributeError`.
+- `==` and `!=` between a relation of scalar members with no `order_field` and a list literal whose elements are all one constant (`R.attr.names == ["finance"]`, `== []`) are translated: the comparison needs no order.
+- `matches()` reads a repeated anchor as RE2 does: `^*a$` is `a$`, and `^+a$` is `^a$`. An alternative whose anchor has text on the wrong side of it (`a$b`, `a^b`) matches nothing, so `a$b|^one$` is `^one$`. Both raised `Cerbos::ActiveRecord::UnsupportedOperatorError`.
+- `timestamp(R.attr.t).getFullYear()` compared with a whole number from 1 to 9998 is translated, as the instants that bound the year in UTC (`t >= <January 1> AND t < <next January 1>`). With a time zone argument, or anywhere but a comparison, it raises `Cerbos::ActiveRecord::UnsupportedOperatorError`.
 
 ### Changed
 

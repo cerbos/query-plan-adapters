@@ -82,21 +82,14 @@ module Cerbos
       # range. SQLite's CAST of a REAL to INTEGER already truncates; PostgreSQL's and MySQL's CAST
       # round, so the fraction is dropped first with TRUNC and TRUNCATE, and the CAST is exact.
       def truncate_to_int(expression)
-        case adapter_name
-        when "sqlite", "sqlite3" then ArelSupport.cast(expression, "INTEGER")
-        when *MYSQL_ADAPTERS then ArelSupport.cast(ArelSupport.function("TRUNCATE", [expression, 0]), "SIGNED")
-        else ArelSupport.cast(ArelSupport.function("TRUNC", [expression]), "BIGINT")
-        end
+        whole = by_store(expression, ArelSupport.function("TRUNCATE", [expression, 0]), ArelSupport.function("TRUNC", [expression]))
+        ArelSupport.cast(whole, int_type)
       end
 
       # The CAST type for an IEEE-754 double. Not PostgreSQL `numeric`: it is exact decimal, so
       # fractional arithmetic would not match CEL doubles.
       def double_type
-        case adapter_name
-        when "sqlite", "sqlite3" then "REAL"
-        when *MYSQL_ADAPTERS then "DOUBLE"
-        else "double precision"
-        end
+        by_store("REAL", "DOUBLE", "double precision")
       end
 
       # The CAST type for a string. MySQL casts only to `CHAR`: `TEXT` and `VARCHAR` are
@@ -107,11 +100,7 @@ module Cerbos
 
       # The CAST type for a 64-bit whole number.
       def int_type
-        case adapter_name
-        when "sqlite", "sqlite3" then "INTEGER"
-        when *MYSQL_ADAPTERS then "SIGNED"
-        else "BIGINT"
-        end
+        by_store("INTEGER", "SIGNED", "BIGINT")
       end
 
       # True where a string is spelled as Go's `strconv.ParseInt` reads it, which CEL's `int()`
@@ -138,6 +127,14 @@ module Cerbos
         return ArelSupport.function("REGEXP_REPLACE", [expression, "\\A[+-]?0*", ""]) if mysql?
 
         ArelSupport.function("LTRIM", [ArelSupport.function("LTRIM", [expression, "+-"]), "0"])
+      end
+
+      # The form for SQLite, for MySQL, or for PostgreSQL.
+      def by_store(sqlite, mysql, postgres)
+        if sqlite? then sqlite
+        elsif mysql? then mysql
+        else postgres
+        end
       end
 
       # True on PostgreSQL, where TRIM with a character set is spelled BTRIM.

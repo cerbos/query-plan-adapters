@@ -35,13 +35,14 @@ public class Options private constructor(
      *
      * What is counted, exactly: one level per COLLECTION MACRO the walk enters — `exists`, `all`,
      * `exists_one`, and `size(filter(…))` — whether it ranges over a mapped relation or over a
-     * literal list. Both multiply: a relation macro emits its correlated subquery once per
-     * enclosing level, and a literal fold substitutes each element into the lambda body, so an
-     * N-element fold duplicates everything under it N times.
+     * literal list. Only the literal fold multiplies: it substitutes each element into the lambda
+     * body, so an N-element fold duplicates everything under it N times. A relation macro holds
+     * its body once, so relation macros alone grow the statement linearly with their depth.
      *
      * It is NOT a bound on the size of the emitted expression, and must not be read as one. A
-     * single 100-element fold is one level. A ternary doubles its subtree per level and a
-     * zero-capable division branches per level, and neither is counted at all. A relation CHAIN is
+     * single 100-element fold is one level. A ternary that is an operand of a comparison or of
+     * arithmetic doubles that comparison, a zero-capable division branches it, and neither is
+     * counted at all. A relation CHAIN is
      * one level however many hops it has, and so is a `size()`, a membership test or a hierarchy
      * relation over one.
      */

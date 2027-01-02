@@ -32,6 +32,7 @@
     "h5": {"createdBy": "not-a-timestamp", "aDouble": 21.3, "createdAt": "2036-06-06T06:06:06Z", "updatedAt": null, "scope": null, "labels": []},
     "h6": {"createdBy": "2024-06-01T00:00:00Z", "aDouble": 22.3, "createdAt": "2036-06-06T06:06:06Z", "updatedAt": null, "scope": null, "labels": []},
     "h7": {"createdBy": "2024-06-01T00:00:00Z", "aDouble": 23.3, "createdAt": "2036-06-06T06:06:06Z", "updatedAt": null, "scope": null, "labels": []},
+    "h8": {"createdBy": "2024-06-01T00:00:00Z", "aDouble": 62.3, "createdAt": "2036-06-06T06:06:06Z", "updatedAt": null, "scope": null, "labels": []},
     "i1": {"createdBy": "2024-06-01T00:00:00Z", "aDouble": 1000000, "createdAt": "2036-06-06T06:06:06Z", "updatedAt": null, "scope": null, "labels": []},
     "i2": {"createdBy": "2024-06-01T00:00:00Z", "aDouble": 2, "createdAt": "2036-06-06T06:06:06Z", "updatedAt": null, "scope": null, "labels": []},
     "i3": {"createdBy": "2024-06-01T00:00:00Z", "aDouble": 26.3, "createdAt": "2036-06-06T06:06:06Z", "updatedAt": null, "scope": null, "labels": []},

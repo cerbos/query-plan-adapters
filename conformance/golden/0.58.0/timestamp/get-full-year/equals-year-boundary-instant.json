@@ -1,0 +1,61 @@
+{
+  "allowed": [
+    "a2"
+  ],
+  "degenerateReason": null,
+  "id": "timestamp/get-full-year/equals-year-boundary-instant",
+  "intent": "The UTC year of a timestamp attribute compared for equality (timestamp(createdAt).getFullYear() == 2037).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "expression": {
+                    "operands": [
+                      {
+                        "variable": "request.resource.attr.createdAt"
+                      }
+                    ],
+                    "operator": "timestamp"
+                  }
+                }
+              ],
+              "operator": "getFullYear"
+            }
+          },
+          {
+            "value": 2037
+          }
+        ],
+        "operator": "eq"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "timestamp/get-full-year/equals-year-boundary-instant",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "timestamp(R.attr.createdAt).getFullYear() == 2037"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "a2 was created at 2037-01-01T00:00:00Z, the first instant of the year. A range whose lower bound is exclusive drops it, and a store that extracts the year in a session time zone west of UTC reads 2036."
+}

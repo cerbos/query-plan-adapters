@@ -14,16 +14,12 @@ module Cerbos
         private
 
         # CEL reads a whole string or it makes an error: `int("1junk")` is an error and Cerbos
-        # denies the row. `CAST('1junk' AS INTEGER)` gives 1 on SQLite, so the filter would give
-        # a row that the PDP denies. No portable SQL reads a number the way CEL does.
+        # denies the row. `CAST('1junk' AS INTEGER)` gives 1 on SQLite, so a string column is
+        # cast only behind a check of its spelling ({#int_of_string}).
         #
         # A cast from a double is also not portable, and for a different reason. CEL removes the
-        # fraction toward zero, SQLite does the same, but PostgreSQL and MySQL round. Thus only an
-        # integer column is safe, and there the cast has nothing to do.
-        #
-        # Each of the two failures says its own reason. A message that named both would not show
-        # which mechanism stopped the translation, and the corpus pins these messages precisely so
-        # that a refusal proves the limitation it declares.
+        # fraction toward zero, SQLite does the same, but PostgreSQL and MySQL round
+        # ({#int_of_double}).
         def cast_to_int(value)
           return value.to_i if value.is_a?(Numeric)
 
@@ -40,11 +36,38 @@ module Cerbos
               "override."
           end
 
+          return int_of_string(value) if STRING_COLUMN_TYPES.include?(type)
+
           raise UnsupportedOperatorError,
-            "int() applied to a #{type.inspect} column: CEL reads the WHOLE " \
-            "string or makes an error, and Cerbos then denies the row, but SQL reads the digits " \
-            "at the front and gives a number, so the filter would keep the row. Compare the " \
-            "column directly, or give an operator override."
+            "int() applied to #{type.nil? ? describe(value) : "a #{type.inspect} column"}: only " \
+            "a whole-number, double or string column is translated"
+        end
+
+        INT64_MAX_MAGNITUDE = (2**63 - 1).to_s
+        INT64_MIN_MAGNITUDE = (2**63).to_s
+
+        # CEL's int() of a string is Go's `strconv.ParseInt`: an optional sign and ASCII digits,
+        # in int64 range, or an error. The CASE casts only a string spelled that way whose
+        # magnitude fits, judged on its digits as text (their count, then their order against
+        # the bound), and is NULL (the error, UNKNOWN) for every other string.
+        def int_of_string(value)
+          digits = dialect.integer_digits(value)
+          length = SqlSupport.function(:length, [digits])
+          bound = SqlSupport.case_node(
+            [[SqlSupport.comparison("eq", SqlSupport.function(:substr, [value, 1, 1]), "-"), INT64_MIN_MAGNITUDE]],
+            else_value: INT64_MAX_MAGNITUDE
+          )
+          in_range = SqlSupport.or_node([
+            SqlSupport.comparison("lt", length, INT64_MAX_MAGNITUDE.length),
+            SqlSupport.and_node([
+              SqlSupport.comparison("eq", length, INT64_MAX_MAGNITUDE.length),
+              SqlSupport.comparison("le", digits, bound)
+            ])
+          ])
+          whole = SqlSupport.case_node(
+            [[SqlSupport.and_node([dialect.integer_text(value), in_range]), cast(value, dialect.int_type)]]
+          )
+          record_cel_type(whole, :int)
         end
 
         # CEL's int() of a double truncates toward zero, and raises when the double is NaN, an
@@ -184,10 +207,10 @@ module Cerbos
 
         # +string()+ over a boolean, as a CASE that spells the two words of CEL itself:
         #
-        #   CASE WHEN b THEN 'true' WHEN NOT (b) THEN 'false' ELSE NULL END
+        #   CASE (NOT b) WHEN FALSE THEN 'true' WHEN TRUE THEN 'false' ELSE NULL END
         #
-        # CASE WHEN is standard SQL, so one translation is correct on all three dialects, where
-        # a CAST is correct on one of them (cerbos/query-plan-adapters#418, #471).
+        # CASE is standard SQL, so one translation is correct on all three dialects, where a
+        # CAST is correct on one of them (cerbos/query-plan-adapters#418, #471).
         #
         # No value in the ELSE, as in {Translator#branches}: CEL has no +string()+ for a null or
         # a missing attribute, so it makes an error and the row must stay out under both
@@ -201,9 +224,7 @@ module Cerbos
         # contract" in the README).
         def boolean_to_string(value)
           condition = as_predicate(value)
-          text = SqlSupport.case_node(
-            [[condition, "true"], [SqlSupport.not_node(condition), "false"]]
-          )
+          text = SqlSupport.branch_node(condition, "true", "false")
           record_column_type(text, :string)
         end
 
@@ -243,6 +264,28 @@ module Cerbos
             "timestamp() applied to a #{type.inspect} column: this adapter compares instants " \
             "using the database's own temporal type, so the attribute must map to a datetime " \
             "column rather than to a column holding a formatted timestamp string"
+        end
+
+        # `timestamp(...).getFullYear()`: the year of the instant in UTC. The column must hold
+        # UTC wall-clock time with no zone of its own: a zoned column's year would follow the
+        # session's time zone, and a column kept in another `database_timezone` its local year.
+        def full_year(value, zone)
+          unless zone.nil?
+            raise UnsupportedOperatorError, "getFullYear() with a time zone argument is not translated"
+          end
+          return value.utc.year if value.is_a?(::Time)
+          unless SqlSupport.sql_node?(value) && timestamp_operand?(value) && dialect.zoneless_datetime?(@db_types[value])
+            raise UnsupportedOperatorError,
+              "getFullYear() is translated only over timestamp() of a datetime column that " \
+              "carries no time zone, got #{describe(value)}"
+          end
+          unless [nil, :utc].include?(model.db.timezone)
+            raise UnsupportedOperatorError,
+              "getFullYear() reads the year in UTC, but the database timezone is " \
+              "#{model.db.timezone.inspect}, so the column holds another zone's wall-clock time"
+          end
+
+          record_cel_type(dialect.year(value), :int)
         end
 
         # Records that CEL holds a computed value as an `:int`, a `:double` or a `:bool`. Columns

@@ -333,9 +333,7 @@ const PUSHDOWN_RULES = {
 } satisfies Record<string, PushdownRule>;
 
 const ruleFor = (operator: string): PushdownRule | undefined =>
-  Object.prototype.hasOwnProperty.call(PUSHDOWN_RULES, operator)
-    ? lookup(PUSHDOWN_RULES, operator)
-    : undefined;
+  lookup(PUSHDOWN_RULES, operator);
 
 /** Whether Convex's filter engine answers `expression` exactly as CEL does. */
 export const canPushToDb = (

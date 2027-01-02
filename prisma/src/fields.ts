@@ -40,6 +40,7 @@ export function buildFieldFilter(
 
 const INT32_MAX = 2 ** 31 - 1;
 const INT32_MIN = -(2 ** 31);
+const ORDERING_OPERATORS: ReadonlySet<string> = new Set(["lt", "le", "gt", "ge"]);
 
 const LIKE_METACHARACTERS = /[%_\\]/;
 
@@ -379,6 +380,30 @@ function buildBooleanOrderingFilter(
 }
 
 /**
+ * An ordering of an `Int` column against a number past its 32-bit range, as the ordering against
+ * the end of the range that decides the same rows: every value the column holds is below a bound
+ * above the range and above one below it. The store binds the range's end where it would reject
+ * the bound itself, and the filter still reads the column, so a NULL stays UNKNOWN.
+ */
+function clampToInt32(
+  fieldRef: ResolvedFieldReference,
+  operator: string,
+  value: Value
+): [string, Value] {
+  if (!fieldRef.int32 || !isNumber(value) || !ORDERING_OPERATORS.has(operator)) {
+    return [operator, value];
+  }
+
+  const below = operator === "lt" || operator === "le";
+
+  if (value > INT32_MAX) return [below ? "le" : "gt", INT32_MAX];
+
+  if (value < INT32_MIN) return [below ? "lt" : "ge", INT32_MIN];
+
+  return [operator, value];
+}
+
+/**
  * Builds a field-vs-constant comparison. Fractional constants are emitted as a two-clause
  * bracket (see fractionalBracket).
  */
@@ -388,6 +413,8 @@ export function buildComparisonFilter(
   operator: string,
   value: Value
 ): PrismaFilter {
+  [operator, value] = clampToInt32(fieldRef, operator, value);
+
   const prismaOperator = assertDefined(
     lookup(CERBOS_TO_PRISMA_OPERATOR, operator),
     `Unsupported operator: ${operator}`

@@ -1,25 +1,13 @@
 {
   "adapter": "duckdb",
   "cases": {
-    "arithmetic/add/int-at-int32-max-plus-one": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
     "arithmetic/add/int-beside-double-field": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/add/int-of-string-plus-constant": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/add/int-plus-size": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Arithmetic between an int, such as size(), and a double is a CEL no-overload error, and Cerbos sends every attribute number as a double."
     },
     "arithmetic/add/negated-int-beside-double-field": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Arithmetic between an int, such as size(), and a double is a CEL no-overload error, and Cerbos sends every attribute number as a double."
     },
     "arithmetic/add/negated-size-plus-double-attribute": {
       "status": "unsupported",
@@ -31,7 +19,7 @@
     },
     "arithmetic/add/ternary-selecting-double-beside-int": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Arithmetic between an int, such as size(), and a double is a CEL no-overload error, and Cerbos sends every attribute number as a double."
     },
     "arithmetic/divide/column-by-to-one-field": {
       "status": "unsupported",
@@ -43,31 +31,11 @@
     },
     "arithmetic/divide/int-by-list-index": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/divide/int-by-ternary": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/divide/int-truncates": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/divide/int-truncates-toward-zero": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Index() translates only a constant string key into a map attribute whose member is mapped, or a constant position into a LIST column: a map literal indexed by an attribute has no SQL lookup."
     },
     "arithmetic/divide/negated-different-offsets": {
       "status": "unsupported",
       "reason": "The differences have distinct offsets. The translator refuses a computed divisor when the result depends on the sign of zero, which SQL equality cannot distinguish."
-    },
-    "arithmetic/divide/negated-int-by-ternary": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/divide/negated-int-truncates": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
     },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
@@ -85,37 +53,17 @@
       "status": "unsupported",
       "reason": "a map literal translates only with constant values."
     },
-    "arithmetic/modulo/column-divisor-at-int32-max": {
+    "arithmetic/modulo/double-expression-operand": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/modulo/column-divisor-negative-and-zero": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/modulo/literal-zero-divisor-negated": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "modulus over an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double and CEL's % is integer-only, so the PDP denies every row."
     },
     "arithmetic/modulo/negated-double-operand": {
       "status": "unsupported",
       "reason": "modulus over an attribute is a CEL no-overload error: Cerbos sends every attribute number as a double and CEL's % is integer-only, so the PDP denies every row."
     },
-    "arithmetic/modulo/negative-dividend": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "arithmetic/multiply/int-overflow-past-int64": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
     "arithmetic/multiply/nan-times-zero-plus-column": {
       "status": "unsupported",
       "reason": "arithmetic combines a non-finite value with a column, which SQL cannot carry."
-    },
-    "arithmetic/multiply/negated-int-of-double-overflows": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
     },
     "arithmetic/multiply/negated-size-times-double": {
       "status": "unsupported",
@@ -127,51 +75,19 @@
     },
     "cast/double/malformed-string": {
       "status": "unsupported",
-      "reason": "'double()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Double() over a string has no exact lowering: DuckDB's CAST reads ' 12 ', which CEL rejects."
     },
     "cast/double/negated-malformed-string": {
       "status": "unsupported",
-      "reason": "'double()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/int/double-truncation-bounds": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Double() over a string has no exact lowering: DuckDB's CAST reads ' 12 ', which CEL rejects."
     },
     "cast/int/literal-past-double-precision": {
       "status": "unsupported",
       "reason": "Int literal 9007199254740992.0 is at or past 2^53: the plan carries it as a double, so its exact value is already lost."
     },
-    "cast/int/malformed-string": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/int/negated-malformed-string": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/int/negative-fraction": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/int/out-of-range-beside-relation": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/int/signed-string-before-nul": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
     "cast/int/string-beyond-double-precision": {
       "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/string/from-int-beyond-double-precision": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
-    },
-    "cast/string/from-int-past-exponent-threshold": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
+      "reason": "Int literal 9007199254740992.0 is at or past 2^53: the plan carries it as a double, so its exact value is already lost."
     },
     "cast/string/from-integral-ternary": {
       "status": "unsupported",
@@ -185,17 +101,9 @@
       "status": "unsupported",
       "reason": "string() over a number compared with \"0\": CEL spells 0.0 \"0\" and -0.0 \"-0\", and SQL cannot read the sign of a stored zero."
     },
-    "cast/string/from-ternary-with-int-branch": {
-      "status": "unsupported",
-      "reason": "string() over a numeric constant cannot be lowered: the plan ships an int and a double constant as the same number, which CEL renders differently (\"1000000\" and \"1e+06\")."
-    },
     "cast/string/integer-column-negative-zero": {
       "status": "unsupported",
       "reason": "String() over a number compared with \"-0\": CEL spells 0.0 \"0\" and -0.0 \"-0\", and SQL cannot read the sign of a stored zero."
-    },
-    "cast/string/negated-from-int-past-exponent-threshold": {
-      "status": "unsupported",
-      "reason": "'int()' cannot be lowered to a DuckDB CAST, which reads strings CEL rejects ('1e3', ' 12 ' and '1_000' all cast to BIGINT) and rounds a double where CEL's int() truncates toward zero (CAST(-0.6 AS BIGINT) is -1, int(-0.6) is 0)."
     },
     "cast/string/negated-from-integral-ternary": {
       "status": "unsupported",
@@ -216,10 +124,6 @@
     "collection/add/literal-list-plus-attribute-list": {
       "status": "unsupported",
       "reason": "a list literal compares only against an operand with a declared scalar ValueType, which it never equals; SQL has no list operand to compare an undeclared column with."
-    },
-    "collection/except/variable-list-over-empty-list": {
-      "status": "unsupported",
-      "reason": "IsSubset translates only a stored list against a literal list: SQL has no set containment between two stored collections or over a computed list."
     },
     "collection/exists/body-reads-to-one-map-key": {
       "status": "unsupported",
@@ -245,13 +149,16 @@
       "status": "unsupported",
       "reason": "a list or map literal has no SQL representation as a plain value."
     },
-    "collection/has-intersection/two-resource-lists": {
+    "collection/has-exactly/mapped-names-against-list": {
       "status": "unsupported",
-      "reason": "hasIntersection between two stored collections requires a set-valued join that SQL cannot express as a row filter; one side must be a literal list."
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "isSubset translates a map() projection only within a stored list, a list() value or a literal list: SQL has no list to read from a map() or filter() result on the right, and hasExactly needs the subset both ways."
     },
-    "collection/has-only/mapped-names-with-nameless-tag": {
+    "collection/is-subset/two-resource-lists": {
       "status": "unsupported",
-      "reason": "isSubset translates only a stored list against a literal list: SQL has no set containment between two stored collections or over a computed list."
+      "reason": "isSubset translates a stored list, a list() value, a literal list or a map() projection within a stored list, a list() value or a literal list: SQL has no list to read from a map() or filter() result on the right."
     },
     "collection/map/negated-membership-missing-parent-needle": {
       "status": "unsupported",
@@ -401,6 +308,18 @@
       "status": "unsupported",
       "reason": "`+` with a null operand is a CEL no-overload error."
     },
+    "string/lower-ascii/equals-mixed-case-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not translated."
+    },
+    "string/lower-ascii/negated-unreachable-literal": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not translated."
+    },
+    "string/lower-ascii/non-ascii-untouched": {
+      "status": "unsupported",
+      "reason": "lowerAscii() is not translated."
+    },
     "timestamp/equals/bare-attribute-against-another-spelling": {
       "status": "unsupported",
       "reason": "A bare timestamp attribute compares as its RFC 3339 string in CEL, and a stored timestamp has lost that spelling; use timestamp() on both operands."
@@ -408,6 +327,18 @@
     "timestamp/equals/field-to-field-without-conversion": {
       "status": "unsupported",
       "reason": "bare temporal attributes compare RFC 3339 strings in CEL; stored timestamps lose the original spelling; use timestamp() on both operands."
+    },
+    "timestamp/get-full-year/equals-year-boundary-instant": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not translated."
+    },
+    "timestamp/get-full-year/negated-greater-than": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not translated."
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not translated."
     },
     "timestamp/less-than/bare-attribute-string-order": {
       "status": "unsupported",
@@ -427,7 +358,7 @@
     },
     "type-mismatch/has-intersection/negated-against-map-value": {
       "status": "unsupported",
-      "reason": "hasIntersection between two stored collections requires a set-valued join that SQL cannot express as a row filter; one side must be a literal list."
+      "reason": "HasIntersection translates between stored lists, list() values, literal lists and one map() projection: SQL has no list to read from two map() results, a filter() result or a value that is no list."
     },
     "type-mismatch/has-intersection/negated-against-string-value": {
       "status": "unsupported",
@@ -435,7 +366,7 @@
     },
     "type-mismatch/has-intersection/negated-resource-list-against-map": {
       "status": "unsupported",
-      "reason": "hasIntersection between two stored collections requires a set-valued join that SQL cannot express as a row filter; one side must be a literal list."
+      "reason": "HasIntersection translates between stored lists, list() values, literal lists and one map() projection: SQL has no list to read from two map() results, a filter() result or a value that is no list."
     },
     "type-mismatch/has-intersection/negated-resource-list-against-scalar": {
       "status": "unsupported",

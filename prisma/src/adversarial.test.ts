@@ -576,21 +576,23 @@ describe(`conformance (${STORE_NAME})`, () => {
 // `mainCategory` chain rather than of the few spellings the corpus pins. Every expectation is a
 // recorded check() decision from a golden file, never a hand-computed row list.
 
+const allowedFor = (id: string) => held(readGolden(TAGS[0]!, id).allowed);
+
+async function syntheticAllowed(condition: PlanExpressionOperand, mode: MappingMode): Promise<string[]> {
+  const queryPlan: PlanResourcesResponse = {
+    kind: PlanKind.CONDITIONAL,
+    condition,
+    cerbosCallId: "synthetic",
+    requestId: "synthetic",
+    validationErrors: [],
+    metadata: undefined,
+  };
+
+  return selectAllowed(queryPlan, mode);
+}
+
 describe.each(MODES)(`the absent-parent guard over the chain (${STORE_NAME}, %s)`, (mode) => {
-  const allowedFor = (id: string) => held(readGolden(TAGS[0]!, id).allowed);
-
-  async function synthetic(condition: PlanExpressionOperand): Promise<string[]> {
-    const queryPlan: PlanResourcesResponse = {
-      kind: PlanKind.CONDITIONAL,
-      condition,
-      cerbosCallId: "synthetic",
-      requestId: "synthetic",
-      validationErrors: [],
-      metadata: undefined,
-    };
-
-    return selectAllowed(queryPlan, mode);
-  }
+  const synthetic = (condition: PlanExpressionOperand) => syntheticAllowed(condition, mode);
 
   // Every count threshold, not only the two spellings the corpus pins (#316). Each is TRUE for a
   // row with no mainCategory only if the guard leaks: an absent to-one parent is a CEL
@@ -670,4 +672,61 @@ describe.each(MODES)(`the absent-parent guard over the chain (${STORE_NAME}, %s)
       )
     ).toEqual([...new Set([...conditionFalse, ...aBoolFalse])].sort());
   });
+});
+
+// A ternary whose condition is a ternary, to a depth the corpus does not reach (it stops at two
+// levels). A where-object has no CASE, so a ternary's filter reads its condition once per guard;
+// when the condition's own condition is read that many times again, the filter multiplies at every
+// level, and at eight the store refuses its parameters. Each layer here is `c ? yes : no` or
+// `c ? no : yes`, where `yes` holds on every row and `no` on none, so the whole is the recorded
+// case, or the recorded case with its inner branches swapped back, errors included.
+describe.each(MODES)(`a ternary nested as a ternary's condition (${STORE_NAME}, %s)`, (mode) => {
+  const attr = (name: string) => new PlanExpressionVariable(`request.resource.attr.${name}`);
+
+  const compare = (operator: string, left: PlanExpressionOperand, literal: string | number) =>
+    new PlanExpression(operator, [left, new PlanExpressionValue(literal)]);
+
+  const ternary = (...operands: PlanExpressionOperand[]) => new PlanExpression("if", operands);
+  const id = new PlanExpressionVariable("request.resource.id");
+
+  // The two ways a layer can be spelled: constants, which the translator may fold, and comparisons
+  // of the primary key, which no resource holds empty and which it cannot.
+  const LAYERS = {
+    constant: [new PlanExpressionValue(true), new PlanExpressionValue(false)],
+    column: [compare("ne", id, ""), compare("eq", id, "")],
+  } as const;
+
+  // conditional/ternary/nested-in-condition, with `negations` layers of `c ? no : yes` and the
+  // rest `c ? yes : no` between its inner condition and the column that condition reads.
+  function nested(layers: keyof typeof LAYERS, depth: number, negations: number): PlanExpressionOperand {
+    const [yes, no] = LAYERS[layers];
+    let condition: PlanExpressionOperand = attr("aBool");
+
+    for (let layer = 0; layer < depth; layer++) {
+      condition = layer < negations ? ternary(condition, no, yes) : ternary(condition, yes, no);
+    }
+
+    const whenTrue = compare("eq", attr("aString"), "one");
+    const whenFalse = compare("lt", attr("aNumber"), 0);
+
+    return ternary(
+      negations % 2 === 0 ? ternary(condition, whenTrue, whenFalse) : ternary(condition, whenFalse, whenTrue),
+      compare("gt", attr("aNumber"), 100),
+      compare("gt", attr("aNumber"), 0)
+    );
+  }
+
+  // The recorded rows are the corpus dataset's, which a fuzz run does not seed.
+  (FUZZ_DIR ? test.skip : test).each(["constant", "column"] as const)(
+    "eight %s layers deep, it returns the rows of the recorded two-level case",
+    async (layers) => {
+      const recorded = allowedFor("conditional/ternary/nested-in-condition");
+
+      expect(recorded.length).toBeGreaterThan(0);
+      expect(await syntheticAllowed(nested(layers, 0, 0), mode)).toEqual(recorded);
+      expect(await syntheticAllowed(nested(layers, 8, 0), mode)).toEqual(recorded);
+      expect(await syntheticAllowed(nested(layers, 8, 4), mode)).toEqual(recorded);
+      expect(await syntheticAllowed(nested(layers, 8, 3), mode)).toEqual(recorded);
+    }
+  );
 });

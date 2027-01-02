@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Linq.Expressions;
@@ -23,15 +23,43 @@ public sealed class AttributeMap<TEntity>
 
     /// <summary>Maps a scalar attribute to a column.</summary>
     /// <param name="name">The plan variable, or the element field name inside a list of objects.</param>
-    /// <param name="path">The column. A string, number, boolean, <see cref="DateTime"/> or <see cref="DateTimeOffset"/>.</param>
+    /// <param name="path">
+    /// The column. A string, number, boolean, <see cref="DateTime"/> or <see cref="DateTimeOffset"/>; a
+    /// <see cref="Guid"/>, which CEL reads as its lowercase hyphenated text; or a <see cref="DateOnly"/>,
+    /// which CEL reads as <c>YYYY-MM-DD</c>.
+    /// </param>
     /// <param name="nulls">How a NULL in this column reaches <c>check()</c>; omit it to use <see cref="QueryPlanOptions{TEntity}.Nulls"/>.</param>
     public AttributeMap<TEntity> Field<TValue>(string name, Expression<Func<TEntity, TValue>> path, NullConvention? nulls = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentNullException.ThrowIfNull(path);
         var kind = ScalarKinds.Of(typeof(TValue))
-            ?? throw new ArgumentException($"Field '{name}' maps a {typeof(TValue).Name}; a field must be a string, number, boolean, DateTime or DateTimeOffset.", nameof(path));
+            ?? (Ex.ReadAsText(typeof(TValue)) ? ScalarKind.String
+            : throw new ArgumentException($"Field '{name}' maps a {typeof(TValue).Name}; a field must be a string, number, boolean, DateTime, DateTimeOffset, Guid or DateOnly, or an enum mapped with the text of each value.", nameof(path)));
         _entries.Add(name, new FieldMapping(path, kind, nulls));
+        return this;
+    }
+
+    /// <summary>Maps a scalar attribute to an enum column.</summary>
+    /// <param name="name">The plan variable, or the element field name inside a list of objects.</param>
+    /// <param name="path">The column.</param>
+    /// <param name="text">The string the application sends <c>check()</c> for a value. A row holding a value the enum does not declare is a CEL error.</param>
+    /// <param name="nulls">How a NULL in this column reaches <c>check()</c>; omit it to use <see cref="QueryPlanOptions{TEntity}.Nulls"/>.</param>
+    public AttributeMap<TEntity> Field<TEnum>(string name, Expression<Func<TEntity, TEnum>> path, Func<TEnum, string> text, NullConvention? nulls = null)
+        where TEnum : struct, Enum => EnumField(name, path, text, nulls);
+
+    /// <inheritdoc cref="Field{TEnum}(string, Expression{Func{TEntity, TEnum}}, Func{TEnum, string}, NullConvention?)"/>
+    public AttributeMap<TEntity> Field<TEnum>(string name, Expression<Func<TEntity, TEnum?>> path, Func<TEnum, string> text, NullConvention? nulls = null)
+        where TEnum : struct, Enum => EnumField(name, path, text, nulls);
+
+    private AttributeMap<TEntity> EnumField<TEnum>(string name, LambdaExpression path, Func<TEnum, string> text, NullConvention? nulls)
+        where TEnum : struct, Enum
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(text);
+        var texts = Enum.GetValues<TEnum>().Distinct().Select(v => ((object)v, text(v))).ToList();
+        _entries.Add(name, new FieldMapping(path, ScalarKind.String, nulls, texts));
         return this;
     }
 
@@ -70,7 +98,8 @@ public sealed class AttributeMap<TEntity>
 
 internal abstract record Mapping(LambdaExpression Path);
 
-internal sealed record FieldMapping(LambdaExpression Path, ScalarKind Kind, NullConvention? Nulls) : Mapping(Path);
+/// <summary><see cref="EnumTexts"/> holds, for an enum column, the text <c>check()</c> receives for each value.</summary>
+internal sealed record FieldMapping(LambdaExpression Path, ScalarKind Kind, NullConvention? Nulls, IReadOnlyList<(object Value, string Text)>? EnumTexts = null) : Mapping(Path);
 
 internal sealed record ListMapping(LambdaExpression Path, Type ElementType, ElementMapping Element, LambdaExpression? Position) : Mapping(Path);
 

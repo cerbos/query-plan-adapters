@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -36,9 +36,9 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Bounds the SQL size of nested {@code exists} chains. The lambda body is translated once per
- * polarity (see {@link TriPredicate}), so the subquery count grows with depth. The test asserts at
- * most {@code 2^d - 1} correlated subqueries for depth 1 to 4 and prints timings without asserting
+ * Bounds the SQL size of nested {@code exists} chains. An enclosing macro reads a nested macro's
+ * score once (see {@link TriPredicate}), so each level adds one subquery. The test asserts at
+ * most {@code d} correlated subqueries for depth 1 to 4 and prints timings without asserting
  * them. Runs offline on H2.
  *
  * <p>Plans are hand-built because the corpus stops at depth 3.
@@ -232,7 +232,7 @@ class MacroNestingBenchmarkTest {
     }
 
     @Test
-    void nestedExistsSubqueryCountStaysSingleSubqueryPerPolarity() {
+    void nestedExistsEmitsOneSubqueryPerLevel() {
         List<Measurement> results = new ArrayList<>();
         for (int depth = 1; depth <= 4; depth++) {
             // Warm up once so first-use initialization does not skew the timings.
@@ -250,11 +250,10 @@ class MacroNestingBenchmarkTest {
         }
 
         for (Measurement m : results) {
-            int bound = (1 << m.depth()) - 1; // 2^d - 1
-            assertTrue(m.subqueries() <= bound,
+            assertTrue(m.subqueries() <= m.depth(),
                     "depth-" + m.depth() + " exists chain emitted " + m.subqueries()
-                            + " correlated subqueries (bound " + bound + ") — the macro "
-                            + "translation has regressed toward the multi-probe shape");
+                            + " correlated subqueries (bound " + m.depth() + "): a nested macro "
+                            + "is rendered more than once per level");
         }
     }
 }

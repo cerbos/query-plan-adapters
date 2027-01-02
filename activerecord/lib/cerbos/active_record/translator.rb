@@ -68,7 +68,7 @@ module Cerbos
       # boolean only when an arm is: see {#ternary}.
       BOOLEAN_OPERATORS = (
         %w[and or not exists all exists_one has in hasIntersection has_intersection isSubset ancestorOf descendentOf overlaps] +
-        COMPARISONS + STRING_MATCHES.keys + %w[matches]
+        COMPARISONS + STRING_MATCHES.keys + %w[matches] + Plan::SET_FUNCTIONS
       ).freeze
 
       # The values that `null_attribute_representation` accepts. See
@@ -148,9 +148,14 @@ module Cerbos
         "overlaps" => Operator.new(2, ->(left, right) { overlaps(left, right) }),
         "intersect" => Operator.new(2, ->(left, right) { set_operation("intersect", left, right) }),
         "isSubset" => Operator.new(2, ->(left, right) { is_subset(left, right) }),
-        "upperAscii" => Operator.new(1, ->(value) { upper_ascii(value) }),
+        **Plan::SET_FUNCTIONS.to_h { |name|
+          [name, Operator.new(2, ->(left, right) { set_function(name, left, right) })]
+        },
+        "upperAscii" => Operator.new(1, ->(value) { ascii_fold("upperAscii", value, [*"a".."z"], [*"A".."Z"]) }),
+        "lowerAscii" => Operator.new(1, ->(value) { ascii_fold("lowerAscii", value, [*"A".."Z"], [*"a".."z"]) }),
         "duration" => Operator.new(1, ->(value) { duration(value) }),
-        "timeSince" => Operator.new(1, ->(value) { time_since(value) })
+        "timeSince" => Operator.new(1, ->(value) { time_since(value) }),
+        "getFullYear" => Operator.new(1..2, ->(value, zone = nil) { full_year(value, zone) })
       }.freeze
 
       # Operand counts from OPERATORS. Kept for compatibility with code that used it before.
@@ -423,6 +428,7 @@ module Cerbos
         return cel_type_error if NON_BOOLEAN_COLUMN_TYPES.include?(column_type(value))
 
         reject_double_text("a condition", value)
+        reject_temporal("a condition", [value])
 
         # A bare boolean column is valid CEL, but `where` rejects a bare column and PostgreSQL
         # wants a boolean expression. `= TRUE` gives the same result, NULL included.
@@ -464,50 +470,46 @@ module Cerbos
         then_value = positioned_arm(evaluate(operands[1], environment))
         else_value = positioned_arm(evaluate(operands[2], environment))
 
-        reject_double_text("if", then_value)
-        reject_double_text("if", else_value)
+        arms = [then_value, else_value]
+        arms.each { |arm| reject_double_text("if", arm) }
+        reject_temporal("if", arms)
         # The CASE would hide the error from {#apply}: `(c ? size(aNumber) : 1) in [2, null]`
         # would test the CASE with IS NULL, TRUE wherever `c` picks the error arm.
         # A map or collection arm has no SQL value for the CASE to hold. A list arm is held
         # below, for `in`, `==` and `+` to take each arm.
-        if [then_value, else_value].any? { |value| value.is_a?(Hash) || collection?(value) }
+        if arms.any? { |arm| arm.is_a?(Hash) || collection?(arm) }
           raise UnsupportedOperatorError, "A ternary with a map or collection arm is not translated"
         end
         return cel_type_error if cel_error?(condition)
         # An error arm stays an error only on the rows that select it, so the ternary is held
         # for each consumer to take arm by arm, where the error arm is UNKNOWN again.
-        if [then_value, else_value].any? { |value| cel_error?(value) }
+        if arms.any? { |arm| cel_error?(arm) } || held_arms?(arms)
           return Values::ConditionalValue.new(condition: condition, then_value: then_value, else_value: else_value)
         end
 
-        # A non-finite arm must not reach SQL, so defer to the enclosing comparison. So must
-        # a string arm beside a number arm: CEL compares the operand with one branch and errors
-        # on the other, per row, where one CASE would compare both through a single coercion.
-        # And so must a list arm, which SQL has no value for: `in`, `==` and `+` take each arm.
-        arm_kinds = [scalar_kind(then_value), scalar_kind(else_value)]
-        mixed_arms = arm_kinds.uniq.length == 2 && arm_kinds.all? { |kind| %i[string number].include?(kind) }
-        list_arms = then_value.is_a?(Array) || else_value.is_a?(Array)
-        # So must an int arm beside one that is not: arithmetic over the ternary is a CEL error
-        # only on the rows that select the arm of the other type.
-        int_arms = [then_value, else_value].any? { |value| cel_type(value) == :int } &&
-          ![then_value, else_value].all? { |value| cel_int?(value) }
-        if deferred_value?(then_value) || deferred_value?(else_value) || mixed_arms || list_arms || int_arms
-          return Values::ConditionalValue.new(
-            condition: condition, then_value: then_value, else_value: else_value
-          )
-        end
-
-        if branch_cel_type(then_value, else_value) == :int
-          then_value = int_constant(then_value)
-          else_value = int_constant(else_value)
-        end
-        result = branches(condition, then_value, else_value)
-        return record_boolean(result) if boolean_arm?(then_value) || boolean_arm?(else_value)
+        type = branch_cel_type(*arms)
+        arms = arms.map { |arm| int_constant(arm) } if type == :int
+        result = branches(condition, *arms)
+        return record_boolean(result) if arms.any? { |arm| boolean_arm?(arm) }
 
         # Arms of one kind that fix no finer CEL type still give the CASE that kind, so an ordering
         # against an operand of another type is answered as one (see {Comparisons#scalar_kind}).
-        shared_kind = arm_kinds.first if arm_kinds.uniq.length == 1 && %i[string number].include?(arm_kinds.first)
-        record_cel_type(result, branch_cel_type(then_value, else_value) || shared_kind)
+        kinds = arms.map { |arm| scalar_kind(arm) }.uniq
+        record_cel_type(result, type || (kinds.first if kinds.one? && %i[string number].include?(kinds.first)))
+      end
+
+      # The arms a single CASE cannot hold, so the ternary is deferred to the enclosing operator.
+      # A non-finite arm must not reach SQL. Nor may a string arm beside a number arm: CEL
+      # compares the operand with one branch and errors on the other, per row, where one CASE
+      # would compare both through a single coercion. SQL has no value for a list arm: `in`,
+      # `==` and `+` take each arm. And arithmetic over an int arm beside one that is not is a
+      # CEL error only on the rows that select the arm of the other type. An arm CEL can hold as
+      # null is one more: the CASE is NULL for it and for an error alike.
+      def held_arms?(arms)
+        kinds = arms.map { |arm| scalar_kind(arm) }
+        arms.any? { |arm| deferred_value?(arm) || arm.is_a?(Array) || arm.nil? || null_convention(arm) == :explicit } ||
+          (kinds.uniq.length == 2 && kinds.all? { |kind| %i[string number].include?(kind) }) ||
+          (arms.any? { |arm| cel_type(arm) == :int } && !arms.all? { |arm| cel_int?(arm) })
       end
 
       def boolean_arm?(value)
@@ -554,6 +556,16 @@ module Cerbos
         )
       end
 
+      # A binary operation taken arm by arm over its first ternary operand: the ternary's
+      # condition, and the operation's result on each arm.
+      def arm_by_arm(left, right)
+        ternary = left.is_a?(Values::ConditionalValue) ? left : right
+        then_value, else_value = [ternary.then_value, ternary.else_value].map { |arm|
+          ternary.equal?(left) ? yield(arm, right) : yield(left, arm)
+        }
+        {condition: ternary.condition, then_value: then_value, else_value: else_value}
+      end
+
       # --- operators with resolved operands -------------------------------------------
 
       def apply(operator, values)
@@ -572,6 +584,7 @@ module Cerbos
         reject_map_literals(operator, values, override)
         # Only the built-in eq and ne can resolve string() of a double.
         values.each { |value| reject_double_text(operator, value) } if override || !%w[eq ne].include?(operator)
+        reject_temporal(operator, values) unless override
         plain = override ? override.call(*values) : dispatch(operator, values)
 
         guard_positions(values, with_null_conventions(operator, values, plain, overridden: !override.nil?))
@@ -697,15 +710,14 @@ module Cerbos
         !ArelSupport.arel_node?(value) && !collection?(value) && !value.nil?
       end
 
+      COLLECTIONS = [
+        Values::Collection, Values::FilteredCollection, Values::MappedCollection, Values::ConcatenatedList,
+        Values::SetOperation, Values::ConstantList, Values::ConstantProjection, Values::IndexedElement
+      ].freeze
+      private_constant :COLLECTIONS
+
       def collection?(value)
-        value.is_a?(Values::Collection) ||
-          value.is_a?(Values::FilteredCollection) ||
-          value.is_a?(Values::MappedCollection) ||
-          value.is_a?(Values::ConcatenatedList) ||
-          value.is_a?(Values::SetOperation) ||
-          value.is_a?(Values::ConstantList) ||
-          value.is_a?(Values::ConstantProjection) ||
-          value.is_a?(Values::IndexedElement)
+        COLLECTIONS.any? { |type| value.is_a?(type) }
       end
 
       # A value that may be NaN or Infinity, kept out of SQL until a comparison resolves it.
@@ -741,24 +753,28 @@ module Cerbos
           "#{operator} cannot take a collection operand (#{describe(value)})"
       end
 
+      DESCRIPTIONS = {
+        Values::Collection => "a relation",
+        Values::FilteredCollection => "a filtered relation",
+        Values::MappedCollection => "a projected relation",
+        Values::ConstantList => "a filtered list of constants",
+        Values::ConstantProjection => "a projected list of constants",
+        Values::Hierarchy => "a hierarchy",
+        Values::DoubleText => "string() of a double",
+        Values::ConcatenatedList => "a concatenation of a relation",
+        Values::IndexedElement => "an element of a relation of structs",
+        Values::Duration => "a duration",
+        Values::TimeSince => "timeSince()",
+        Values::TimestampYear => "getFullYear()",
+        Values::ShiftedTimestamp => "a timestamp shifted by a duration",
+        Values::ConditionalValue => "a ternary"
+      }.freeze
+      private_constant :DESCRIPTIONS
+
       def describe(value)
-        case value
-        when Values::Collection then "a relation"
-        when Values::FilteredCollection then "a filtered relation"
-        when Values::MappedCollection then "a projected relation"
-        when Values::ConstantList then "a filtered list of constants"
-        when Values::ConstantProjection then "a projected list of constants"
-        when Values::Hierarchy then "a hierarchy"
-        when Values::DoubleText then "string() of a double"
-        when Values::ConcatenatedList then "a concatenation of a relation"
-        when Values::IndexedElement then "an element of a relation of structs"
-        when Values::SetOperation then "#{value.kind}() of a relation"
-        when Values::Duration then "a duration"
-        when Values::TimeSince then "timeSince()"
-        when Values::ShiftedTimestamp then "a timestamp shifted by a duration"
-        when Values::ConditionalValue then "a ternary"
-        else "#{value.inspect} (#{value.class})"
-        end
+        return "#{value.kind}() of a relation" if value.is_a?(Values::SetOperation)
+
+        DESCRIPTIONS.fetch(value.class) { "#{value.inspect} (#{value.class})" }
       end
     end
   end

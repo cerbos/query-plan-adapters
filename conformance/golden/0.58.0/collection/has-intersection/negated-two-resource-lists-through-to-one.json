@@ -1,0 +1,58 @@
+{
+  "allowed": [
+    "a1",
+    "a6",
+    "a8",
+    "c1",
+    "i9"
+  ],
+  "degenerateReason": null,
+  "id": "collection/has-intersection/negated-two-resource-lists-through-to-one",
+  "intent": "The negation of hasIntersection between a resource list and a list read through a to-one hop (!hasIntersection(tagNames, mainCategory.subNames)).",
+  "oracle": "discriminating",
+  "pdp": "0.58.0",
+  "plan": {
+    "condition": {
+      "expression": {
+        "operands": [
+          {
+            "expression": {
+              "operands": [
+                {
+                  "variable": "request.resource.attr.tagNames"
+                },
+                {
+                  "variable": "request.resource.attr.mainCategory.subNames"
+                }
+              ],
+              "operator": "hasIntersection"
+            }
+          }
+        ],
+        "operator": "not"
+      }
+    },
+    "kind": "KIND_CONDITIONAL"
+  },
+  "planError": null,
+  "plannerDivergence": null,
+  "request": {
+    "action": "collection/has-intersection/negated-two-resource-lists-through-to-one",
+    "resourceKind": "conformance"
+  },
+  "rules": [
+    {
+      "condition": {
+        "match": {
+          "expr": "!hasIntersection(R.attr.tagNames, R.attr.mainCategory.subNames)"
+        }
+      },
+      "effect": "EFFECT_ALLOW",
+      "roles": [
+        "USER"
+      ]
+    }
+  ],
+  "tier": "adversarial",
+  "trap": "No row's tag names meet its category's names, so the negation allows exactly the rows that have a mainCategory. A row without one is a missing attribute and is denied; NOT EXISTS over the joined lists grants it."
+}

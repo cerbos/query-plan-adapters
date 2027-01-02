@@ -265,7 +265,8 @@ the first two it takes precedence over `attr_map` and any override:
 The third applies only to an attribute `attr_map` does **not** map, so a declaration added for
 `size()` and indexing never changes how an existing relation answers membership:
 
-- **`literal in x`** / **`hasIntersection(x, [literals])`**, either operand order, for string,
+- **`literal in x`** / **`hasIntersection(x, [literals])`**, either operand order, and
+  **`isSubset(x, [literals])`** (no element outside the literals), for string,
   number, boolean and `null` literals. Each literal matches only an element of its own JSON type, as
   CEL's heterogeneous equality does: `"2" in [2]` is false, and `hasIntersection(x, ["2", 3])`
   matches on the `3` alone. An SQL NULL column or a non-array JSON value is UNKNOWN, so a negated
@@ -421,11 +422,14 @@ attr_map["request.resource.attr.tagNames"] = Relation(
   [`require_hops`](#require_hops-the-one-hazard-with-a-library-helper).
 
 `relation_overrides()` translates `exists`, `all`, `exists_one`, `size()`, `in`,
-`hasIntersection`, `size(filter(...))`, `x in filter(...)`, `x in map(...)` and
-`hasIntersection(map(...), [...])` over a `Relation`. Each is three-valued: an element whose body is
+`hasIntersection`, `isSubset`, `size(filter(...))`, `x in filter(...)`, `x in map(...)`,
+`hasIntersection(map(...), [...])` and `isSubset(map(...), [...])` over a `Relation`. Each is three-valued: an element whose body is
 SQL NULL is a CEL error, which `exists` absorbs only beside a true element and `all` only beside a
 false one, so `!tags.exists(t, t.name == "x")` excludes a row with a nameless tag, as the PDP does.
-A plain `EXISTS (... WHERE body)` reads that tag as false and its negation selects the row. `in`,
+A plain `EXISTS (... WHERE body)` reads that tag as false and its negation selects the row. A macro
+nested in another adds to the SQL instead of doubling it: `exists` and `all` are read one truth
+value at a time and stay `EXISTS` subqueries, and a body that can be NULL and holds any other macro
+is evaluated once per element in a derived table correlated with the outer query (MySQL 8.0.14+). `in`,
 `size()` and `hasIntersection` over anything that is not a `Relation` fall back to the default
 handler. The dict is new on each call, so merge your own overrides into it.
 
@@ -560,23 +564,28 @@ the planner leaves it unevaluated, and the plan carries no instant to measure fr
 | `contains`, `startsWith`, `endsWith` | escaped `LIKE` | — |
 | `+`, `-`, `*`, `/` by a constant | translated | — |
 | `/` by a column | refused, unless the numerator is that column or a constant zero (a zero divisor then gives NaN, which has no sign) | an override |
-| `%` | refused: CEL defines it only over integers, and attribute numbers are doubles | an override |
+| `%` with an attribute operand | UNKNOWN: CEL defines it only over integers and an attribute number is a double, so the row is denied under either polarity | an override |
+| `%` over anything else | refused | an override |
 | Arithmetic over `size()` | `+`, `-` with whole constants or another `size()`; anything else refused: CEL's int arithmetic truncates `/`, errors on overflow and has no overload against a double attribute | — |
 | `string()` over a text or boolean column | translated (a boolean through a `CASE` that spells `'true'`/`'false'`) | — |
 | `string()` over a numeric column | refused: CEL prints Go's shortest `%g` form (`1e+06`, `-0`) | an override matching your database |
-| `int()`, `double()` | refused | an override matching your database |
+| `double()` of an attribute mapped to a numeric column | the column: every attribute number is already a double | — |
+| `int()` of an attribute mapped to an `Integer` or `Float` column, compared with a whole literal below 2^52 | the range of the bare column that truncates to it (`int(x) == 2` is `x >= 2 AND x < 3`), inside int64 | — |
+| `int()`, `double()` over anything else | refused | an override matching your database |
 | `size()` over a string column | `LENGTH` (`CHAR_LENGTH` on MySQL, whose `LENGTH` counts bytes) | — |
-| `upperAscii()` | a `REPLACE` per ASCII letter (`UPPER` also folds non-ASCII letters on PostgreSQL and MySQL); compared with a string literal, only the literal's own letters, which keeps SQLite before 3.46 inside its parser stack | — |
+| `upperAscii()`, `lowerAscii()` | a `REPLACE` per ASCII letter (`UPPER` also folds non-ASCII letters on PostgreSQL and MySQL); compared with a string literal, only the literal's own letters, which keeps SQLite before 3.46 inside its parser stack | — |
 | `m["key"]` over a map attribute | read as `m.key` when `attr_map` maps that path | — |
 | `{"k": v, ...}[R.attr.x] == literal`, `!=` (a map literal read at an attribute key) | the keys whose value answers it, UNKNOWN for a key outside the map | — |
 | `timestamp(x) ± duration(...)` against a timestamp literal | the literal shifted instead | — |
+| `timestamp(x).getFullYear()` compared with a whole year from 2 to 9997 | the range of instants in that UTC year (`== 2024` is `x >= 2024-01-01 AND x < 2025-01-01`) | — |
 | `timeSince()` | refused: the plan carries no evaluation instant | — |
 | `size()` over a JSON or PostgreSQL array column | refused until declared | `collection_columns` |
 | `x[i] == literal`, `x[i] != literal` over a JSON or PostgreSQL array column | refused until declared | `collection_columns` |
-| `literal in x`, `hasIntersection(x, [literals])` over a JSON or PostgreSQL array column | refused until declared | `collection_columns`, for an attribute `attr_map` does not map |
+| `literal in x`, `hasIntersection(x, [literals])`, `isSubset(x, [literals])` over a JSON or PostgreSQL array column | refused until declared | `collection_columns`, for an attribute `attr_map` does not map |
 | `exists`, `all` over a literal list (a principal attribute) or a list built from attributes | folded | — |
 | `in` over a list built from attributes, a ternary of lists, or a concatenation `A + B` | translated per element, branch or operand | — |
-| `exists`, `all`, `exists_one`, `filter`, `map`, `in`, `hasIntersection`, `size()` over a related table | — | `relation_overrides()` over a `Relation` |
+| `exists`, `all`, `exists_one`, `filter`, `map`, `in`, `hasIntersection`, `isSubset`, `size()` over a related table | — | `relation_overrides()` over a `Relation` |
+| `hasAny`, `hasAll`, `hasOnly`, `hasExactly`, `isSubset` between a collection and a list literal, either order; `has_intersection` | rewritten to `hasIntersection` and `isSubset` of the collection | — |
 | `index` over any other storage | refused | an `index` override |
 | `exists_one` over a literal list, `size(filter(...))` and `in` over `map(...)` of one | folded, UNKNOWN where any body raises | — |
 | `matches()` whose pattern is a finite set of literals under anchors, every character from a set, or a prefix and suffix around `.*` | translated as exact string predicates | — |
@@ -603,10 +612,10 @@ recorded in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 44 / 45 |
-| extended | 98 / 124 |
-| adversarial | 530 / 755 |
+| extended | 102 / 124 |
+| adversarial | 557 / 790 |
 
-Every case that does not pass is either refused with `UnsupportedPlanError` (227 cases) or is
+Every case that does not pass is either refused with `UnsupportedPlanError` (218 cases) or is
 skipped because its golden file records a planner divergence, which no adapter can pass and the
 harness does not compare. Under 0.58.0 those are three extended cases and eleven adversarial
 cases, among them `arithmetic/add/int-literal-plus-constant` and

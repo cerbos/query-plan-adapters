@@ -1,7 +1,7 @@
 // hasAll, hasAny, hasOnly and hasExactly (CEL list extensions, Cerbos 0.58) rewritten into the
-// hasIntersection and isSubset calls the translator already lowers. Each rewrite is exact in CEL,
-// errors included; a call without exactly one literal list operand is left for the translator to
-// refuse.
+// hasIntersection and isSubset calls the translator already lowers, and dyn() into its operand.
+// Each rewrite is exact in CEL, errors included; a call without exactly one literal list operand
+// is left for the translator to refuse.
 
 import type { PlanExpression, PlanExpressionOperand, Value } from "@cerbos/core";
 
@@ -19,6 +19,10 @@ export function rewriteSetFunctions(expr: PlanExpressionOperand): PlanExpression
   if (!("operator" in expr)) return expr;
 
   const operands = expr.operands.map(rewriteSetFunctions);
+  const [only] = operands;
+
+  // dyn() only defers a type check to evaluation: its value is its operand's.
+  if (expr.operator === "dyn" && operands.length === 1 && only) return only;
 
   return setFunction(expr.operator, operands) ?? call(expr.operator, operands);
 }

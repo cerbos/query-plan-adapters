@@ -240,7 +240,7 @@ QueryPlanFilter allowed = JpaQueryPlanAdapter.toFilter(plan, options);
 | mapping | — (required) | [Field mapping](#field-mapping) |
 | `withOperatorOverrides` | none | [Operator overrides](#operator-overrides) |
 | `withNullAttributeRepresentation` | `OMITTED` | [NULL attribute representation](#null-attribute-representation) |
-| `withMaxMacroDepth` | 5 | [Nested collection macros](#nested-collection-macros-multiply-correlated-subqueries--depth-is-bounded) |
+| `withMaxMacroDepth` | 5 | [Nested collection macros](#nested-collection-macros-add-one-subquery-per-level--depth-is-bounded) |
 
 Collections are copied on construction and each `with…` returns a new instance, so build an
 `Options` once and share it across threads.
@@ -457,12 +457,12 @@ consulted.
 
 | Construct | Example CEL | Overridable | Notes |
 |---|---|---|---|
-| `int()` arithmetic whose result may overflow int64, or over a `String` column | `int(R.attr.a) * int(R.attr.b) > 1`, `int(R.attr.aString) + 1 > 1` | no | CEL errors on an int64 overflow; the adapter guards the overflow a constant operand can cause and refuses the rest. `int(R.attr.x) / 2`, `%` and `+ - *` over `Integer`, `Long` and `Double` columns translate, truncating toward zero as CEL does. A bare `R.attr.x % 2` or `int(R.attr.x) + R.attr.d` is a CEL type error on every row, translated as UNKNOWN (denies), not refused |
+| `int()` arithmetic whose result may overflow int64, or over a `String` column | `int(R.attr.a) * int(R.attr.b) > 1`, `int(R.attr.aString) + 1 > 1` | no | CEL errors on an int64 overflow; the adapter guards the overflow a constant operand can cause and refuses the rest. `int(R.attr.x) / 2`, `%` and `+ - *` over `Integer`, `Long` and `Double` columns translate, truncating toward zero as CEL does. `size()` of a `String` column or of a whole collection is an int operand too (`size(R.attr.aString) / 2 > 1`, `int(R.attr.n) + size(R.attr.tags) <= 16`); `size(filter(...))` inside arithmetic is refused. A bare `R.attr.x % 2` or `int(R.attr.x) + R.attr.d` is a CEL type error on every row, translated as UNKNOWN (denies), not refused |
 | Regex match `LIKE` cannot spell exactly | `R.attr.aString.matches("^[^x]+")`, `matches("a.b")` | yes (`matches`) | No portable RE2 predicate; override per dialect (`regexp_like`, `~`, `REGEXP`) if its regex means the same as RE2 for your patterns |
 | Ordering a string against a literal holding a character at or above U+D800 | `R.attr.s < "h\u00e9llo\uFFFD"` | yes | CEL orders strings by code point; H2 compares UTF-16 code units, which put a surrogate pair before U+E000–U+FFFF |
 | `exists_one` over a map-valued attribute, or a macro over one with a key mapped as a `relation` | `R.attr.parent.exists_one(k, k == "inner")` | no | Only `exists` and `all` fold over the mapped keys ([Map-valued attributes](#map-valued-attributes)); a relation's rows cannot say whether the caller sent the key |
 | List indexing without a declared order | `R.attr.tags[0] == "x"` | no | JPA collections are unordered; declare `withPositionField(...)` on the relation |
-| Type casts (`double()`, `timestamp()` over a string, `int()` other than over a `Double`/`Integer`/`String` column compared with a number or in arithmetic, `string()` other than `==`/`!=` a string constant over a string, boolean or numeric column, over `int(column)`, or over a boolean expression; `string()` of a bare whole-number literal, including a ternary branch no other branch types) | `double(R.attr.aString) > 0`, `string(R.attr.aBool ? 1000000 : 0) == "1000000"` | no | No portable `CAST` in Criteria; `string(x) == "0"`, `"-0"`, `"NaN"` and `"±Inf"` are refused too, since SQL cannot tell the value CEL renders that way from its neighbours, and the plan does not say whether a whole literal is the int `1000000` or the double `1e+06` |
+| Type casts (`double()` other than over a numeric column compared with a number, `timestamp()` over a string, `int()` other than over a `Double`/`Integer`/`String` column compared with a number or in arithmetic, `string()` other than `==`/`!=` a string constant over a string, boolean or numeric column, over `int(column)`, or over a boolean expression; `string()` of a bare whole-number literal, including a ternary branch no other branch types) | `double(R.attr.aString) > 0`, `string(R.attr.aBool ? 1000000 : 0) == "1000000"` | no | No portable `CAST` in Criteria; `string(x) == "0"`, `"-0"`, `"NaN"` and `"±Inf"` are refused too, since SQL cannot tell the value CEL renders that way from its neighbours, and the plan does not say whether a whole literal is the int `1000000` or the double `1e+06` |
 | `eq(map(...), [...])` | `R.attr.tags.map(t, t.id) == ["a", "b"]` | no | Use `hasIntersection(map(...), [...])` |
 | Timestamp on an ambiguous column type | `timestamp(R.attr.createdAt) < now() - duration("24h")`, `createdAt` a `LocalDateTime`/`Date`/`String` | yes (the comparison operator) | These types don't pin an absolute instant; the override receives the parsed `Instant` |
 | Other timestamp shapes | `timestamp(R.attr.a) < timestamp(R.attr.b)`, `timestamp()` in other arithmetic | no | Only `timestamp(field)`, shifted by a constant duration or under `timeSince()`, vs a constant is translated |
@@ -483,8 +483,8 @@ total but not as passed:
 | Tier | Passed / total |
 | --- | --- |
 | core | 35 / 45 |
-| extended | 114 / 124 |
-| adversarial | 607 / 755 |
+| extended | 115 / 124 |
+| adversarial | 622 / 790 |
 
 Every case that does not pass is listed with its reason in
 [`conformance-ledger.json`](conformance-ledger.json): 21 are `unsupported`, where the adapter
@@ -652,19 +652,17 @@ case (missing → deny, explicit `null` → deny, present → allow). `has(R.att
 produces the same plan, so it is a safe drop-in edit. The planner cannot make this rewrite for you:
 `has()` is true for an attribute explicitly set to `null`, where `!= null` is false.
 
-### Nested collection macros multiply correlated subqueries — depth is bounded
+### Nested collection macros add one subquery per level — depth is bounded
 
-Each macro (`exists`/`exists_one`/`all`/`filter`/`size(filter(...))`) is one correlated subquery, but
-its body is translated once per polarity, so a depth-`d` `exists` chain emits `2^d − 1` subqueries
-(`3^d` for `exists_one` / `size(filter(...))`). Measured on H2 (`MacroNestingBenchmarkTest`, ~3 000
-rows):
+Each macro (`exists`/`exists_one`/`all`/`filter`/`size(filter(...))`) over a relation is one
+correlated subquery, and a macro nested in its body is rendered once: the enclosing macro reads the
+nested one's three states from a single score, and so do `&&`, `||`, `!` and a ternary's condition
+around it. A depth-`d` chain emits `d` subqueries, where it emitted `2^d − 1` before;
+`MacroNestingBenchmarkTest` asserts that bound for depths 1 to 4 on H2 and prints the translation
+and execution times.
 
-| depth | correlated subqueries | translate | execute |
-|-------|-----------------------|-----------|---------|
-| 1     | 1                     | ~0.2 ms   | ~1.7 ms |
-| 2     | 3                     | ~0.3 ms   | ~2.2 ms |
-| 3     | 7                     | ~0.6 ms   | ~2.8 ms |
-| 4     | 15                    | ~1.3 ms   | ~5.9 ms |
+A macro over a literal list is folded: its body is repeated once per element, so nested folds
+multiply.
 
 Depth is capped at **5** by default; deeper plans throw `UnsupportedPlanShapeException`. Literal-list
 folds count as levels too. The cap counts macro nesting, not expression size. To raise it:

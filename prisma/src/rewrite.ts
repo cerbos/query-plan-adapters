@@ -449,118 +449,115 @@ export function constantFoldExpression(
   assertLogicalOperands(expr.operator, expr.operands);
   const operands = expr.operands.map(constantFoldExpression);
   const folded: OperatorOperand = { operator: expr.operator, operands };
-  const [first, second] = operands;
-
-  const bothConstant =
-    first !== undefined &&
-    second !== undefined &&
-    isValueOperand(first) &&
-    isValueOperand(second);
 
   switch (expr.operator) {
-    case "if": {
-      const [condition, thenBranch, elseBranch] = operands;
-
-      if (condition !== undefined && isValueOperand(condition)) {
-        if (!isBoolean(condition.value)) {
-          throw new UnsupportedQueryPlanError("if (ternary) condition must be a boolean expression");
-        }
-
-        return assertDefined(
-          condition.value ? thenBranch : elseBranch,
-          "if (ternary) requires branch operands"
-        );
-      }
-
-      return folded;
-    }
-
+    case "if":
+      return foldTernary(operands) ?? folded;
     case "and":
     case "or":
       return foldLogical(expr.operator, operands);
     case "not":
-      if (first !== undefined && isValueOperand(first)) {
-        return { value: first.value !== true };
-      }
+      return foldNot(operands) ?? folded;
+    case "exists":
+    case "all":
+      return foldConstantLambda(expr.operator, operands) ?? folded;
+    default:
+      return foldConstantPair(expr.operator, operands) ?? folded;
+  }
+}
 
-      return folded;
+function foldTernary(operands: PlanExpressionOperand[]): PlanExpressionOperand | undefined {
+  const [condition, thenBranch, elseBranch] = operands;
+
+  if (condition === undefined || !isValueOperand(condition)) return undefined;
+
+  if (!isBoolean(condition.value)) {
+    throw new UnsupportedQueryPlanError("if (ternary) condition must be a boolean expression");
+  }
+
+  return assertDefined(
+    condition.value ? thenBranch : elseBranch,
+    "if (ternary) requires branch operands"
+  );
+}
+
+function foldNot(operands: PlanExpressionOperand[]): PlanExpressionOperand | undefined {
+  const [first] = operands;
+
+  return first !== undefined && isValueOperand(first) ? { value: first.value !== true } : undefined;
+}
+
+/** A binary operator over two constants, as the value CEL gives it. */
+function foldConstantPair(
+  operator: string,
+  operands: PlanExpressionOperand[]
+): PlanExpressionOperand | undefined {
+  const [first, second] = operands;
+
+  if (
+    first === undefined ||
+    second === undefined ||
+    !isValueOperand(first) ||
+    !isValueOperand(second)
+  ) {
+    return undefined;
+  }
+
+  switch (operator) {
     case "add":
     case "sub":
     case "mult":
     case "div":
-      return bothConstant
-        ? { value: foldArithmetic(expr.operator, first.value, second.value) }
-        : folded;
+      return { value: foldArithmetic(operator, first.value, second.value) };
     case "contains":
     case "startsWith":
-    case "endsWith": {
-      if (
-        bothConstant &&
-        isString(first.value) &&
-        isString(second.value)
-      ) {
-        const receiver = first.value;
-        const needle = second.value;
-
-        return {
-          value:
-            expr.operator === "contains"
-              ? receiver.includes(needle)
-              : expr.operator === "startsWith"
-                ? receiver.startsWith(needle)
-                : receiver.endsWith(needle),
-        };
-      }
-
-      return folded;
-    }
-
-    case "exists":
-    case "all": {
-      const lambda = second;
-
-      if (
-        first !== undefined &&
-        lambda !== undefined &&
-        isOperatorOperand(lambda) &&
-        lambda.operator === "lambda" &&
-        lambda.operands[0] !== undefined &&
-        isValueOperand(lambda.operands[0])
-      ) {
-        const bodyValue = lambda.operands[0].value === true;
-
-        if (expr.operator === "exists" && !bodyValue) return { value: false };
-
-        if (expr.operator === "all" && bodyValue) return { value: true };
-
-        const sizeExpr: PlanExpressionOperand = {
-          operator: "size",
-          operands: [first],
-        };
-
-        // exists(c, true) is "collection is non-empty"; all(c, false) is "collection is empty".
-        return expr.operator === "exists"
-          ? { operator: "gt", operands: [sizeExpr, { value: 0 }] }
-          : { operator: "eq", operands: [sizeExpr, { value: 0 }] };
-      }
-
-      return folded;
-    }
-
+    case "endsWith":
+      return isString(first.value) && isString(second.value)
+        ? { value: foldStringTest(operator, first.value, second.value) }
+        : undefined;
     default:
-      if (
-        COMPARISON_OPERATORS.has(expr.operator) &&
-        bothConstant
-      ) {
-        return {
-          value: evaluateConstantComparison(
-            expr.operator,
-            first.value,
-            second.value
-          ),
-        };
-      }
-
-      return folded;
+      return COMPARISON_OPERATORS.has(operator)
+        ? { value: evaluateConstantComparison(operator, first.value, second.value) }
+        : undefined;
   }
+}
+
+function foldStringTest(
+  operator: "contains" | "startsWith" | "endsWith",
+  receiver: string,
+  needle: string
+): boolean {
+  if (operator === "contains") return receiver.includes(needle);
+
+  return operator === "startsWith" ? receiver.startsWith(needle) : receiver.endsWith(needle);
+}
+
+/** `exists`/`all` over a lambda whose body folded to a constant. */
+function foldConstantLambda(
+  operator: "exists" | "all",
+  operands: PlanExpressionOperand[]
+): PlanExpressionOperand | undefined {
+  const [collection, lambda] = operands;
+
+  if (
+    collection === undefined ||
+    lambda === undefined ||
+    !isOperatorOperand(lambda) ||
+    lambda.operator !== "lambda" ||
+    lambda.operands[0] === undefined ||
+    !isValueOperand(lambda.operands[0])
+  ) {
+    return undefined;
+  }
+
+  const bodyValue = lambda.operands[0].value === true;
+
+  if (operator === "exists" && !bodyValue) return { value: false };
+
+  if (operator === "all" && bodyValue) return { value: true };
+
+  const sizeExpr: PlanExpressionOperand = { operator: "size", operands: [collection] };
+
+  // exists(c, true) is "collection is non-empty"; all(c, false) is "collection is empty".
+  return { operator: operator === "exists" ? "gt" : "eq", operands: [sizeExpr, { value: 0 }] };
 }

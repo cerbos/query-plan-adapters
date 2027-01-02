@@ -554,3 +554,10 @@ cases:
   condition:
     match:
       expr: 'int(R.attr.aNumber) * 4503599627370496 > 0'
+- id: 'arithmetic/modulo/double-expression-operand'
+  tier: adversarial
+  intent: 'Modulo whose left operand is a double sum ((aNumber + aNumber) % 2 == 0), beside aString == "one".'
+  trap: '% has no overload for a double, so the left disjunct is an error on every row and only a1 is allowed. A store''s fmod or MOD over the sum answers true for every row with an aNumber.'
+  condition:
+    match:
+      expr: '(R.attr.aNumber + R.attr.aNumber) % 2 == 0 || R.attr.aString == "one"'

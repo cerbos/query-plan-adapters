@@ -71,6 +71,9 @@ export function settleTypeMismatches(
   context: TranslationContext,
   positive = true
 ): PlanExpressionOperand {
+  // A field that is not a boolean where CEL needs one is a no-overload error on every row.
+  if (isNamedOperand(expr)) return isNonBooleanField(expr, context) ? { value: !positive } : expr;
+
   if (!isOperatorOperand(expr)) return expr;
 
   switch (expr.operator) {
@@ -96,6 +99,7 @@ export function settleTypeMismatches(
 
   const cast =
     unwrapBooleanComparison(expr) ??
+    unwrapBooleanMembership(expr) ??
     distributeTernary(expr, context) ??
     rewriteCastComparison(expr, context, positive) ??
     rewriteConcatenation(expr, context) ??
@@ -108,6 +112,15 @@ export function settleTypeMismatches(
 
   if (outcomes === undefined) return rewriteLiteralLists(expr, context);
 
+  return settleLeaf(expr, outcomes, positive);
+}
+
+/** The constant or presence test that decides the rows as a leaf with `outcomes` does. */
+function settleLeaf(
+  expr: OperatorOperand,
+  outcomes: Outcomes,
+  positive: boolean
+): PlanExpressionOperand {
   // Definite once every column is present, and an error otherwise: the presence tests carry the
   // error as SQL UNKNOWN, which decides the row as CEL's error does under either polarity.
   if (outcomes.missing !== undefined && outcomes.true !== outcomes.false) {
@@ -316,6 +329,32 @@ function unwrapBooleanComparison(expr: OperatorOperand): PlanExpressionOperand |
 }
 
 /**
+ * `b in [...]` over a boolean-valued `b` and a literal list: only a `true` or a `false` in the
+ * list can equal it, so the membership is `b`, `!b`, or a constant wherever `b` evaluates, and an
+ * error wherever `b` is one.
+ */
+function unwrapBooleanMembership(expr: OperatorOperand): PlanExpressionOperand | undefined {
+  if (expr.operator !== "in" || expr.operands.length !== 2) return undefined;
+  const [member, list] = pair(expr.operands);
+
+  if (
+    !isOperatorOperand(member) ||
+    !BOOLEAN_OPERATORS.has(member.operator) ||
+    !isValueOperand(list) ||
+    !Array.isArray(list.value)
+  ) {
+    return undefined;
+  }
+
+  const negated: PlanExpressionOperand = { operator: "not", operands: [member] };
+  const [holdsTrue, holdsFalse] = [list.value.includes(true), list.value.includes(false)];
+
+  if (holdsTrue !== holdsFalse) return holdsTrue ? member : negated;
+
+  return { operator: holdsTrue ? "or" : "and", operands: [member, negated] };
+}
+
+/**
  * `string(column) == "lit"` and `int(column) == k` (and their `!=` forms), solved for the column
  * the cast wraps: a Prisma filter has no cast, but these conversions are invertible.
  *
@@ -355,19 +394,7 @@ function rewriteCastComparison(
   const value = literal.value;
 
   if (cast.operator === "string" && isString(value) && !isNamedOperand(column)) {
-    if (isBooleanValued(column, context)) {
-      return renderedBooleanComparison(column, value, operator);
-    }
-
-    // string(int(x)) renders the int in plain decimal, so the comparison is int(x) == k for the
-    // one k that renders as the literal, solved below on the next pass. A literal no int renders
-    // as, or one past 2^53, is left alone: the int's overflow error has no bound an Int column
-    // accepts.
-    const rendered = isOperatorOperand(column) && column.operator === "int" ? Number(value) : NaN;
-
-    return /^(0|-?[1-9][0-9]*)$/.test(value) && Number.isSafeInteger(rendered)
-      ? { operator, operands: [column, { value: rendered }] }
-      : undefined;
+    return renderedExpressionComparison(column, value, operator, context);
   }
 
   if (!isNamedOperand(column)) return undefined;
@@ -382,64 +409,108 @@ function rewriteCastComparison(
     return undefined;
   }
 
+  if (cast.operator === "string" && isString(value)) {
+    return renderedColumnComparison(column, type, value, operator);
+  }
+
+  if (cast.operator === "int" && type === "number" && isNumber(value)) {
+    return truncatedColumnComparison(column, value, operator, positive);
+  }
+
+  return undefined;
+}
+
+/** `column <operator> {}`: no value of the column satisfies it, so its type alone settles it. */
+function unmatchedComparison(column: NamedOperand, operator: string): PlanExpressionOperand {
+  return { operator, operands: [column, { operator: "struct", operands: [] }] };
+}
+
+/** `string(e) == "lit"` over an expression `e` that is not a column. */
+function renderedExpressionComparison(
+  expression: Exclude<PlanExpressionOperand, NamedOperand>,
+  value: string,
+  operator: string,
+  context: TranslationContext
+): PlanExpressionOperand | undefined {
+  if (isBooleanValued(expression, context)) {
+    return renderedBooleanComparison(expression, value, operator);
+  }
+
+  // string(int(x)) renders the int in plain decimal, so the comparison is int(x) == k for the
+  // one k that renders as the literal, solved below on the next pass. A literal no int renders
+  // as, or one past 2^53, is left alone: the int's overflow error has no bound an Int column
+  // accepts.
+  const rendered =
+    isOperatorOperand(expression) && expression.operator === "int" ? Number(value) : NaN;
+
+  return /^(0|-?[1-9][0-9]*)$/.test(value) && Number.isSafeInteger(rendered)
+    ? { operator, operands: [expression, { value: rendered }] }
+    : undefined;
+}
+
+/** `string(column) == "lit"`: the one column value CEL renders as the literal, if there is one. */
+function renderedColumnComparison(
+  column: NamedOperand,
+  type: string | undefined,
+  value: string,
+  operator: string
+): PlanExpressionOperand | undefined {
+  const equality = (v: Value): PlanExpressionOperand => ({
+    operator,
+    operands: [column, { value: v }],
+  });
+
+  if (type === "boolean") {
+    return value === "true" || value === "false"
+      ? equality(value === "true")
+      : unmatchedComparison(column, operator);
+  }
+
+  if (type !== "number") return undefined;
+  const parsed = Number(value);
+
+  // No store tells -0 from 0 in a comparison, and CEL renders them apart.
+  if (parsed === 0 && value.trim() !== "") return undefined;
+
+  return value.trim() !== "" && formatCelDouble(parsed) === value
+    ? equality(parsed)
+    : unmatchedComparison(column, operator);
+}
+
+/** `int(column) == k`: the range of doubles that truncate to `k`. */
+function truncatedColumnComparison(
+  column: NamedOperand,
+  value: number,
+  operator: string,
+  positive: boolean
+): PlanExpressionOperand | undefined {
+  if (Math.abs(value) >= 2 ** 53) {
+    throw new UnsupportedQueryPlanError(
+      `int() compared with ${value}: the plan carries every number as a double, which cannot ` +
+        "hold the int literal exactly from 2^53"
+    );
+  }
+
+  if ((operator === "eq") !== positive) return undefined;
+
+  if (!Number.isInteger(value)) return unmatchedComparison(column, operator);
+
   const compare = (op: string, v: Value): PlanExpressionOperand => ({
     operator: op,
     operands: [column, { value: v }],
   });
 
-  const equality = (v: Value): PlanExpressionOperand => compare(operator, v);
+  const bounds = (): PlanExpressionOperand[] => {
+    if (value > 0) return [compare("ge", value), compare("lt", value + 1)];
 
-  // No value of the column prints as the literal: the comparison is settled by its type alone.
-  const unmatched: PlanExpressionOperand = {
-    operator,
-    operands: [column, { operator: "struct", operands: [] }],
+    if (value < 0) return [compare("gt", value - 1), compare("le", value)];
+
+    return [compare("gt", -1), compare("lt", 1)];
   };
 
-  if (cast.operator === "string" && isString(value)) {
-    if (type === "boolean") {
-      return value === "true" || value === "false" ? equality(value === "true") : unmatched;
-    }
+  const range: PlanExpressionOperand = { operator: "and", operands: bounds() };
 
-    if (type === "number") {
-      const parsed = Number(value);
-
-      // No store tells -0 from 0 in a comparison, and CEL renders them apart.
-      if (parsed === 0 && value.trim() !== "") return undefined;
-
-      return value.trim() !== "" && formatCelDouble(parsed) === value
-        ? equality(parsed)
-        : unmatched;
-    }
-
-    return undefined;
-  }
-
-  if (cast.operator === "int" && type === "number" && isNumber(value)) {
-    if (Math.abs(value) >= 2 ** 53) {
-      throw new UnsupportedQueryPlanError(
-        `int() compared with ${value}: the plan carries every number as a double, which cannot ` +
-          "hold the int literal exactly from 2^53"
-      );
-    }
-
-    if ((operator === "eq") !== positive) return undefined;
-
-    if (!Number.isInteger(value)) return unmatched;
-
-    const range: PlanExpressionOperand = {
-      operator: "and",
-      operands:
-        value > 0
-          ? [compare("ge", value), compare("lt", value + 1)]
-          : value < 0
-            ? [compare("gt", value - 1), compare("le", value)]
-            : [compare("gt", -1), compare("lt", 1)],
-    };
-
-    return operator === "eq" ? range : { operator: "not", operands: [range] };
-  }
-
-  return undefined;
+  return operator === "eq" ? range : { operator: "not", operands: [range] };
 }
 
 /**
@@ -769,146 +840,270 @@ export function formatCelDouble(x: number): string {
 
 // -- the leaves ----------------------------------------------------------------------------------
 
+/** A field CEL cannot read as a boolean: a list, or a column declared as another scalar type. */
+function isNonBooleanField(operand: PlanExpressionOperand, context: TranslationContext): boolean {
+  if (!isNamedOperand(operand)) return false;
+
+  if (lookupMapping(context.mapper, operand.name)?.relation?.type === "many") return true;
+  const { valueType } = resolveFieldReference(operand.name, context);
+
+  return valueType !== undefined && valueType !== "boolean";
+}
+
 function leafOutcomes(
   expr: OperatorOperand,
   context: TranslationContext
 ): Outcomes | undefined {
   const { operator, operands } = expr;
 
-  // A pattern RE2 rejects fails on every row it is evaluated for.
-  if (operator === "matches" && operands.length === 2) {
-    const pattern = operands[1]!;
-
-    if (isValueOperand(pattern) && isString(pattern.value) && isInvalidPattern(pattern.value)) {
-      return { error: true };
-    }
-  }
-
   // A list where a boolean is required: CEL's logical operators raise a no-overload error on it,
   // and a condition that is not a boolean denies.
   if (LIST_OPERATORS.has(operator)) return { error: true };
 
-  if (COMPARISON_OPERATORS.has(operator) && operands.length === 2) {
-    const [left, right] = pair(operands);
-    // NaN equals nothing and orders against nothing — not even a string, on the current PDP.
-    const nan = [left, right].find((o) => isValueOperand(o) && Number.isNaN(o.value));
-
-    if (nan !== undefined) {
-      const other = nan === left ? right : left;
-
-      if (!isNamedOperand(other) && !isValueOperand(other)) return undefined;
-
-      return definite(operator === "ne", [other], context);
-    }
-
-    const nullComparison = omittedNullComparison(operator, left, right, context);
-
-    if (nullComparison !== undefined) return nullComparison;
-
-    const size = [left, right].find(
-      (o): o is OperatorOperand => isOperatorOperand(o) && o.operator === "size"
-    );
-
-    if (size !== undefined) {
-      // size() has overloads for strings, lists and maps only.
-      const [subject] = size.operands;
-      const type = subject && scalarFieldType(subject, context);
-
-      return type === "number" || type === "boolean" ? { error: true } : undefined;
-    }
-
-    // A bare date-time column is the RFC 3339 STRING the application sends, and a string never
-    // orders against a timestamp: no overload, so an error on every row. Equality across the two
-    // types is heterogeneous, and false.
-    if (comparesRawTemporalWithTimestamp(left, right, context)) {
-      return ORDERING_OPERATORS.has(operator)
-        ? { error: true }
-        : definite(operator !== "eq", [left, right], context);
-    }
-
-    const leftType = operandType(left, context);
-    const rightType = operandType(right, context);
-
-    if (
-      leftType === undefined ||
-      rightType === undefined ||
-      leftType.type === rightType.type ||
-      leftType.type === "null" ||
-      rightType.type === "null"
-    ) {
-      return undefined;
-    }
-
-    if (ORDERING_OPERATORS.has(operator)) return { error: true };
-
-    return definite(operator !== "eq", [left, right], context);
+  // A ternary whose condition is not a boolean selects neither branch.
+  if (operator === "if") {
+    return operands.length === 3 && isNonBooleanField(operands[0]!, context)
+      ? { error: true }
+      : undefined;
   }
 
-  if (STRING_OPERATORS.has(operator) && operands.length === 2) {
-    const mistyped = operands.some((operand) => {
-      const type = operandType(operand, context)?.type;
+  if (HIERARCHY_OPERATORS.has(operator)) return hierarchyOutcomes(operands, context);
 
-      return type !== undefined && type !== "string" && type !== "null";
-    });
+  if (operands.length !== 2) return undefined;
+  const [left, right] = pair(operands);
 
-    return mistyped ? { error: true } : undefined;
+  if (COMPARISON_OPERATORS.has(operator)) return comparisonOutcomes(operator, left, right, context);
+
+  if (STRING_OPERATORS.has(operator)) return stringOutcomes(operator, left, right, context);
+
+  if (operator === "in") return membershipOutcomes(left, right, context);
+
+  if (operator === "hasIntersection") return intersectionOutcomes(left, right, context);
+
+  return undefined;
+}
+
+function comparisonOutcomes(
+  operator: string,
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+  context: TranslationContext
+): Outcomes | undefined {
+  if (alwaysErrors(left, context) || alwaysErrors(right, context)) return { error: true };
+
+  // NaN equals nothing and orders against nothing — not even a string, on the current PDP.
+  const nan = [left, right].find((o) => isValueOperand(o) && Number.isNaN(o.value));
+
+  if (nan !== undefined) {
+    const other = nan === left ? right : left;
+
+    if (!isNamedOperand(other) && !isValueOperand(other)) return undefined;
+
+    return definite(operator === "ne", [other], context);
   }
 
-  if (HIERARCHY_OPERATORS.has(operator)) {
-    // hierarchy() parses a string; any other scalar is a no-overload error.
-    const mistyped = operands.some((operand) => {
-      if (!isOperatorOperand(operand) || operand.operator !== "hierarchy") return false;
-      const [subject] = operand.operands;
-      const type = subject && scalarFieldType(subject, context);
+  const nullComparison = omittedNullComparison(operator, left, right, context);
 
-      return type === "number" || type === "boolean";
-    });
+  if (nullComparison !== undefined) return nullComparison;
 
-    return mistyped ? { error: true } : undefined;
+  if ([left, right].some((o) => isOperatorOperand(o) && o.operator === "size")) return undefined;
+
+  // Across two types CEL orders nothing, and its heterogeneous equality answers false.
+  const mismatched = (): Outcomes =>
+    ORDERING_OPERATORS.has(operator)
+      ? { error: true }
+      : definite(operator !== "eq", [left, right], context);
+
+  // A bare date-time column is the RFC 3339 STRING the application sends, never a timestamp.
+  if (comparesRawTemporalWithTimestamp(left, right, context)) return mismatched();
+
+  const listComparison = listAgainstScalar(operator, left, right, context);
+
+  if (listComparison !== undefined) return listComparison;
+
+  const leftType = operandType(left, context)?.type;
+  const rightType = operandType(right, context)?.type;
+
+  const comparable =
+    leftType === undefined ||
+    rightType === undefined ||
+    leftType === rightType ||
+    leftType === "null" ||
+    rightType === "null";
+
+  return comparable ? undefined : mismatched();
+}
+
+/** A string operator over an operand of another type, or a pattern RE2 rejects: an error. */
+function stringOutcomes(
+  operator: string,
+  receiver: PlanExpressionOperand,
+  needle: PlanExpressionOperand,
+  context: TranslationContext
+): Outcomes | undefined {
+  if (
+    operator === "matches" &&
+    isValueOperand(needle) &&
+    isString(needle.value) &&
+    isInvalidPattern(needle.value)
+  ) {
+    return { error: true };
   }
 
-  if (operator === "in" && operands.length === 2) {
-    const [member, collection] = pair(operands);
-    // A literal member against a mapped list whose elements can never equal it.
-    const memberType = literalType(member);
-    const list = collectionElementType(collection, context);
+  const mistyped = [receiver, needle].some((operand) => {
+    const type = operandType(operand, context)?.type;
 
-    if (memberType !== undefined && memberType !== "null" && list !== undefined) {
-      return memberType === list.type ? undefined : { false: true, error: list.mayBeMissing };
-    }
+    return type !== undefined && type !== "string" && type !== "null";
+  });
 
-    // A field member against a literal list none of whose elements it can equal.
-    const field = operandType(member, context);
-    const elements = literalElements(collection);
+  return mistyped ? { error: true } : undefined;
+}
 
-    if (field !== undefined && elements !== undefined) {
-      return elements.every((element) => isMismatch(field.type, element))
-        ? definite(false, [member], context)
+/** hierarchy() parses a string; any other scalar is a no-overload error. */
+function hierarchyOutcomes(
+  operands: PlanExpressionOperand[],
+  context: TranslationContext
+): Outcomes | undefined {
+  const mistyped = operands.some((operand) => {
+    if (!isOperatorOperand(operand) || operand.operator !== "hierarchy") return false;
+    const [subject] = operand.operands;
+    const type = subject && scalarFieldType(subject, context);
+
+    return type === "number" || type === "boolean";
+  });
+
+  return mistyped ? { error: true } : undefined;
+}
+
+function membershipOutcomes(
+  member: PlanExpressionOperand,
+  collection: PlanExpressionOperand,
+  context: TranslationContext
+): Outcomes | undefined {
+  // `in` reads a list or a map: a scalar container is a no-overload error.
+  if (
+    (isNamedOperand(collection) && operandType(collection, context) !== undefined) ||
+    alwaysErrors(member, context)
+  ) {
+    return { error: true };
+  }
+
+  // A literal member against a mapped list whose elements can never equal it.
+  const memberType = literalType(member);
+  const list = collectionElementType(collection, context);
+
+  if (memberType !== undefined && memberType !== "null" && list !== undefined) {
+    return memberType === list.type ? undefined : { false: true, error: list.mayBeMissing };
+  }
+
+  // A field member against a literal list none of whose elements it can equal.
+  const field = operandType(member, context);
+  const elements = literalElements(collection);
+
+  return field !== undefined && elements?.every((element) => isMismatch(field.type, element))
+    ? definite(false, [member], context)
+    : undefined;
+}
+
+function intersectionOutcomes(
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+  context: TranslationContext
+): Outcomes | undefined {
+  // hasIntersection reads two lists: a scalar or a map on either side is a no-overload error.
+  if ([left, right].some((operand) => isNotList(operand, context))) return { error: true };
+
+  for (const [list, literal] of [
+    [left, right],
+    [right, left],
+  ] as const) {
+    const elementType = collectionElementType(list, context);
+    const elements = literalElements(literal);
+
+    if (elementType !== undefined && elements !== undefined) {
+      return elements.every((element) => isMismatch(elementType.type, element))
+        ? { false: true, error: elementType.mayBeMissing }
         : undefined;
-    }
-
-    return undefined;
-  }
-
-  if (operator === "hasIntersection" && operands.length === 2) {
-    const [left, right] = pair(operands);
-
-    for (const [list, literal] of [
-      [left, right],
-      [right, left],
-    ] as const) {
-      const elementType = collectionElementType(list, context);
-      const elements = literalElements(literal);
-
-      if (elementType !== undefined && elements !== undefined) {
-        return elements.every((element) => isMismatch(elementType.type, element))
-          ? { false: true, error: elementType.mayBeMissing }
-          : undefined;
-      }
     }
   }
 
   return undefined;
+}
+
+/**
+ * A mapped list compared with a scalar literal: CEL orders no list against a scalar, and its
+ * heterogeneous equality answers false. A list reached through a to-one relation can also be
+ * missing, which is left for the translator to refuse.
+ */
+function listAgainstScalar(
+  operator: string,
+  left: PlanExpressionOperand,
+  right: PlanExpressionOperand,
+  context: TranslationContext
+): Outcomes | undefined {
+  const [list, literal] = isNamedOperand(left) ? [left, right] : [right, left];
+
+  if (!isNamedOperand(list) || !isValueOperand(literal)) return undefined;
+  const type = valueType(literal.value);
+
+  if (type !== "string" && type !== "number" && type !== "boolean") return undefined;
+  const relations = resolveFieldReference(list.name, context).relations ?? [];
+
+  if (relations[relations.length - 1]?.type !== "many") return undefined;
+
+  if (ORDERING_OPERATORS.has(operator)) return { error: true };
+
+  if (relations.some((relation) => relation.type === "one")) return undefined;
+
+  return { [operator === "eq" ? "false" : "true"]: true };
+}
+
+/** A literal or a column whose CEL type is known and is not a list. */
+function isNotList(operand: PlanExpressionOperand, context: TranslationContext): boolean {
+  const type = literalType(operand) ?? (isNamedOperand(operand) ? celType(operand, context) : undefined);
+
+  return type !== undefined && type !== "list" && type !== "null";
+}
+
+/** operandType, with a bare date-time column as the RFC 3339 string CEL sees. */
+function celType(operand: PlanExpressionOperand, context: TranslationContext): CelType | undefined {
+  const known = operandType(operand, context)?.type;
+
+  if (known !== undefined || !isNamedOperand(operand)) return known;
+  const fieldRef = resolveFieldReference(operand.name, context);
+
+  return fieldRef.valueType === "dateTime" && !fieldRef.relations?.length ? "string" : undefined;
+}
+
+/**
+ * An operand that is a no-overload error on every row: arithmetic over two operands CEL has no
+ * overload for (a string and a number, a boolean, a string under anything but `+`), size() of a
+ * number or a boolean, or a ternary whose condition is not a boolean.
+ */
+function alwaysErrors(operand: PlanExpressionOperand, context: TranslationContext): boolean {
+  if (!isOperatorOperand(operand)) return false;
+
+  if (operand.operator === "if") {
+    return operand.operands.length === 3 && isNonBooleanField(operand.operands[0]!, context);
+  }
+
+  // size() has overloads for strings, lists and maps only.
+  if (operand.operator === "size") {
+    const type = operand.operands[0] && scalarFieldType(operand.operands[0], context);
+
+    return type === "number" || type === "boolean";
+  }
+
+  if (!ARITHMETIC_OPERATORS.has(operand.operator) || operand.operands.length !== 2) return false;
+
+  if (operand.operands.some((inner) => alwaysErrors(inner, context))) return true;
+  const [left, right] = operand.operands.map((inner) => celType(inner, context));
+
+  if (left === undefined || right === undefined) return false;
+
+  if (left !== right) return true;
+
+  return left === "boolean" || (left === "string" && operand.operator !== "add");
 }
 
 /** Whether one operand is a bare `dateTime` column and the other a `timestamp(...)` call. */

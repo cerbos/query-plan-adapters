@@ -418,9 +418,27 @@ const mixesIntWithDouble = (
 };
 
 /**
+ * The column that says which store computes an int dividend: the integer column `int()` converts,
+ * or the string or list column `size()` measures. Both are whole numbers on every store, and a
+ * size is never negative.
+ */
+const intDividendColumn = (
+  operand: PlanExpressionOperand,
+  mapper: ResolvedMapper,
+): AnyColumn | undefined => {
+  if (!isOperatorCall(operand, "size") || !isExpressionOperand(operand)) {
+    return integerConversionColumn(operand, mapper);
+  }
+
+  const [measured] = operand.operands;
+
+  return operand.operands.length === 1 && measured ? columnForOperand(measured, mapper) : undefined;
+};
+
+/**
  * CEL's `/` over ints truncates toward zero, where a double division makes `int(3) / 2` 1.5; a
  * zero divisor is an error, and an int beside a double is a no-overload error. It is lowered only
- * for `int()` of an integer column divided by a non-zero whole constant, with each store's
+ * for `int()` of an integer column, or a `size()`, divided by a non-zero whole constant, with each store's
  * truncating integer division: SQLite's and PostgreSQL's `/` over two integers, MySQL's `DIV`
  * (whose `/` returns a decimal). The constant is inlined as an integer literal, since a bound
  * JavaScript number may reach SQLite as a REAL and turn the division back into a double one.
@@ -431,7 +449,7 @@ const buildIntDivision = (
   mapper: ResolvedMapper,
   options: BuildFilterOptions,
 ): SQL => {
-  const dividend = integerConversionColumn(leftOperand, mapper);
+  const dividend = intDividendColumn(leftOperand, mapper);
   const divisor = resolveConstantNumber(rightOperand);
   const dialect = dividend === undefined ? undefined : columnDialect(dividend);
 
@@ -444,7 +462,7 @@ const buildIntDivision = (
   ) {
     throw new UnsupportedQueryPlanError(
       "Cannot translate '/' over a CEL int: CEL's int division truncates toward zero and errors " +
-        "on a zero divisor, so the adapter lowers it only for int() of an integer column divided " +
+        "on a zero divisor, so the adapter lowers it only for int() of an integer column or a size() divided " +
         "by a non-zero whole constant, where each store has an exact truncating integer division",
     );
   }
@@ -475,7 +493,7 @@ const buildModulo = (
     return sql`cast(null as float(53))`;
   }
 
-  const dividend = integerConversionColumn(leftOperand, mapper);
+  const dividend = intDividendColumn(leftOperand, mapper);
   const divisor = resolveConstantNumber(rightOperand);
 
   if (
@@ -497,7 +515,7 @@ const buildModulo = (
   ) {
     throw new UnsupportedQueryPlanError(
       "Cannot translate '%': CEL's modulo is defined only over integers, so the adapter lowers " +
-        "it only for int() of an integer column by a non-zero whole constant or by int() of an " +
+        "it only for int() of an integer column or a size() by a non-zero whole constant or by int() of an " +
         "integer column plus or minus a whole constant. A double constant is a no-overload error in CEL, and " +
         "a zero constant divisor raises on PostgreSQL",
     );
@@ -708,6 +726,43 @@ const int64Checked = (
     : sql`(case when ${sql.join(checks, sql` and `)} then ${result} end)`;
 };
 
+const assertArithmeticOverload = (
+  operator: string,
+  operands: PlanExpressionOperand[],
+  concatenates: boolean,
+  mapper: ResolvedMapper,
+): void => {
+  const kinds = operands.map((operand) => operandKind(operand, mapper));
+
+  if (
+    kinds.includes("boolean") ||
+    kinds.includes("date") ||
+    (kinds.includes("string") && (!concatenates || kinds.includes("number")))
+  ) {
+    throw new UnsupportedQueryPlanError(
+      `Cannot translate '${operator}': CEL has no overload for a string, boolean or bare timestamp operand, which SQL would coerce`,
+    );
+  }
+};
+
+/**
+ * CEL ints are 64-bit; PostgreSQL computes in the column's own type, so a 32-bit integer column
+ * overflows at its bounds and fails the whole query.
+ */
+const buildIntArithmetic = (
+  operator: string,
+  symbol: SQL,
+  operands: [PlanExpressionOperand, PlanExpressionOperand],
+  [left, right]: [SQL, SQL],
+  mapper: ResolvedMapper,
+): SQL => {
+  const result = operands.some((operand) => readsPostgresColumn(operand, mapper))
+    ? sql`(cast(${left} as bigint) ${symbol} ${right})`
+    : sql`(${left} ${symbol} ${right})`;
+
+  return int64Checked(operator, ...operands, left, right, result);
+};
+
 const buildArithmeticExpression = (
   operator: string,
   operands: PlanExpressionOperand[],
@@ -738,18 +793,8 @@ const buildArithmeticExpression = (
     return sql`${leftOperand.value / rightOperand.value}`;
   }
 
-  const kinds = [operandKind(leftOperand, mapper), operandKind(rightOperand, mapper)];
   const concatenates = operator === "add" && isStringConcatenation(operands, mapper);
-
-  if (
-    kinds.includes("boolean") ||
-    kinds.includes("date") ||
-    (kinds.includes("string") && (!concatenates || kinds.includes("number")))
-  ) {
-    throw new UnsupportedQueryPlanError(
-      `Cannot translate '${operator}': CEL has no overload for a string, boolean or bare timestamp operand, which SQL would coerce`,
-    );
-  }
+  assertArithmeticOverload(operator, operands, concatenates, mapper);
 
   if (concatenates) {
     return buildConcatenation(leftOperand, rightOperand, mapper, options);
@@ -788,13 +833,7 @@ const buildArithmeticExpression = (
   const symbol = sql.raw(lookup(ARITHMETIC_OPERATORS, operator)!);
 
   if (isCelIntExpression(leftOperand) || isCelIntExpression(rightOperand)) {
-    // CEL ints are 64-bit; PostgreSQL computes in the column's own type, so a 32-bit integer
-    // column overflows at its bounds and fails the whole query.
-    const result = operands.some((operand) => readsPostgresColumn(operand, mapper))
-      ? sql`(cast(${left} as bigint) ${symbol} ${right})`
-      : sql`(${left} ${symbol} ${right})`;
-
-    return int64Checked(operator, leftOperand, rightOperand, left, right, result);
+    return buildIntArithmetic(operator, symbol, [leftOperand, rightOperand], [left, right], mapper);
   }
 
   // Double arithmetic over an integer column must not overflow the column's integer type.
@@ -934,33 +973,137 @@ const buildTimestampExpression = (
   return sql`${normalizeRfc3339Milliseconds(inner.value)}`;
 };
 
+/**
+ * CEL's lowerAscii and upperAscii fold the 26 ASCII letters and nothing else. LOWER and UPPER
+ * follow the store's own Unicode case mapping (PostgreSQL and MySQL fold é to É), so the fold is
+ * spelled as 26 byte-exact REPLACEs, which every dialect evaluates identically.
+ */
+const buildAsciiFold = (
+  operator: "lowerAscii" | "upperAscii",
+  operands: PlanExpressionOperand[],
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+): SQL => {
+  const [receiver] = operands;
+
+  if (operands.length !== 1 || receiver === undefined) {
+    throw new UnsupportedQueryPlanError(`'${operator}' operator requires exactly one operand`);
+  }
+
+  const receiverColumn = columnForOperand(receiver, mapper);
+
+  if (receiverColumn !== undefined && dataTypeOf(receiverColumn) !== "string") {
+    throw new UnsupportedQueryPlanError(
+      `Cannot translate ${operator}() over a column that is not a string column`,
+    );
+  }
+
+  let folded = buildValueExpression(receiver, mapper, options);
+
+  for (let code = 97; code <= 122; code++) {
+    const [from, to] = [String.fromCharCode(code), String.fromCharCode(code - 32)];
+
+    folded = operator === "upperAscii" ? sql`replace(${folded}, ${from}, ${to})` : sql`replace(${folded}, ${to}, ${from})`;
+  }
+
+  return folded;
+};
+
+/**
+ * Relations already established by an enclosing lambda subquery (skipRelations) leave the element
+ * column directly addressable; anything else cannot be a scalar.
+ */
+const buildNameValue = (name: string, mapper: ResolvedMapper, options: BuildFilterOptions): SQL => {
+  const resolved = resolveFieldReference(name, mapper);
+
+  if (resolved.relations.some((relation) => !options.skipRelations?.has(relation))) {
+    throw new UnsupportedQueryPlanError(
+      `Cannot use relation '${name}' as a scalar value expression`,
+    );
+  }
+
+  return buildColumnExpression(resolved.mapping, name);
+};
+
+const buildStringConversion = (
+  operands: PlanExpressionOperand[],
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+): SQL | undefined => {
+  const column = booleanStringColumn(operands, mapper);
+
+  if (column !== undefined) {
+    return buildBooleanString(column, buildValueExpression(operands[0]!, mapper, options));
+  }
+
+  // `string()` of a string is the string itself: no cast, so no cast target to disagree on. A
+  // NULL column stays NULL, leaving the comparison UNKNOWN under both polarities, as CEL's
+  // error over a missing attribute or a null value denies it.
+  const [inner] = operands;
+
+  return operands.length === 1 && inner !== undefined &&
+      dataTypeOf(columnForOperand(inner, mapper)) === "string"
+    ? buildValueExpression(inner, mapper, options)
+    : undefined;
+};
+
+type ValueBuilder = (
+  operands: PlanExpressionOperand[],
+  mapper: ResolvedMapper,
+  options: BuildFilterOptions,
+) => SQL;
+
+const VALUE_BUILDERS = {
+  if: (operands, mapper, options) => {
+    if (operands.length !== 3) {
+      throw new UnsupportedQueryPlanError("'if' operator requires exactly three operands");
+    }
+
+    const cond = buildFilterFromExpression(operands[0]!, mapper, options);
+    const thenExpr = buildValueExpression(operands[1]!, mapper, options);
+    const elseExpr = buildValueExpression(operands[2]!, mapper, options);
+
+    // Two guarded WHEN arms (no bare ELSE): an UNKNOWN condition matches neither arm and
+    // the CASE yields NULL, so the enclosing comparison stays UNKNOWN — excluded under
+    // both polarities, mirroring the CEL missing-attribute error (deny). A bare ELSE
+    // would silently route UNKNOWN rows into the else branch.
+    return sql`(case when ${cond} then ${thenExpr} when not (${cond}) then ${elseExpr} end)`;
+  },
+  size: (operands, mapper, options) => {
+    if (operands.length !== 1) {
+      throw new UnsupportedQueryPlanError("'size' operator requires exactly one operand");
+    }
+
+    if (isOperatorCall(operands[0]!, "intersect")) {
+      throw new UnsupportedQueryPlanError(
+        "Cannot translate size(intersect(...)): Cerbos's intersect() keeps the duplicates of " +
+          "whichever list is shorter, so its size depends on comparing the two lists' lengths " +
+          "row by row, which the adapter has no SQL form for",
+      );
+    }
+
+    return buildSizeExpression(operands[0]!, mapper, options);
+  },
+  timestamp: (operands, mapper, options) => buildTimestampExpression(operands, mapper, options),
+  lowerAscii: (operands, mapper, options) => buildAsciiFold("lowerAscii", operands, mapper, options),
+  upperAscii: (operands, mapper, options) => buildAsciiFold("upperAscii", operands, mapper, options),
+  index: (operands, mapper, options) => {
+    resolveIndexedColumn(operands, mapper, options);
+    throw new UnsupportedQueryPlanError(
+      "Indexed values support only direct eq/ne comparisons with scalar literals; nested value expressions cannot preserve element types and index errors",
+    );
+  },
+} satisfies Record<string, ValueBuilder>;
+
 /** An operand in value position, rendered as a SQL scalar expression. */
 export const buildValueExpression = (
   operand: PlanExpressionOperand,
   mapper: ResolvedMapper,
   options: BuildFilterOptions,
 ): SQL => {
-  if (isValueOperand(operand)) {
-    return bindConstant(operand.value);
-  }
+  if (isValueOperand(operand)) return bindConstant(operand.value);
 
-  if (isNameOperand(operand)) {
-    const resolved = resolveFieldReference(operand.name, mapper);
-
-    // Relations already established by an enclosing lambda subquery (skipRelations) leave
-    // the element column directly addressable; anything else cannot be a scalar.
-    const unskipped = resolved.relations.filter(
-      (relation) => !options.skipRelations?.has(relation),
-    );
-
-    if (unskipped.length > 0) {
-      throw new UnsupportedQueryPlanError(
-        `Cannot use relation '${operand.name}' as a scalar value expression`,
-      );
-    }
-
-    return buildColumnExpression(resolved.mapping, operand.name);
-  }
+  if (isNameOperand(operand)) return buildNameValue(operand.name, mapper, options);
 
   if (!isExpressionOperand(operand)) {
     throw new UnsupportedQueryPlanError("Invalid value-expression operand");
@@ -972,29 +1115,9 @@ export const buildValueExpression = (
     return buildArithmeticExpression(operator, operands, mapper, options);
   }
 
-  if (operator === "string") {
-    const column = booleanStringColumn(operands, mapper);
+  const converted = operator === "string" ? buildStringConversion(operands, mapper, options) : undefined;
 
-    if (column !== undefined) {
-      return buildBooleanString(
-        column,
-        buildValueExpression(operands[0]!, mapper, options),
-      );
-    }
-
-    // `string()` of a string is the string itself: no cast, so no cast target to disagree on. A
-    // NULL column stays NULL, leaving the comparison UNKNOWN under both polarities, as CEL's
-    // error over a missing attribute or a null value denies it.
-    const [inner] = operands;
-
-    if (
-      operands.length === 1 &&
-      inner !== undefined &&
-      dataTypeOf(columnForOperand(inner, mapper)) === "string"
-    ) {
-      return buildValueExpression(inner, mapper, options);
-    }
-  }
+  if (converted !== undefined) return converted;
 
   const integerColumn = integerConversionColumn(operand, mapper);
 
@@ -1011,75 +1134,13 @@ export const buildValueExpression = (
     throw new UnsupportedQueryPlanError(`Cannot translate ${operator}(): ${unsupportedConversion}`);
   }
 
-  switch (operator) {
-    case "if": {
-      if (operands.length !== 3) {
-        throw new UnsupportedQueryPlanError("'if' operator requires exactly three operands");
-      }
+  const build = lookup(VALUE_BUILDERS, operator);
 
-      const cond = buildFilterFromExpression(operands[0]!, mapper, options);
-      const thenExpr = buildValueExpression(operands[1]!, mapper, options);
-      const elseExpr = buildValueExpression(operands[2]!, mapper, options);
-
-      // Two guarded WHEN arms (no bare ELSE): an UNKNOWN condition matches neither arm and
-      // the CASE yields NULL, so the enclosing comparison stays UNKNOWN — excluded under
-      // both polarities, mirroring the CEL missing-attribute error (deny). A bare ELSE
-      // would silently route UNKNOWN rows into the else branch.
-      return sql`(case when ${cond} then ${thenExpr} when not (${cond}) then ${elseExpr} end)`;
-    }
-
-    case "size":
-      if (operands.length !== 1) {
-        throw new UnsupportedQueryPlanError("'size' operator requires exactly one operand");
-      }
-
-      if (isOperatorCall(operands[0]!, "intersect")) {
-        throw new UnsupportedQueryPlanError(
-          "Cannot translate size(intersect(...)): Cerbos's intersect() keeps the duplicates of " +
-            "whichever list is shorter, so its size depends on comparing the two lists' lengths " +
-            "row by row, which the adapter has no SQL form for",
-        );
-      }
-
-      return buildSizeExpression(operands[0]!, mapper, options);
-    case "timestamp":
-      return buildTimestampExpression(operands, mapper, options);
-    case "upperAscii": {
-      // CEL's upperAscii folds the 26 ASCII letters and nothing else. UPPER follows the
-      // store's own Unicode case mapping (PostgreSQL and MySQL fold é to É), so the fold is
-      // spelled as 26 byte-exact REPLACEs, which every dialect evaluates identically.
-      const [receiver] = operands;
-
-      if (operands.length !== 1 || receiver === undefined) {
-        throw new UnsupportedQueryPlanError("'upperAscii' operator requires exactly one operand");
-      }
-
-      const receiverColumn = columnForOperand(receiver, mapper);
-
-      if (receiverColumn !== undefined && dataTypeOf(receiverColumn) !== "string") {
-        throw new UnsupportedQueryPlanError(
-          "Cannot translate upperAscii() over a column that is not a string column",
-        );
-      }
-
-      let folded = buildValueExpression(receiver, mapper, options);
-
-      for (let code = 97; code <= 122; code++) {
-        const lower = String.fromCharCode(code);
-        folded = sql`replace(${folded}, ${lower}, ${lower.toUpperCase()})`;
-      }
-
-      return folded;
-    }
-
-    case "index":
-      resolveIndexedColumn(operands, mapper, options);
-      throw new UnsupportedQueryPlanError(
-        "Indexed values support only direct eq/ne comparisons with scalar literals; nested value expressions cannot preserve element types and index errors",
-      );
-    default:
-      throw new UnsupportedQueryPlanError(`Unsupported value-expression operator: ${operator}`);
+  if (build === undefined) {
+    throw new UnsupportedQueryPlanError(`Unsupported value-expression operator: ${operator}`);
   }
+
+  return build(operands, mapper, options);
 };
 
 /** A scalar SQL expression plus the relation chain its column lives behind (empty if none). */

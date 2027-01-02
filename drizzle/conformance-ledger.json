@@ -31,7 +31,7 @@
     },
     "arithmetic/divide/int-by-ternary": {
       "status": "unsupported",
-      "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column divided by a non-zero whole constant, and refuses any other divisor."
+      "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column or a size() divided by a non-zero whole constant, and refuses any other divisor."
     },
     "arithmetic/divide/negated-different-offsets": {
       "status": "unsupported",
@@ -39,15 +39,11 @@
     },
     "arithmetic/divide/negated-int-by-ternary": {
       "status": "unsupported",
-      "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column divided by a non-zero whole constant, and refuses any other divisor."
+      "reason": "Int division by a ternary over int literals: the adapter lowers CEL's truncating int division only for int() of an integer column or a size() divided by a non-zero whole constant, and refuses any other divisor."
     },
     "arithmetic/divide/negated-same-offsets": {
       "status": "unsupported",
       "reason": "Drizzle cannot read the sign of a zero portably in SQL. The adapter refuses division by a computed difference when the two possible infinities would give opposite results."
-    },
-    "arithmetic/divide/negated-size-truncates": {
-      "status": "unsupported",
-      "reason": "Cannot translate '/' over a CEL int: CEL's int division truncates toward zero and errors on a zero divisor, so the adapter lowers it only for int() of an integer column divided by a non-zero whole constant, where each store has an exact truncating integer division."
     },
     "arithmetic/divide/negated-zero-divisor-list-in-list-literal": {
       "status": "unsupported",
@@ -56,10 +52,6 @@
     "arithmetic/divide/nested-division-divisor": {
       "status": "unsupported",
       "reason": "Nested division cannot be lowered safely: SQL may evaluate an inner zero divisor before the outer non-finite comparison guards."
-    },
-    "arithmetic/divide/size-truncates": {
-      "status": "unsupported",
-      "reason": "Cannot translate '/' over a CEL int: CEL's int division truncates toward zero and errors on a zero divisor, so the adapter lowers it only for int() of an integer column divided by a non-zero whole constant, where each store has an exact truncating integer division."
     },
     "arithmetic/divide/zero-divisor-in-list-literal": {
       "status": "unsupported",
@@ -71,15 +63,15 @@
     },
     "arithmetic/modulo/by-size-of-empty-string": {
       "status": "unsupported",
-      "reason": "Cannot translate '%': CEL's modulo is defined only over integers, so the adapter lowers it only for int() of an integer column by a non-zero whole constant or by int() of an integer column plus or minus a whole constant. A double constant is a no-overload error in CEL, and a zero constant divisor raises on PostgreSQL."
+      "reason": "Cannot translate '%': CEL's modulo is defined only over integers, so the adapter lowers it only for int() of an integer column or a size() by a non-zero whole constant or by int() of an integer column plus or minus a whole constant. A double constant is a no-overload error in CEL, and a zero constant divisor raises on PostgreSQL."
+    },
+    "arithmetic/modulo/double-expression-operand": {
+      "status": "unsupported",
+      "reason": "CEL's modulo is defined only over integers, so the adapter lowers % only for int() of an integer column or a size(); a double sum on the left is a no-overload error in CEL, and the adapter refuses it."
     },
     "arithmetic/modulo/literal-zero-divisor-negated": {
       "status": "unsupported",
       "reason": "A modulo by a zero constant is a CEL error that denies under both polarities, and PostgreSQL raises division by zero rather than returning NULL, so the adapter lowers % only by a non-zero whole constant."
-    },
-    "arithmetic/modulo/size-of-string": {
-      "status": "unsupported",
-      "reason": "Cannot translate '%': CEL's modulo is defined only over integers, so the adapter lowers it only for int() of an integer column by a non-zero whole constant or by int() of an integer column plus or minus a whole constant. A double constant is a no-overload error in CEL, and a zero constant divisor raises on PostgreSQL."
     },
     "arithmetic/multiply/nan-times-zero-plus-column": {
       "status": "unsupported",
@@ -92,14 +84,6 @@
     "arithmetic/multiply/size-int64-overflow": {
       "status": "unsupported",
       "reason": "Cannot translate 'mult' of an int with a whole number from 2^53: the plan carries numbers as doubles, so the int the policy wrote is not known."
-    },
-    "arithmetic/subtract/negated-relation-field-minus-constant-not-equals": {
-      "status": "unsupported",
-      "reason": "Arithmetic over a field reached through a relation needs the relation's row in a scalar expression, and the adapter reads relations only through EXISTS subqueries, so it is refused."
-    },
-    "arithmetic/subtract/relation-field-minus-constant-not-equals": {
-      "status": "unsupported",
-      "reason": "Arithmetic over a field reached through a relation needs the relation's row in a scalar expression, and the adapter reads relations only through EXISTS subqueries, so it is refused."
     },
     "cast/double/malformed-string": {
       "status": "unsupported",
@@ -221,16 +205,41 @@
       "status": "unsupported",
       "reason": "'size' operator requires a field reference or filter expression."
     },
-    "collection/has-exactly/numbers-in-any-order": {
+    "collection/has-all/list-holding-attribute": {
       "status": "unsupported",
       "pdp": [
         "0.58.0"
       ],
-      "reason": "hasExactly lowers to hasIntersection beside isSubset; the isSubset half is an all() over the list, which the adapter translates only over a relation, and aNumberList is a JSON array column."
+      "reason": "hasAll is rewritten to hasIntersection or isSubset only against a literal list; a list built from an attribute is read per row and has no SQL list value."
     },
-    "collection/has-intersection/deprecated-snake-case": {
+    "collection/has-any/bool-list-against-number-list": {
       "status": "unsupported",
-      "reason": "The planner passes the deprecated has_intersection spelling through unchanged, and the adapter translates only hasIntersection."
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasAny is rewritten to hasIntersection only against a literal list, not between two list attributes."
+    },
+    "collection/has-any/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasAny is rewritten to hasIntersection only against a literal list; a list built from an attribute is read per row and has no SQL list value.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasAny is rewritten to hasIntersection only against a literal list, not between two list attributes.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasAny is rewritten to hasIntersection only against a literal list; a list built from an attribute is read per row and has no SQL list value.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-exactly/mapped-names-against-list": {
+      "status": "unsupported",
+      "pdp": [
+        "0.58.0"
+      ],
+      "reason": "hasExactly is rewritten to isSubset only against a literal list, not between a map() projection and a list attribute."
     },
     "collection/has-intersection/empty-literal-list-against-mapped-names": {
       "status": "unsupported",
@@ -240,16 +249,34 @@
       "status": "unsupported",
       "reason": "Same refusal as collection/has-intersection/empty-literal-list-against-mapped-names, under negation: the projection can raise evaluation errors that answering false would hide."
     },
+    "collection/has-intersection/negated-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only with a literal list as one of its operands; a list built from an attribute is read per row and has no SQL list value."
+    },
+    "collection/has-intersection/negated-two-resource-lists-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasIntersection is translated only with a literal list as one of its operands."
+    },
     "collection/has-intersection/two-resource-lists": {
       "status": "unsupported",
       "reason": "hasIntersection is translated only with a literal list as one of its operands."
     },
-    "collection/has-only/bool-list-two-literals": {
+    "collection/has-only/attribute-list-receiver": {
       "status": "unsupported",
       "pdp": [
         "0.58.0"
       ],
-      "reason": "hasOnly lowers to isSubset, an all() over the list; `aBoolList` is a scalar list the mapping holds as an array or JSON column, and a macro ranges only over a mapped relation, so the adapter refuses it."
+      "reason": "hasOnly is rewritten to isSubset only against a literal list; a list built from an attribute is read per row and has no SQL list value."
+    },
+    "collection/has-only/empty-list-against-list-through-to-one": {
+      "status": "unsupported",
+      "reason": "hasOnly is rewritten to isSubset only against a literal list, not between two list attributes.",
+      "pdp": ["0.58.0"]
+    },
+    "collection/has-only/empty-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "hasOnly is rewritten to isSubset only against a literal list; a list built from an attribute is read per row and has no SQL list value.",
+      "pdp": ["0.58.0"]
     },
     "collection/has-only/mapped-names-with-nameless-tag": {
       "status": "unsupported",
@@ -257,13 +284,6 @@
         "0.58.0"
       ],
       "reason": "hasOnly lowers to isSubset, which the adapter translates only over a relation-mapped list, not over a map() projection."
-    },
-    "collection/has-only/null-element": {
-      "status": "unsupported",
-      "pdp": [
-        "0.58.0"
-      ],
-      "reason": "hasOnly lowers to isSubset, an all() over the list, which the adapter translates only over a relation; aNumberList is a JSON array column, which it reads only through hasIntersection and in."
     },
     "collection/index/position-past-int32": {
       "status": "unsupported",
@@ -276,6 +296,14 @@
     "collection/intersect/duplicates-in-shorter-list": {
       "status": "unsupported",
       "reason": "size(intersect(L, K)): Cerbos's intersect() keeps the duplicates of whichever list is shorter, so the size depends on comparing the stored list's length with the literal's on every row before counting matches. The adapter has no SQL form for that comparison, so it refuses the shape instead of counting a set."
+    },
+    "collection/is-subset/empty-list-against-list-holding-missing-attribute": {
+      "status": "unsupported",
+      "reason": "isSubset is translated only against a literal list; a list built from an attribute is read per row and has no SQL list value."
+    },
+    "collection/is-subset/two-resource-lists": {
+      "status": "unsupported",
+      "reason": "isSubset is translated only against a literal list, not against a map() projection."
     },
     "collection/map/negated-membership-missing-parent-needle": {
       "status": "unsupported",
@@ -301,10 +329,6 @@
       "status": "unsupported",
       "reason": "A field read through a to-many relation is a list, or a missing key on one object, never a scalar: compare its elements inside exists() or all(), or test membership with in."
     },
-    "conditional/ternary/error-disjunction-in-list-with-null-branch": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
     "conditional/ternary/negated-in-relation-list-absent-hop": {
       "status": "unsupported",
       "reason": "Comparison operator missing value operand."
@@ -329,14 +353,6 @@
       "status": "unsupported",
       "reason": "Both hierarchies are read from columns, so there is no constant path to expand into prefixes, and splitting a column on a delimiter needs SQL no dialect shares."
     },
-    "logic/and/non-boolean-operand-in-value": {
-      "status": "unsupported",
-      "reason": "`&&` as an operand of `==`: the SQL value-expression walk takes no logical connective as a comparison operand, so the adapter refuses it."
-    },
-    "logic/and/non-boolean-operand-in-value-negated": {
-      "status": "unsupported",
-      "reason": "`&&` as an operand of `==`: the SQL value-expression walk takes no logical connective as a comparison operand, so the adapter refuses it."
-    },
     "logic/bare/list-attribute": {
       "status": "unsupported",
       "reason": "aBoolList is a column declared indexable, which holds the whole list: it can only be read by constant position, membership or hasIntersection, so a list read as a condition is refused."
@@ -345,14 +361,6 @@
       "status": "unsupported",
       "reason": "aBoolList is a column declared indexable, which holds the whole list: it can only be read by constant position, membership or hasIntersection, so a list read as a condition is refused."
     },
-    "logic/or/non-boolean-operand-in-value": {
-      "status": "unsupported",
-      "reason": "`||` as an operand of `==`: the SQL value-expression walk takes no logical connective as a comparison operand, so the adapter refuses it."
-    },
-    "membership/in/arithmetic-int-in-fractional-list": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (arithmetic over two columns) has none, so the comparison is refused."
-    },
     "membership/in/comparison-result-in-bool-list": {
       "status": "unsupported",
       "reason": "Comparison operator missing value operand."
@@ -360,10 +368,6 @@
     "membership/in/concatenation-with-missing-to-one-list": {
       "status": "unsupported",
       "reason": "Variable membership requires a scalar collection mapping."
-    },
-    "membership/in/conditional-int-in-fractional-list": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a ternary over two columns) has none, so the comparison is refused."
     },
     "membership/in/function-needle-over-relation-with-null-member": {
       "status": "unsupported",
@@ -393,6 +397,18 @@
       "status": "unsupported",
       "reason": "Membership in declared indexed storage supports only scalar literals."
     },
+    "null/equals/ternary-arm-explicit-null-attribute-against-null": {
+      "status": "unsupported",
+      "reason": "Comparing a ternary with null distributes `== null` over its arms, and the constant arm leaves `\"b\" == null`, a comparison of two constant types the adapter does not fold."
+    },
+    "null/equals/ternary-arm-omitted-attribute-against-null": {
+      "status": "unsupported",
+      "reason": "Comparing a ternary with null distributes `== null` over its arms, and the constant arm leaves `\"x\" == null`, a comparison of two constant types the adapter does not fold."
+    },
+    "null/equals/ternary-with-unknown-condition-against-null": {
+      "status": "unsupported",
+      "reason": "dyn() around a ternary is not lowered as a value, and its constant arms compared with null are a comparison of two constant types the adapter does not fold."
+    },
     "null/equals/to-one-relation-against-null": {
       "status": "unsupported",
       "reason": "Relation mapping for 'request.resource.attr.parent.inner' does not define a default field, so the relation cannot be read as a value."
@@ -417,29 +433,9 @@
       "status": "unsupported",
       "reason": "Relation mapping for 'request.resource.attr.parent.inner' does not define a default field, so the relation cannot be read as a value."
     },
-    "null/in/error-or-boolean-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
-    "null/in/exists-over-error-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
-    "null/in/missing-attribute-conjunction-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
-    "null/in/negated-size-error-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
-    "null/in/size-error-in-list-with-null": {
-      "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
-    },
     "null/in/ternary-with-error-branch-in-list-with-null": {
       "status": "unsupported",
-      "reason": "`in` needs a column or field on one side; a computed needle (a list, a boolean expression, a macro or size()) has none, so the comparison is refused."
+      "reason": "A ternary needle may be null, so `in [2, null]` keeps its `== null` test, and distributing it over the ternary's constant arm leaves `1 == null`, a comparison of two constant types the adapter does not fold."
     },
     "principal/all/left-unresolved-in-ternary-branch": {
       "status": "unsupported",
@@ -453,13 +449,13 @@
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped filter() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
+    "principal/filter/negated-as-whole-condition-over-non-null-attribute": {
+      "status": "unsupported",
+      "reason": "dyn() around a filter() is a list where SQL needs a condition: the adapter has no boolean reading of a list, which is a no-overload error in CEL."
+    },
     "principal/map/as-whole-condition": {
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped map() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
-    },
-    "regex/matches/anchors-inside-group": {
-      "status": "unsupported",
-      "reason": "The anchors sit inside a group, so what the pattern matches is not a finite set of literals under anchors, a character set, or a prefix and suffix; no store regex dialect is RE2, so only those shapes are lowered."
     },
     "regex/matches/case-fold-perl-non-word-class": {
       "status": "unsupported",
@@ -473,13 +469,13 @@
       "status": "unsupported",
       "reason": "The RE2 lowering reads only a leading (?i) and (?:...) groups; (?s), under which . also matches a newline, is refused."
     },
-    "regex/matches/end-anchor-mid-pattern": {
-      "status": "unsupported",
-      "reason": "The RE2 lowering reads ^ and $ only at the ends of the pattern or of a top-level branch; an anchor followed by more pattern is refused."
-    },
     "regex/matches/field-to-field": {
       "status": "unsupported",
       "reason": "matches() is lowered only for a constant pattern, which is parsed as RE2 before translation; a pattern read from a row would reach the store's own regex dialect, which is not RE2."
+    },
+    "regex/matches/lazy-repetition": {
+      "status": "unsupported",
+      "reason": "A lazy repetition of a group matches an unbounded set of strings, not a finite set of literals, a small character set or a prefix and suffix the LIKE lowering can spell, so the pattern is refused."
     },
     "regex/matches/negated-case-fold-perl-word-class": {
       "status": "unsupported",
@@ -489,17 +485,9 @@
       "status": "unsupported",
       "reason": "A negated character class matches an unbounded set of characters, which the lowering to literals and LIKE cannot enumerate, so the pattern is refused."
     },
-    "regex/matches/negated-repeated-start-anchor": {
-      "status": "unsupported",
-      "reason": "RE2 reads the * after ^ as a repetition of the start anchor, which the regex lowering does not read, so ^*a$ is refused rather than lowered with a guess at what the * means."
-    },
     "regex/matches/non-digit-class": {
       "status": "unsupported",
       "reason": "The RE2 lowering does not read \\D, an unbounded class it cannot enumerate, so the pattern is refused."
-    },
-    "regex/matches/repeated-start-anchor": {
-      "status": "unsupported",
-      "reason": "RE2 reads the * after ^ as a repetition of the start anchor, which the regex lowering does not read, so ^*a$ is refused rather than lowered with a guess at what the * means."
     },
     "regex/matches/two-dot-star-gaps": {
       "status": "unsupported",
@@ -541,18 +529,6 @@
       "status": "unsupported",
       "reason": "add(null, \"canary\") has no column operand to say which dialect spells concatenation (|| is logical OR on MySQL), so it is refused; CEL has no overload for it either."
     },
-    "string/concatenate/negated-to-one-relation-plus-literal": {
-      "status": "unsupported",
-      "reason": "Cannot use relation 'request.resource.attr.parent.aString' as a scalar value expression."
-    },
-    "string/concatenate/negated-two-to-one-hops": {
-      "status": "unsupported",
-      "reason": "Cannot use relation 'request.resource.attr.parent.aString' as a scalar value expression."
-    },
-    "string/concatenate/two-to-one-hops": {
-      "status": "unsupported",
-      "reason": "Cannot use relation 'request.resource.attr.parent.aString' as a scalar value expression."
-    },
     "string/contains/nul-needle": {
       "status": "unsupported",
       "reason": "A needle holding a NUL character is refused on every store: PostgreSQL text cannot hold one, so binding it errors, and MySQL's LIKE stops reading the pattern at it."
@@ -573,6 +549,18 @@
       "status": "unsupported",
       "reason": "Bare temporal field comparison cannot preserve CEL string equality: SQL timestamp columns discard the original lexical spelling; compare timestamp(...) values instead."
     },
+    "timestamp/get-full-year/equals-year-boundary-instant": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered: the year of an instant is read per dialect (strftime, EXTRACT ... AT TIME ZONE 'UTC', YEAR()) and depends on the session time zone on PostgreSQL and MySQL."
+    },
+    "timestamp/get-full-year/negated-greater-than": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered: the year of an instant is read per dialect (strftime, EXTRACT ... AT TIME ZONE 'UTC', YEAR()) and depends on the session time zone on PostgreSQL and MySQL."
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered, and createdBy is a text column: timestamp() over it would need CEL's RFC 3339 parse in SQL."
+    },
     "timestamp/greater-than/shifted-past-year-9999": {
       "status": "unsupported",
       "reason": "Invalid RFC-3339 timestamp value: +010000-06-29T00:00:00.000Z."
@@ -592,6 +580,10 @@
     "type-mismatch/contains/list-literal-needle": {
       "status": "unsupported",
       "reason": "contains with a list needle is a CEL no-overload error; the adapter requires a string operand and refuses."
+    },
+    "type-mismatch/equals/size-against-string": {
+      "status": "unsupported",
+      "reason": "dyn() around size() is not lowered as a value, and a count compared with a string is a type mismatch the adapter does not fold."
     },
     "type-mismatch/has-intersection/against-string-value": {
       "status": "unsupported",

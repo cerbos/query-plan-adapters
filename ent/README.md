@@ -246,6 +246,12 @@ type, so they can use its index.
   which no `CAST` prints), and a comparison between it and a column declared `ValueBool` or
   `ValueNumber` (MySQL reads `"a2"` as 0, equal to a stored `false`). Declare every column,
   including those read through a `ScalarRelation`.
+- `ValueNumber` lets `double()` and `int()` translate when compared or tested for membership.
+  Cerbos sends every attribute number as a double, so `double(R.attr.n)` reads the column and
+  `int(R.attr.n)` truncates it toward zero, UNKNOWN outside int64 as CEL's range error is. Over
+  any other operand both are refused: SQL `CAST` reads a numeric prefix of a string where CEL
+  requires the whole string. Arithmetic and `string()` over `int()` are refused too: CEL's int
+  arithmetic raises past int64 and divides by truncation.
 - `ValueBool` lets `string(R.attr.flag)` translate to CEL's `"true"`/`"false"`. The same spelling
   covers a `ValueBool` column read through a to-one `ScalarRelation` (`string(R.attr.parent.flag)`),
   a boolean-valued expression (`string(R.attr.n > 3)`) and a ternary whose arms are all boolean
@@ -390,7 +396,7 @@ adversarial cases.
 | --- | --- |
 | core | 45 / 45 |
 | extended | 113 / 124 |
-| adversarial | 612 / 755 |
+| adversarial | 644 / 790 |
 
 Every case that does not pass is either refused with `ErrUnsupported` or a recorded divergence;
 [`conformance-ledger.json`](conformance-ledger.json) lists each one with its reason, and one ledger
@@ -552,9 +558,12 @@ tags := &cerbosent.Relation{
   as a disjunction of memberships; `x in [e1, …]` and `exists()`/`all()` over a list of computed
   elements, UNKNOWN unless every element evaluates; constant map literals, and
   `{"k": v, …}[x] == c`; `m["key"]` as the mapped member `m.key`; `isSubset()` of a stored list
-  against a literal list; `except(a, b) == []` and `intersect(a, b) == []`; `c in` the result of
-  `filter()` or `map()`; `upperAscii()`, as a `REPLACE` per ASCII letter so no collation's Unicode
-  case folding applies; and `duration()`, `timestamp() ± duration` and `timeSince()`, folded into
+  against a literal list; `hasIntersection()` and `isSubset()` (and the `hasAny()`, `hasAll()`,
+  `hasOnly()` and `hasExactly()` that lower to them) between two stored lists, a stored list's
+  `map()` to one field, and a list of attributes such as `[R.attr.owner, "x"]`, as a macro over
+  one list holding an `EXISTS` over the other; `except(a, b) == []` and `intersect(a, b) == []`; `c in` the result of
+  `filter()` or `map()`; `upperAscii()` and `lowerAscii()`, as a `REPLACE` per ASCII letter so no
+  collation's Unicode case folding applies; and `duration()`, `timestamp() ± duration` and `timeSince()`, folded into
   the constant side of the comparison. `timeSince()` reads the clock at translation, as `check()`
   reads it at evaluation.
 

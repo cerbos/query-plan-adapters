@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -194,7 +194,7 @@ final class TernaryTranslator {
                 throw Refusals.malformed(
                         "if (ternary) branch in boolean position must be a boolean");
             }
-            return constant ? cb.conjunction() : cb.disjunction();
+            return tri.constant(constant);
         }
         return walker.traverse(branch, scope);
     }

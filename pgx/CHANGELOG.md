@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- Nested collection macros no longer double the SQL with each level. A macro spelled its body
+  once for every question it asks of it, so three levels of `exists()`
+  (`R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))`)
+  held 8 subqueries over the innermost table, and PostgreSQL spent 2.8 s JIT-compiling a query that
+  runs in 2 ms. `exists()` and `all()` now ask each question once, and an `exists_one()`, a
+  `filter()` or a ternary condition that holds nested macros is evaluated once and its value read
+  by name. The SQL grows linearly with the nesting depth, where it doubled per level, and selects
+  the same rows.
+- Fixed an over-grant: a ternary compared with null (`(R.attr.aBool ? R.attr.aString : "x") ==
+  null`) matched the rows whose condition is missing, and the rows that select a missing attribute.
+  One `CASE` is NULL for a null arm and for an error alike, so the comparison is now made arm by
+  arm, each under its own null convention.
+
+- `hasIntersection()` and `isSubset()`, and the `hasAny()`, `hasAll()`, `hasOnly()` and
+  `hasExactly()` that lower to them, are translated between two stored lists, a stored list and
+  its `map()` to one field, and a stored list and a list of attributes (`[R.attr.owner, "x"]`), as
+  a macro over one list holding an `EXISTS` over the other. They were refused unless one side was
+  a literal list. Each list is still evaluated whatever the other holds, so an absent to-one hop,
+  an element missing the projected field or an erroring list element leaves the row out under
+  both polarities (`collection/has-intersection/two-resource-lists`,
+  `collection/except/variable-list-over-empty-list`,
+  `collection/has-only/mapped-names-with-nameless-tag`).
+- `double()` and `int()` over a column declared `ValueNumber` are translated where the result is
+  compared or tested for membership: `double()` reads the column, and `int()` truncates it toward
+  zero and is UNKNOWN outside int64 (`cast/int/negative-fraction`,
+  `cast/int/double-truncation-bounds`, `cast/int/out-of-range-beside-relation`). They were refused.
+  Over a string or an undeclared column, and under arithmetic or `string()`, they still are.
+- `lowerAscii()` is translated, as `upperAscii()` is: a `REPLACE` per ASCII letter. It was refused
+  as an unsupported operator.
+
 ## v0.5.0
 
 - Added `ValueUUID`, `ValueEnum`, `ValueChar`, `ValueDate` and `ValueFloat`. A comparison on a

@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -57,15 +57,23 @@ public class ElasticsearchQueryPlanAdapter {
      * @param nestedPaths field paths mapped as {@code nested}, which collection macros walk
      * @param collectionFields field paths holding a flat array of scalars. {@code size()} over a
      *        field declared neither here nor in {@code nestedPaths} is refused, because the plan
-     *        does not say whether the field is a string or an array. Declare every flat array of
+     *        does not say whether the field is a string or an array, and so are {@code in} with
+     *        the field as its haystack and {@code hasIntersection}. Declare every flat array of
      *        booleans here too: a term query matches an array holding the value, where CEL has no
      *        overload for a list read as a condition
      * @param explicitNullAttributes plan variables the caller sends to {@code check()} as explicit
-     *        nulls; see {@link ElasticsearchQueryPlanAdapter#toElasticsearchQuery(PlanResourcesResult, Options)}
+     *        nulls, on every resource; see {@link ElasticsearchQueryPlanAdapter#toElasticsearchQuery(PlanResourcesResult, Options)}
      * @param scalarTypes the CEL scalar type of each compared field, keyed by Elasticsearch field
      *        (element type for a flat array, full path for a nested sub-field). Elasticsearch coerces
      *        a query term to the mapped type, unlike CEL, so comparing a field with no declared type
      *        throws {@link UnmappedAttributeException} unless an operator override handles it
+     * @param presentCollections the {@code nestedPaths} and {@code collectionFields} whose attribute
+     *        every resource carries as a list, {@code []} when it has no element, never null and
+     *        never left out; a nested path's elements are objects, never null. Elasticsearch
+     *        indexes nothing for an empty array, so only this declaration tells it from a missing
+     *        one, which CEL errors on: without it {@code all}, a negated {@code exists},
+     *        {@code in} or {@code hasIntersection}, {@code has()} and {@code size() == 0} over
+     *        the collection are refused
      */
     public record Options(
             Map<String, String> fieldMap,
@@ -73,9 +81,12 @@ public class ElasticsearchQueryPlanAdapter {
             Set<String> nestedPaths,
             Set<String> collectionFields,
             Set<String> explicitNullAttributes,
-            Map<String, ScalarType> scalarTypes) {
+            Map<String, ScalarType> scalarTypes,
+            Set<String> presentCollections) {
 
         public Options {
+            presentCollections = Set.copyOf(
+                    Objects.requireNonNull(presentCollections, "presentCollections"));
             scalarTypes = Map.copyOf(Objects.requireNonNull(scalarTypes, "scalarTypes"));
             fieldMap = Map.copyOf(Objects.requireNonNull(fieldMap, "fieldMap"));
             operatorOverrides = Map.copyOf(
@@ -85,6 +96,18 @@ public class ElasticsearchQueryPlanAdapter {
                     Objects.requireNonNull(collectionFields, "collectionFields"));
             explicitNullAttributes = Set.copyOf(
                     Objects.requireNonNull(explicitNullAttributes, "explicitNullAttributes"));
+        }
+
+        /** Options with no {@code presentCollections}. */
+        public Options(
+                Map<String, String> fieldMap,
+                Map<String, OperatorFunction> operatorOverrides,
+                Set<String> nestedPaths,
+                Set<String> collectionFields,
+                Set<String> explicitNullAttributes,
+                Map<String, ScalarType> scalarTypes) {
+            this(fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes,
+                    scalarTypes, Set.of());
         }
 
         /**
@@ -100,27 +123,32 @@ public class ElasticsearchQueryPlanAdapter {
 
         public Options withFieldMap(Map<String, String> fieldMap) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
 
         public Options withOperatorOverrides(Map<String, OperatorFunction> operatorOverrides) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
 
         public Options withNestedPaths(Set<String> nestedPaths) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
 
         public Options withCollectionFields(Set<String> collectionFields) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
 
         public Options withExplicitNullAttributes(Set<String> explicitNullAttributes) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
 
         /**
@@ -131,12 +159,23 @@ public class ElasticsearchQueryPlanAdapter {
          */
         public Options withScalarTypes(Map<String, ScalarType> scalarTypes) {
             return new Options(
-                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes);
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
+        }
+
+        /**
+         * Declare the collections every resource carries as a list.
+         *
+         * @param presentCollections Elasticsearch fields from {@code nestedPaths} or
+         *        {@code collectionFields}
+         * @return new Options with the present collections replaced
+         */
+        public Options withPresentCollections(Set<String> presentCollections) {
+            return new Options(
+                    fieldMap, operatorOverrides, nestedPaths, collectionFields, explicitNullAttributes, scalarTypes,
+                    presentCollections);
         }
     }
-
-    /** The operators CEL evaluates to a definite boolean over a null value. */
-    private static final Set<String> EQUALITY_FAMILY = Set.of("eq", "ne", "in");
 
     private ElasticsearchQueryPlanAdapter() {}
 
@@ -144,10 +183,10 @@ public class ElasticsearchQueryPlanAdapter {
      * Translates a plan into an Elasticsearch query.
      *
      * <p>Elasticsearch does not index a JSON {@code null}, so an explicit null and a missing field
-     * look the same to every query. For an attribute in {@link Options#explicitNullAttributes()},
-     * CEL evaluates {@code null != "x"} to true, which no query can reproduce, so an
-     * {@code eq}/{@code ne}/{@code in} comparison of that attribute against a value throws
-     * {@link UnsupportedPlanShapeException}.
+     * look the same to every query. For an attribute in {@link Options#explicitNullAttributes()}
+     * a document without the field is one whose attribute is null, a value CEL compares:
+     * {@code null != "x"} is true. For any other attribute it is a missing attribute, an error
+     * that denies under both polarities.
      *
      * @param planResult the SDK plan result
      * @param options the caller's declarations about the index
@@ -200,7 +239,6 @@ public class ElasticsearchQueryPlanAdapter {
     private static Result translateCondition(Operand condition, Options options) {
         assertPlannerOperators(condition, options.operatorOverrides());
         Operand normalized = normalize(condition, options.operatorOverrides());
-        assertNoExplicitNullAttributeComparisons(normalized, options);
         return new Result.Conditional(new PlanWalker(options).translate(normalized));
     }
 
@@ -261,52 +299,5 @@ public class ElasticsearchQueryPlanAdapter {
             PlanResourcesResponse response,
             Map<String, String> fieldMap) {
         return toElasticsearchQuery(response, Options.of(fieldMap));
-    }
-
-    private static void assertNoExplicitNullAttributeComparisons(Operand operand, Options options) {
-        Set<String> explicitNullAttributes = options.explicitNullAttributes();
-        if (explicitNullAttributes.isEmpty() || operand.getNodeCase() != Operand.NodeCase.EXPRESSION) {
-            return;
-        }
-        Expression expression = operand.getExpression();
-        List<Operand> operands = expression.getOperandsList();
-        if (EQUALITY_FAMILY.contains(expression.getOperator()) && operands.size() == 2) {
-            Operand left = operands.get(0);
-            Operand right = operands.get(1);
-            boolean leftDeclared = isDeclaredAttribute(left, explicitNullAttributes);
-            boolean rightDeclared = isDeclaredAttribute(right, explicitNullAttributes);
-            Operand other = leftDeclared ? right : left;
-            if ((leftDeclared || rightDeclared) && comparesAgainstAValue(other, options.fieldMap())) {
-                throw Refusals.unsafeExplicitNullComparison();
-            }
-        }
-        operands.forEach(child -> assertNoExplicitNullAttributeComparisons(child, options));
-    }
-
-    private static boolean isDeclaredAttribute(Operand operand, Set<String> explicitNullAttributes) {
-        return operand.getNodeCase() == Operand.NodeCase.VARIABLE
-                && explicitNullAttributes.contains(operand.getVariable());
-    }
-
-    /**
-     * Whether the other operand is a non-null value. An unmapped variable counts: it is a lambda
-     * variable that the value-list fold later replaces with a literal. A mapped variable is another
-     * document field and is refused elsewhere with its own message.
-     */
-    private static boolean comparesAgainstAValue(Operand other, Map<String, String> fieldMap) {
-        return switch (other.getNodeCase()) {
-            case VALUE -> !carriesNullLiteral(other.getValue());
-            case VARIABLE -> !fieldMap.containsKey(other.getVariable());
-            default -> false;
-        };
-    }
-
-    private static boolean carriesNullLiteral(Value value) {
-        if (value.getKindCase() == Value.KindCase.NULL_VALUE) {
-            return true;
-        }
-        return value.getKindCase() == Value.KindCase.LIST_VALUE
-                && value.getListValue().getValuesList().stream()
-                        .anyMatch(v -> v.getKindCase() == Value.KindCase.NULL_VALUE);
     }
 }

@@ -4,6 +4,12 @@
 
 ### Changed
 
+- A collection macro or ternary nested in another is rendered once, not once per reading: a
+  depth-`d` chain of `exists`, `all`, `exists_one` or `size(filter(...))` over relations emits `d`
+  correlated subqueries where it emitted `2^d − 1` (`3^d` for the counting forms), and a ternary
+  nested in a ternary's condition no longer quadruples it. The rows are unchanged. The refusal
+  for a plan past `withMaxMacroDepth` words its reason differently.
+
 - On MySQL, `==` and `in` against string constants put `utf8mb4_0900_bin` on the constant instead
   of the column, so an index on the column serves them. The column side made MySQL read every row.
 
@@ -14,6 +20,16 @@
   (#801).
 
 ### Added
+
+- Translates `size()` of a `String` column or of a whole collection as an operand of int
+  arithmetic: `size(R.attr.aString) / 2 > 1`, `size(R.attr.aString) % 3 == 1`,
+  `int(R.attr.aNumber) + size(R.attr.tags) <= 16`. It was refused with
+  `UnsupportedPlanShapeException`. A NULL string, a zero divisor and an int64 overflow stay CEL
+  errors, which deny the row under both polarities.
+- Translates `double(column)` compared with a number when the column is a `Byte`, `Short`,
+  `Integer`, `Long` or `Double`: the PDP received the attribute as a double, so the column is
+  compared as it is, and a NULL column is UNKNOWN. `double()` over a `String` column is still
+  refused.
 
 - Translates `hasAll`, `hasAny`, `hasOnly` and `hasExactly` (CEL list functions from Cerbos
   0.58) against a literal list, as the `hasIntersection` and `isSubset` the adapter already

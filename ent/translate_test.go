@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 package cerbosent_test
@@ -174,7 +174,7 @@ func TestMalformedPlansReturnErrors(t *testing.T) {
 		{name: "hierarchy operands with different delimiters", cond: expr("ancestorOf", expr("hierarchy", val(t, "a"), val(t, ".")), expr("hierarchy", val(t, "a.b"), val(t, ":")))},
 		{name: "hierarchy operator without hierarchy operands", cond: expr("ancestorOf", val(t, "a"), val(t, "a.b"))},
 		{name: "invalid timestamp literal", cond: expr("gt", expr("timestamp", val(t, "not-a-timestamp")), val(t, 1))},
-		{name: "hasIntersection between two stored collections", cond: expr("hasIntersection", variable("request.resource.attr.tags"), variable("request.resource.attr.tags"))},
+		{name: "hasIntersection with one operand", cond: expr("hasIntersection", variable("request.resource.attr.tags"))},
 		{name: "isSubset with one operand", cond: expr("isSubset", variable("request.resource.attr.tags"))},
 		{name: "index with one operand", cond: expr("eq", expr("index", variable("request.resource.attr.tags")), val(t, "x"))},
 		{name: "upperAscii with two operands", cond: expr("eq", expr("upperAscii", variable("request.resource.attr.name"), val(t, "x")), val(t, "X"))},
@@ -618,8 +618,8 @@ func TestSubqueryFilterNarrowsEveryShapeBuiltOnTheRelation(t *testing.T) {
 			subqueries := strings.Count(bare, "FROM `tag`")
 			require.NotZero(t, subqueries, "sanity: this shape must build a subquery at all")
 
-			// A shape typically renders the relation more than once — a true witness and an
-			// UNKNOWN witness, or a count beside a guard. Counting the restriction against the
+			// A shape typically renders the relation more than once — once for each truth value
+			// it asks its body about, or a count beside a guard. Counting the restriction against the
 			// number of subqueries catches one that picks it up only in some of them.
 			declared, _ := translateWith(t, mapperFor(tagRelation(visible)), tc.cond)
 			require.Equal(t, subqueries, strings.Count(declared, "`deleted_at` IS NULL"),
@@ -653,7 +653,7 @@ func TestSubqueryFilterRestrictsIntermediateHops(t *testing.T) {
 
 	query, _ := translateWith(t, mapper, cond)
 
-	// The negated macro renders the element subquery twice (true and UNKNOWN witnesses) and the
+	// The negated macro renders the element subquery twice (its TRUE and its FALSE half) and the
 	// hop-existence guard once, and all three read `category`. The guard is the one that matters:
 	// without the restriction it answers "the parent exists" for a parent the application hides,
 	// which is what turns the #309 fix back into an over-grant.

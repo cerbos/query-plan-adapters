@@ -85,6 +85,7 @@ module ConformanceStore
 
   DB.create_table!(:adversarial_tags, **Database::TABLE_OPTIONS) do
     primary_key :id
+    Integer :position, null: false
     String :tag_id, null: false
     String :name
     String :resource_id, null: false
@@ -92,9 +93,8 @@ module ConformanceStore
 
   # `aNumberList` and `aBoolList`, the homogeneous scalar lists, as child rows the way a
   # relational schema holds a list: one row per element, a nullable value (a null element is a
-  # value, as it is in `tagNames`), and the element's position. The position is the one thing
-  # `aNumberList[0]` needs and the one thing an association mapping cannot carry, which is why
-  # every corpus case that indexes these lists is refused at `index`.
+  # value, as it is in `tagNames`), and the element's position, which the mapping names as
+  # `order_field` so that `aNumberList[0]` and `aNumberList == [...]` have an order.
   DB.create_table!(:adversarial_number_list_elements, **Database::TABLE_OPTIONS) do
     primary_key :id
     Integer :position, null: false
@@ -229,8 +229,8 @@ module ConformanceStore
         end
       end
 
-      seed.fetch("tags").each do |tag|
-        DB[:adversarial_tags].insert(tag_id: tag.fetch("id"), name: tag.fetch("name"), resource_id: id)
+      seed.fetch("tags").each_with_index do |tag, position|
+        DB[:adversarial_tags].insert(position: position, tag_id: tag.fetch("id"), name: tag.fetch("name"), resource_id: id)
       end
 
       seed.fetch("aNumberList").each_with_index do |value, position|

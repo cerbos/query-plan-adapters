@@ -1,9 +1,4 @@
-import type {
-  PlanExpression,
-  PlanExpressionOperand,
-  PlanExpressionValue,
-  PlanExpressionVariable,
-} from "@cerbos/core";
+import type { PlanExpressionOperand, PlanExpressionVariable } from "@cerbos/core";
 
 import {
   CelHierarchy,
@@ -27,12 +22,25 @@ import {
   temporalArithmetic,
   timeSince,
   toHierarchy,
+  utcYear,
   valuesEqual,
 } from "./cel";
 import type { CelMap, CelValue, ComparisonOperator } from "./cel";
 import { UnsupportedOperatorError } from "./errors";
 import { compileRegex } from "./regex";
-import { isBigint, isBoolean, isNumber, isString, lookup, pair, single, triple } from "./narrowing";
+import {
+  isBigint,
+  isBoolean,
+  isExpression,
+  isNumber,
+  isString,
+  isValue,
+  isVariable,
+  lookup,
+  pair,
+  single,
+  triple,
+} from "./narrowing";
 
 /**
  * The post-filter: the part of a plan Chroma's `Where` grammar cannot hold, compiled into a
@@ -61,6 +69,8 @@ export interface PostFilterFields {
   metadataKey: (reference: string) => string;
   /** Whether the mapping declares every value stored under the reference a boolean. */
   isBoolean: (reference: string) => boolean;
+  /** Whether the mapping declares every value stored under the reference an integer. */
+  isInteger: (reference: string) => boolean;
   /**
    * For a reference resolved through a key declared `valueType: "json"`, the path from the
    * document the key holds to the value; `undefined` for a scalar key.
@@ -155,15 +165,6 @@ interface Context {
    */
   falseDenies: boolean;
 }
-
-const isExpression = (e: PlanExpressionOperand): e is PlanExpression =>
-  "operator" in e;
-
-const isValue = (e: PlanExpressionOperand): e is PlanExpressionValue =>
-  "value" in e;
-
-const isVariable = (e: PlanExpressionOperand): e is PlanExpressionVariable =>
-  "name" in e;
 
 const constant = (type: StaticType, value: CelValue): Compiled => ({
   type,
@@ -513,6 +514,11 @@ const stringTest = (
       : EVALUATION_ERROR,
   );
 
+const asciiFold = (letters: RegExp, fold: (letters: string) => string): Compiler =>
+  strict(1, "other", ([receiver]) =>
+    isString(receiver) ? receiver.replace(letters, fold) : EVALUATION_ERROR,
+  );
+
 // -- arithmetic ----------------------------------------------------------------------------------
 
 type ArithmeticOperator = "add" | "sub" | "mult" | "div" | "mod";
@@ -565,15 +571,10 @@ function arithmeticMode(
     return "error";
   }
 
-  // Next to a certain double, an integral literal can only be a double: an int would not type-check.
-  if (has("double")) return "dynamic";
-
-  if (has("ambiguous") && has("attribute")) {
-    throw new UnsupportedOperatorError(
-      operator,
-      `${operator} meets an integral literal next to a stored number, and the plan does not carry whether it was written as an int or a double: CEL arithmetic has no int/double overload, so \`R.attr.x + 1\` is an error where \`R.attr.x + 1.0\` is not`,
-    );
-  }
+  // Next to a certain double or a stored number, which is a double, an integral literal can only
+  // be a double: an int would not type-check. The planner drops the literal's type, so the int
+  // spelling has the same plan (cerbos/query-plan-adapters#544).
+  if (has("double") || has("attribute")) return "dynamic";
 
   if (left === "ambiguous" && right === "ambiguous") {
     throw new UnsupportedOperatorError(
@@ -627,15 +628,19 @@ function temporalType(
 /**
  * Why the sign of a stored zero is unknown. The chromadb JS client sends metadata as JSON, and
  * `JSON.stringify(-0)` is `"0"`, so a -0.0 the PDP saw as an attribute reads back from Chroma as 0.
- * Only an operation that can observe a zero's sign is affected: a divisor, and `string()`.
+ * Only an operation that can observe a zero's sign is affected: a divisor, and `string()`. A key
+ * declared `numericType: "integer"` holds no -0.0 to lose.
  */
 const SIGNED_ZERO =
   "the chromadb client stores metadata through JSON, which writes -0.0 as 0, so a stored zero's sign is lost";
 
-/** Whether the operand's value can depend on a metadata read (a reference that is not a lambda variable). */
+/**
+ * Whether the operand's value can depend on a metadata read that may have lost a zero's sign: a
+ * reference that is neither a lambda variable nor a key declared an integer.
+ */
 function readsMetadata(operand: PlanExpressionOperand, ctx: Context): boolean {
   if (isVariable(operand)) {
-    return !ctx.bindings.has(operand.name.split(".")[0]!);
+    return !ctx.bindings.has(operand.name.split(".")[0]!) && !ctx.fields.isInteger(operand.name);
   }
 
   if (isExpression(operand)) {
@@ -686,58 +691,38 @@ const arithmetic =
     refuseInexactBesideInt(operator, [left, right]);
     const temporal = temporalType(operator, left.type, right.type);
 
-    if (temporal !== undefined && (operator === "add" || operator === "sub")) {
-      return {
-        type: temporal,
-        run: (env) => {
-          const values = runAll([left, right], env);
-
-          if (isEvaluationError(values)) return values;
-
-          return temporalArithmetic(operator, values[0], values[1]);
-        },
-      };
-    }
-
-    const mode = arithmeticMode(operator, left.type, right.type);
-
-    if (
-      operator === "div" &&
-      mode === "dynamic" &&
-      readsMetadata(operands[1]!, ctx)
-    ) {
-      throw new UnsupportedOperatorError(
-        "div",
-        `div by a value read from metadata: ${SIGNED_ZERO}, and IEEE division by a zero gives the infinity of its sign`,
-      );
-    }
-
-    const type: StaticType =
-      mode === "int"
-        ? "int"
-        : mode === "error"
-          ? "other"
-          : left.type === "double" || right.type === "double"
-            ? "double"
-            : left.type === "attribute" || right.type === "attribute"
-              ? "attribute"
-              : "other";
-
-    return {
+    const binary = (type: StaticType, apply: (a: CelValue, b: CelValue) => CelValue): Compiled => ({
       type,
       run: (env) => {
         const values = runAll([left, right], env);
 
-        if (isEvaluationError(values)) return values;
-        const [a, b] = values;
-
-        if (mode === "error") return EVALUATION_ERROR;
-
-        return mode === "int"
-          ? intArithmetic(operator, a, b)
-          : dynamicArithmetic(operator, a, b);
+        return isEvaluationError(values) ? values : apply(values[0], values[1]);
       },
-    };
+    });
+
+    if (temporal !== undefined && (operator === "add" || operator === "sub")) {
+      return binary(temporal, (a, b) => temporalArithmetic(operator, a, b));
+    }
+
+    const mode = arithmeticMode(operator, left.type, right.type);
+
+    if (mode === "error") return binary("other", () => EVALUATION_ERROR);
+
+    if (mode === "int") return binary("int", (a, b) => intArithmetic(operator, a, b));
+
+    if (operator === "div" && readsMetadata(operands[1]!, ctx)) {
+      throw new UnsupportedOperatorError(
+        "div",
+        `div by a value read from metadata not declared numericType: "integer": ${SIGNED_ZERO}, and IEEE division by a zero gives the infinity of its sign`,
+      );
+    }
+
+    const types = [left.type, right.type];
+
+    return binary(
+      types.includes("double") ? "double" : types.includes("attribute") ? "attribute" : "other",
+      (a, b) => dynamicArithmetic(operator, a, b),
+    );
   };
 
 // -- collections and lambdas ---------------------------------------------------------------------
@@ -805,6 +790,64 @@ function elementType(collection: PlanExpressionOperand): StaticType {
 
 type Macro = "exists" | "exists_one" | "all" | "filter" | "map";
 
+/** The elements a macro ranges over, each with the position (or key) a second variable binds. */
+function macroEntries(iterated: CelValue, twoVariables: boolean): [CelValue, CelValue][] | undefined {
+  if (Array.isArray(iterated)) return iterated.map((item, index) => [item, index]);
+
+  if (!isRecord(iterated)) return undefined;
+
+  // A CEL macro over a map ranges over its keys; with two variables, over its entries.
+  return twoVariables
+    ? Object.entries(iterated).map(([k, v]) => [v, k])
+    : Object.keys(iterated).map((k) => [k, k]);
+}
+
+/** `filter` and `map`: the kept elements, or the bodies' values; any error makes the whole list one. */
+function collect(
+  operator: "filter" | "map",
+  entries: [CelValue, CelValue][],
+  each: (item: CelValue, position: CelValue) => CelValue,
+  twoVariables: boolean,
+): CelValue {
+  const out: CelValue[] = [];
+
+  for (const [item, position] of entries) {
+    const value = each(item, position);
+    const keep = operator === "map" ? true : asBoolean(value);
+
+    if (isEvaluationError(value) || isEvaluationError(keep)) return EVALUATION_ERROR;
+
+    if (keep) out.push(operator === "map" ? value : twoVariables ? position : item);
+  }
+
+  return out;
+}
+
+/** `exists`, `exists_one` and `all`, with CEL's error absorption: a deciding element wins over an error. */
+function quantify(
+  operator: "exists" | "exists_one" | "all",
+  entries: [CelValue, CelValue][],
+  each: (item: CelValue, position: CelValue) => CelValue,
+): CelValue {
+  const decisive = operator === "exists" ? true : operator === "all" ? false : undefined;
+  let trueCount = 0;
+  let sawError = false;
+
+  for (const [item, position] of entries) {
+    const value = asBoolean(each(item, position));
+
+    if (value === decisive) return decisive;
+
+    if (value === true) trueCount += 1;
+
+    if (isEvaluationError(value)) sawError = true;
+  }
+
+  if (sawError) return EVALUATION_ERROR;
+
+  return operator === "exists_one" ? trueCount === 1 : !decisive;
+}
+
 const macro =
   (operator: Macro): Compiler =>
   (operands, ctx) => {
@@ -825,86 +868,27 @@ const macro =
       bindings.set(second, elementType(collectionOperand));
     }
 
-    const bodyCtx: Context = { ...ctx, bindings };
-
-    const compiledBody = compile(body, bodyCtx);
-
-    const each = (env: Env, item: CelValue, position: CelValue): CelValue =>
-      compiledBody.run({
-        ...env,
-        bindings:
-          second === undefined
-            ? { ...env.bindings, [first!]: item }
-            : { ...env.bindings, [first!]: position, [second]: item },
-      });
+    const compiledBody = compile(body, { ...ctx, bindings });
 
     return {
       type: "other",
       run: (env) => {
-        const iterated = collection.run(env);
+        const entries = macroEntries(collection.run(env), second !== undefined);
 
-        if (!Array.isArray(iterated) && !isRecord(iterated)) return EVALUATION_ERROR;
+        if (entries === undefined) return EVALUATION_ERROR;
 
-        // A CEL macro over a map ranges over its keys; with two variables, over its entries.
-        const entries: [CelValue, CelValue][] = Array.isArray(iterated)
-          ? iterated.map((item, index) => [item, index])
-          : second === undefined
-            ? Object.keys(iterated).map((k) => [k, k])
-            : Object.entries(iterated).map(([k, v]) => [v, k]);
+        const each = (item: CelValue, position: CelValue): CelValue =>
+          compiledBody.run({
+            ...env,
+            bindings:
+              second === undefined
+                ? { ...env.bindings, [first!]: item }
+                : { ...env.bindings, [first!]: position, [second]: item },
+          });
 
-        switch (operator) {
-          case "filter":
-          case "map": {
-            const out: CelValue[] = [];
-
-            for (const [item, position] of entries) {
-              const value = each(env, item, position);
-
-              if (isEvaluationError(value)) return EVALUATION_ERROR;
-
-              if (operator === "map") {
-                out.push(value);
-                continue;
-              }
-
-              const keep = asBoolean(value);
-
-              if (isEvaluationError(keep)) return EVALUATION_ERROR;
-
-              if (keep) out.push(second === undefined ? item : position);
-            }
-
-            return out;
-          }
-
-          default: {
-            // CEL's error absorption across elements: a deciding element wins over an error.
-            let trueCount = 0;
-            let sawError = false;
-
-            for (const [item, position] of entries) {
-              const value = asBoolean(each(env, item, position));
-
-              if (value === true) {
-                trueCount += 1;
-
-                if (operator === "exists") return true;
-              } else if (value === false && operator === "all") {
-                return false;
-              } else if (isEvaluationError(value)) {
-                sawError = true;
-              }
-            }
-
-            if (sawError) return EVALUATION_ERROR;
-
-            if (operator === "exists") return false;
-
-            if (operator === "exists_one") return trueCount === 1;
-
-            return true;
-          }
-        }
+        return operator === "filter" || operator === "map"
+          ? collect(operator, entries, each, second !== undefined)
+          : quantify(operator, entries, each);
       },
     };
   };
@@ -1113,11 +1097,8 @@ const OPERATORS = {
   startsWith: stringTest((receiver, prefix) => receiver.startsWith(prefix)),
   endsWith: stringTest((receiver, suffix) => receiver.endsWith(suffix)),
   // cel-go's strings extension: only the 26 ASCII letters are folded, every other code point kept.
-  upperAscii: strict(1, "other", ([receiver]) =>
-    isString(receiver)
-      ? receiver.replace(/[a-z]+/g, (letters) => letters.toUpperCase())
-      : EVALUATION_ERROR,
-  ),
+  upperAscii: asciiFold(/[a-z]+/g, (letters) => letters.toUpperCase()),
+  lowerAscii: asciiFold(/[A-Z]+/g, (letters) => letters.toLowerCase()),
   matches: (operands, ctx) => {
     const [receiver, pattern] = pair(exactly(operands, 2, "matches"));
 
@@ -1205,6 +1186,9 @@ const OPERATORS = {
   div: arithmetic("div"),
   mod: arithmetic("mod"),
 
+  // `dyn()` changes what the type checker accepts, never the value.
+  dyn: (operands, ctx) => single(compileAll(operands, 1, ctx))[0],
+
   // A list literal the plan builds from expressions: an element that errors makes the whole list one.
   list: (operands, ctx) => {
     const compiled = operands.map((op) => compile(op, ctx));
@@ -1215,7 +1199,10 @@ const OPERATORS = {
   index: (operands, ctx) => {
     const [target, key] = pair(exactly(operands, 2, "index"));
 
-    return indexInto(compile(target, ctx), compile(key, ctx));
+    const collection = compile(target, ctx);
+
+    // An element of a literal list is as certain, and as inexact, as the list.
+    return { ...collection, ...indexInto(collection, compile(key, ctx)), type: elementType(target) };
   },
   struct: (operands, ctx) => compileMapLiteral(operands, ctx),
   "get-field": (operands, ctx) => {
@@ -1280,7 +1267,7 @@ const OPERATORS = {
     ) {
       throw new UnsupportedOperatorError(
         "string",
-        `string() over a number read from metadata: ${SIGNED_ZERO}, and string() renders -0.0 as "-0"`,
+        `string() over a number read from metadata not declared numericType: "integer": ${SIGNED_ZERO}, and string() renders -0.0 as "-0"`,
       );
     }
 
@@ -1327,6 +1314,19 @@ const OPERATORS = {
     (value) =>
       isString(value) ? parseGoDuration(value) : EVALUATION_ERROR,
   ),
+  // `timestamp.getFullYear()`: the UTC year, a CEL int.
+  getFullYear: (operands, ctx) => {
+    if (operands.length !== 1) {
+      throw new UnsupportedOperatorError(
+        "getFullYear",
+        "getFullYear() with a time zone: the post-filter evaluates the UTC overload only",
+      );
+    }
+
+    return strict(1, "int", ([value]) =>
+      value instanceof CelTimestamp ? utcYear(value) : EVALUATION_ERROR,
+    )(operands, ctx);
+  },
   timeSince: (operands, ctx) => {
     const [operand] = single(compileAll(operands, 1, ctx));
     // Cerbos evaluates `timeSince` against one clock reading per request. The plan carries none, so

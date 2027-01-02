@@ -43,6 +43,20 @@ export const operandAt = (
   return operand;
 };
 
+/**
+ * The plan without its `dyn()` wrappers. `dyn(x)` evaluates to `x`: it only defers CEL's type
+ * check to evaluation, where the evaluator makes it anyway, and the planner already drops the
+ * wrapper wherever the types agree.
+ */
+export const withoutDyn = (operand: PlanExpressionOperand): PlanExpressionOperand => {
+  if (!isExpression(operand)) return operand;
+  const [wrapped] = operand.operands;
+
+  return operand.operator === "dyn" && operand.operands.length === 1 && wrapped
+    ? withoutDyn(wrapped)
+    : { operator: operand.operator, operands: operand.operands.map(withoutDyn) };
+};
+
 const mapperConfig = (
   reference: string,
   mapper: Mapper,

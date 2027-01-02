@@ -1,6 +1,7 @@
 {
   "allowed": [
-    "h7"
+    "h7",
+    "h8"
   ],
   "degenerateReason": null,
   "id": "regex/matches/case-insensitive-non-ascii",

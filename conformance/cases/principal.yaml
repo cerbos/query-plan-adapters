@@ -227,3 +227,10 @@ cases:
   degenerate:
     oracle: empty
     reason: 'No team contains "a:b", so the body is aBool on each of the eleven teams: it holds for all of them or none, never exactly one, and CEL denies every seed. The failure it catches is a refusal reported as a malformed plan.'
+- id: 'principal/filter/negated-as-whole-condition-over-non-null-attribute'
+  tier: adversarial
+  intent: 'A filter() over a principal list negated where CEL needs a boolean (!dyn(fewTeams.filter(t, t == createdBy))), beside aNumber == 5.'
+  trap: '! over a list has no overload, so the left disjunct is an error on every row. createdBy is never null, so no null guard hides a NOT (or a $nor) that reads "not a true boolean" as a match on every row.'
+  condition:
+    match:
+      expr: '!dyn(P.attr.fewTeams.filter(t, t == R.attr.createdBy)) || R.attr.aNumber == 5'

@@ -105,7 +105,9 @@ module CorpusAttributes
       "name" => omitted("name"),
       "subCategories" => relation(:sub_categories, fields: {"name" => omitted("name")}),
       "subNames" => relation(:sub_categories, member_field: "name")
-    })
+    }),
+    # Read outside a macro, the one category is a to-one hop, as `parent` is.
+    "request.resource.attr.mainCategory.name" => omitted("main_category.name")
   }.freeze
 
   # The same map without per-attribute declarations, so a per-call convention reaches every

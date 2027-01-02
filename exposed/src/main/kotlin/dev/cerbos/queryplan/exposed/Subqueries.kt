@@ -154,12 +154,13 @@ internal class Subqueries(private val translation: Translation) {
     }
 
     /** Whether the chain holds more than [offset] rows: the position [offset] is in range. */
-    fun countExceeds(owner: Scope, hops: List<AttributeMapping.Relation>, offset: Long): Op<Boolean> {
+    fun countExceeds(owner: Scope, hops: List<AttributeMapping.Relation>, offset: Long): Op<Boolean> =
+        GreaterOp(rowCount(owner, hops), longLiteral(offset))
+
+    /** The number of rows the chain reaches from [owner]'s row, with no leading-hop guard: never NULL. */
+    fun rowCount(owner: Scope, hops: List<AttributeMapping.Relation>): Expression<Long?> {
         val chain = chain(owner, hops)
-        return GreaterOp(
-            wrapAsExpression<Long>(chain.source.select(countRows()).where(chain.correlation)),
-            longLiteral(offset),
-        )
+        return wrapAsExpression<Long>(chain.source.select(countRows()).where(chain.correlation))
     }
 
     /**

@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -103,18 +103,30 @@ final class PlanWalker {
         return leaf.operatorOrDefault("eq").apply(field, polarity.holds());
     }
 
+    /**
+     * What an operator that evaluates every operand answers before its own translation: a ternary
+     * operand hoists above it, and literal operands fold. {@code null} when neither applies.
+     */
+    private Map<String, Object> strictExpression(Expression expression, Scope scope, Polarity polarity) {
+        List<Operand> operands = expression.getOperandsList();
+        for (int i = 0; i < operands.size(); i++) {
+            if (isExpression(operands.get(i), "if")) {
+                return hoistedTernary(expression, i, scope, polarity);
+            }
+        }
+        return operands.stream().allMatch(PlanWalker::isLiteral)
+                ? Constants.comparison(expression.getOperator(), operands, polarity)
+                : null;
+    }
+
     Map<String, Object> expression(Expression expression, Scope scope, Polarity polarity) {
         String operator = expression.getOperator();
         List<Operand> operands = expression.getOperandsList();
 
         if (!LAZY_OPERATORS.contains(operator)) {
-            for (int i = 0; i < operands.size(); i++) {
-                if (isExpression(operands.get(i), "if")) {
-                    return hoistedTernary(expression, i, scope, polarity);
-                }
-            }
-            if (operands.stream().allMatch(PlanWalker::isLiteral)) {
-                return Constants.comparison(operator, operands, polarity);
+            Map<String, Object> strict = strictExpression(expression, scope, polarity);
+            if (strict != null) {
+                return strict;
             }
         }
         return switch (operator) {
@@ -304,33 +316,25 @@ final class PlanWalker {
         }
         String variable = operands.get(0).getVariable();
         if (options.explicitNullAttributes().contains(variable)) {
-            throw unsupported("has(" + variable + ") over an attribute sent as an explicit null: "
-                    + "Elasticsearch does not index null, so a present null and a missing field are "
-                    + "the same document");
+            if (!(scope instanceof Scope.Root) || selectsBelowAnAttribute(variable)) {
+                throw unsupported("has(" + variable + ") over an attribute sent as an explicit null "
+                        + "below another attribute: Elasticsearch does not index null, so a present "
+                        + "null and a missing parent are the same document");
+            }
+            // Sent with every resource, null or not, so every document has it.
+            return polarity.holds() ? Queries.matchAll() : Queries.matchNone();
         }
         String field = scope.field(variable);
+        if (options.presentCollections().contains(field)) {
+            return polarity.holds() ? Queries.matchAll() : Queries.matchNone();
+        }
         if (options.nestedPaths().contains(field) || options.collectionFields().contains(field)) {
             throw unsupported("has(" + variable + ") over the collection " + field
                     + ": Elasticsearch does not index an empty array, so a present empty list "
                     + "and a missing field are the same document");
         }
-        if (scope instanceof Scope.Root && !polarity.holds() && selectsBelowAnAttribute(variable)) {
-            throw unsupported("!has(" + variable + ") below another attribute: a missing parent is "
-                    + "an error CEL denies, and the DSL cannot require an object whose fields are "
-                    + "all null to be present");
-        }
         if (scope instanceof Scope.Root) {
-            for (String mapped : options.fieldMap().values()) {
-                if (mapped.startsWith(field + ".")) {
-                    throw unsupported("has(" + variable + ") tests the object " + field
-                            + ": an object whose fields are all null is not found by exists");
-                }
-                if (!polarity.holds() && field.startsWith(mapped + ".")) {
-                    throw unsupported("!has(" + variable + ") below the object " + mapped
-                            + ": a missing parent is an error CEL denies, and the DSL cannot "
-                            + "require an object whose fields are all null to be present");
-                }
-            }
+            rejectObjectPresence(variable, field, polarity);
         }
         // `_ignored` lists a field whose value is in _source but unindexed (ignore_above, ignore_malformed).
         // It is a root field, which a nested query cannot read.
@@ -343,7 +347,27 @@ final class PlanWalker {
         return present.size() == 1 ? present.get(0) : Queries.boolShould(present);
     }
 
-    private static boolean selectsBelowAnAttribute(String variable) {
+    /** Refuses {@code has()} where the answer turns on an object exists cannot find. */
+    private void rejectObjectPresence(String variable, String field, Polarity polarity) {
+        if (!polarity.holds() && selectsBelowAnAttribute(variable)) {
+            throw unsupported("!has(" + variable + ") below another attribute: a missing parent is "
+                    + "an error CEL denies, and the DSL cannot require an object whose fields are "
+                    + "all null to be present");
+        }
+        for (String mapped : options.fieldMap().values()) {
+            if (mapped.startsWith(field + ".")) {
+                throw unsupported("has(" + variable + ") tests the object " + field
+                        + ": an object whose fields are all null is not found by exists");
+            }
+            if (!polarity.holds() && field.startsWith(mapped + ".")) {
+                throw unsupported("!has(" + variable + ") below the object " + mapped
+                        + ": a missing parent is an error CEL denies, and the DSL cannot "
+                        + "require an object whose fields are all null to be present");
+            }
+        }
+    }
+
+    static boolean selectsBelowAnAttribute(String variable) {
         for (String root : List.of("request.resource.attr.", "request.principal.attr.")) {
             if (variable.startsWith(root)) return variable.indexOf('.', root.length()) >= 0;
         }

@@ -6,6 +6,12 @@
 
 - Wide Boolean plans and list comparisons now use Polars' row-wise reductions so the expression
   tree no longer grows one level deeper for every rule or list element.
+- An operator nested in another no longer multiplies the expression at each level; the rows are
+  unchanged. An operator reads each operand's value and its error, and stated the operand at every
+  read: four nested int `%` serialised to 95 MB, and are now 76 KB. A nested operand is stated once,
+  as a struct field the operator reads by name, and `exists_one`, `filter` and `map` state their
+  body once. An `in` over a list column whose needle holds another such `in` still triples per
+  level, down from six times.
 
 ### Added
 
@@ -13,12 +19,26 @@
   expression for `DataFrame.filter` and `LazyFrame.filter`, eager or on the streaming engine. Every
   shape it cannot translate exactly raises `UnsupportedPlanError`. Needs Python 3.11+ and
   Polars 2.2+.
+- `lowerAscii()` on a string and `getFullYear()` of a timestamp translate: the planner-operator
+  list the adapter checks a plan against did not name them, so both raised `UnsupportedPlanError`.
 - `"key" in m` over a struct column translates as `has(m.key)`, and `== null` / `!= null` on a
   `Datetime` column translate instead of raising `UnsupportedPlanError`.
 - `timestamp()` over a millisecond or microsecond `Datetime` column, and a timestamp literal outside
   1677 to 2262, translate exactly instead of raising `UnsupportedPlanError`.
+- `timestamp()` over a string column translates instead of raising `UnsupportedPlanError`: the
+  string is read as Go's `time.Parse(time.RFC3339, s)` reads it, and one it rejects is an error.
+- Hierarchies split on different delimiters are compared, and `hierarchy()` of a list literal of
+  strings, such as `hierarchy(["projects", R.id])`, translates, instead of raising
+  `UnsupportedPlanError`.
+- A list indexed by a ternary over whole numbers, such as `[1, 2][R.attr.flag ? 1 : 0]`, translates,
+  and one indexed by a fractional constant (`R.attr.tags[0.5]`) is the error CEL raises, instead of
+  raising `UnsupportedPlanError`.
 
 ### Fixed
+
+- A timestamp literal Go parses and the adapter did not (a one-digit hour, a comma before the
+  fraction, more than nine fraction digits, a zone of `+24:00`) is no longer an error on every row,
+  and one written in non-ASCII digits, which Go rejects, now is.
 
 - A `Float32` column compared with a constant a float does not hold exactly, such as
   `R.attr.score > 0.1`, raises `UnsupportedPlanError`: an application reading the column as text

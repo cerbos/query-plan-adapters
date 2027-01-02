@@ -106,6 +106,10 @@
       "reason": "The int() cast that gives % an integer operand has no SQL lowering: SQL CAST on PostgreSQL and MySQL rounds where CEL truncates toward zero.",
       "status": "unsupported"
     },
+    "arithmetic/modulo/double-expression-operand": {
+      "status": "unsupported",
+      "reason": "`+` between two columns the mapping does not type: CEL overloads `+` on strings and the plan carries no operand types, so numeric addition cannot be told from string concatenation."
+    },
     "arithmetic/modulo/literal-zero-divisor-negated": {
       "status": "unsupported",
       "reason": "int() has no faithful SQL CAST: CAST reads a numeric prefix where CEL requires the whole string and raises otherwise, and PostgreSQL and MySQL round where CEL truncates toward zero."
@@ -146,10 +150,6 @@
       "reason": "Negated double() remains unsupported: SQL CAST accepts numeric prefixes where CEL requires the whole string and errors otherwise; negation must not turn those errors into matches.",
       "status": "unsupported"
     },
-    "cast/int/double-truncation-bounds": {
-      "reason": "int() cannot be lowered to a SQL CAST, which on PostgreSQL and MySQL rounds to nearest where CEL truncates toward zero and errors outside the int64 range.",
-      "status": "unsupported"
-    },
     "cast/int/literal-past-double-precision": {
       "status": "unsupported",
       "reason": "The plan carries the integer literal 9.007199254740992e+15 as a double, which holds integers exactly only below 2^53."
@@ -160,14 +160,6 @@
     },
     "cast/int/negated-malformed-string": {
       "reason": "Negated int() remains unsupported: SQL CAST accepts numeric prefixes where CEL requires the whole string and errors otherwise; negation must not turn those errors into matches.",
-      "status": "unsupported"
-    },
-    "cast/int/negative-fraction": {
-      "reason": "int() cannot be lowered to a SQL CAST, which on PostgreSQL and MySQL rounds to nearest where CEL truncates toward zero.",
-      "status": "unsupported"
-    },
-    "cast/int/out-of-range-beside-relation": {
-      "reason": "Same int() refusal as cast/int/double-truncation-bounds.",
       "status": "unsupported"
     },
     "cast/int/signed-string-before-nul": {
@@ -238,10 +230,6 @@
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped except() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
-    "collection/except/variable-list-over-empty-list": {
-      "status": "unsupported",
-      "reason": "isSubset translates only a stored list against a literal list: SQL has no set containment between two stored collections or over a computed list."
-    },
     "collection/exists/body-reads-to-one-map-key": {
       "status": "unsupported",
       "reason": "Attribute \"request.resource.attr.stepParent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns (`\"k\" in m` tests them), and SQL has no form for the set of a row's present columns."
@@ -269,17 +257,6 @@
     "collection/has-intersection/deprecated-snake-case": {
       "status": "unsupported",
       "reason": "The planner passes the deprecated has_intersection spelling through unchanged, and the adapter translates only hasIntersection."
-    },
-    "collection/has-intersection/two-resource-lists": {
-      "status": "unsupported",
-      "reason": "hasIntersection between two stored collections needs a set-valued join that no row filter expresses; one side must be a literal list."
-    },
-    "collection/has-only/mapped-names-with-nameless-tag": {
-      "status": "unsupported",
-      "pdp": [
-        "0.58.0"
-      ],
-      "reason": "hasOnly lowers to isSubset, which translates only a stored list against a literal list; over a map() projection SQL has no set containment that keeps map()'s error on a nameless tag."
     },
     "collection/index/positional-read-of-joined-list-inside-list-index": {
       "status": "unsupported",
@@ -389,6 +366,14 @@
       "reason": "Same to-one relation used as a value as membership/in/map-attribute-keys, under negation.",
       "status": "unsupported"
     },
+    "null/equals/arithmetic-result-against-null": {
+      "status": "unsupported",
+      "reason": "`+` between two columns the mapping does not type: CEL overloads `+` on strings and the plan carries no operand types, so numeric addition cannot be told from string concatenation."
+    },
+    "null/equals/ternary-with-unknown-condition-against-null": {
+      "status": "unsupported",
+      "reason": "dyn() is not an operator the translator lowers."
+    },
     "null/equals/to-one-relation-against-null": {
       "status": "unsupported",
       "reason": "Attribute \"request.resource.attr.parent\" is a to-one relation, one joined row, but is used as a value: a CEL map's keys are the row's present columns (`\"k\" in m` tests them), and SQL has no form for the set of a row's present columns."
@@ -421,6 +406,10 @@
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped filter() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
     },
+    "principal/filter/negated-as-whole-condition-over-non-null-attribute": {
+      "status": "unsupported",
+      "reason": "dyn() is not an operator the translator lowers, and the filter() under it is a list where SQL needs a condition."
+    },
     "principal/map/as-whole-condition": {
       "status": "unsupported",
       "reason": "CEL needs a boolean where the dyn()-wrapped map() list stands, a no-overload error; the planner keeps the wrapper as operator `dyn`, which the adapter does not translate."
@@ -444,6 +433,10 @@
     "regex/matches/field-to-field": {
       "status": "unsupported",
       "reason": "matches() is lowered only for a constant pattern, which is parsed as RE2 before translation; a pattern read from a row would reach the store's own regex dialect, which is not RE2."
+    },
+    "regex/matches/lazy-repetition": {
+      "status": "unsupported",
+      "reason": "A lazy repetition of a group matches an unbounded set of strings. The translator lowers only patterns whose matches are a finite set of literals under anchors, every character from a small set, or a prefix and suffix around non-newline characters, because no store's regex dialect is RE2."
     },
     "regex/matches/negated-case-fold-perl-word-class": {
       "status": "unsupported",
@@ -513,6 +506,18 @@
       "reason": "Native timestamp storage discards the original RFC 3339 spelling, so instant equality cannot reproduce CEL string equality without timestamp() wrappers.",
       "status": "unsupported"
     },
+    "timestamp/get-full-year/equals-year-boundary-instant": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered: the year of an instant depends on the session time zone on PostgreSQL and MySQL and on string slicing in SQLite."
+    },
+    "timestamp/get-full-year/negated-greater-than": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered: the year of an instant depends on the session time zone on PostgreSQL and MySQL and on string slicing in SQLite."
+    },
+    "timestamp/get-full-year/negated-malformed-string": {
+      "status": "unsupported",
+      "reason": "getFullYear() is not lowered, and createdBy is not mapped as a timestamp: timestamp() over text would need CEL's RFC 3339 parse in SQL."
+    },
     "timestamp/greater-than/shifted-past-year-9999": {
       "status": "unsupported",
       "reason": "'sub' over a string, boolean or bare timestamp operand is a CEL no-overload error."
@@ -529,6 +534,10 @@
       "status": "unsupported",
       "reason": "`+` between a string and a non-string operand is a CEL no-overload error."
     },
+    "type-mismatch/equals/size-against-string": {
+      "status": "unsupported",
+      "reason": "dyn() is not an operator the translator lowers."
+    },
     "type-mismatch/has-intersection/against-string-value": {
       "status": "unsupported",
       "reason": "hasIntersection against a string is a CEL no-overload error, and the adapter translates hasIntersection only against a literal list."
@@ -543,7 +552,7 @@
     },
     "type-mismatch/has-intersection/negated-resource-list-against-map": {
       "status": "unsupported",
-      "reason": "hasIntersection between two stored collections requires a set-valued join that SQL cannot express as a row filter; one side must be a literal list."
+      "reason": "hasIntersection against a map is a CEL no-overload error, and the adapter translates hasIntersection only between a stored list and a literal list, a list() of elements or another stored list."
     },
     "type-mismatch/has-intersection/negated-resource-list-against-scalar": {
       "status": "unsupported",

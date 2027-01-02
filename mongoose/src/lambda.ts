@@ -1,4 +1,5 @@
 import type {
+  PlanExpression,
   PlanExpressionOperand,
   PlanExpressionValue,
   Value,
@@ -37,71 +38,67 @@ export const substituteLambdaVariable = (
       return { value: element };
     }
 
-    if (operand.name.startsWith(`${variableName}.`)) {
-      let current: Value = element;
-
-      for (const segment of operand.name
-        .slice(variableName.length + 1)
-        .split(".")) {
-        const next = isObject(current) && !Array.isArray(current) && segment in current ? current[segment] : undefined;
-
-        if (next === undefined) {
-          throw new UnsupportedQueryPlanError(
-            `Cannot resolve "${operand.name}": collection element has no field "${segment}"`,
-          );
-        }
-
-        current = next;
-      }
-
-      return { value: current };
-    }
-
-    return operand;
+    return operand.name.startsWith(`${variableName}.`)
+      ? { value: elementField(element, operand.name, variableName) }
+      : operand;
   }
 
-  if (isExpression(operand)) {
-    if (
-      LAMBDA_BINDING_OPERATORS.has(operand.operator) &&
-      operand.operands.length === 2
-    ) {
-      const [nestedCollection, nestedLambda] = operand.operands;
+  if (!isExpression(operand)) return operand;
 
-      if (
-        nestedCollection !== undefined &&
-        nestedLambda !== undefined &&
-        isExpression(nestedLambda) &&
-        nestedLambda.operator === "lambda"
-      ) {
-        const nestedVariable = nestedLambda.operands[1];
+  const [nestedCollection, nestedLambda] = operand.operands;
 
-        if (
-          nestedVariable !== undefined &&
-          isVariable(nestedVariable) &&
-          nestedVariable.name === variableName
-        ) {
-          // The nested lambda shadows our variable: substitute only in the
-          // collection operand.
-          return {
-            operator: operand.operator,
-            operands: [
-              substituteLambdaVariable(nestedCollection, variableName, element),
-              nestedLambda,
-            ],
-          };
-        }
-      }
-    }
-
+  // A nested lambda that rebinds our variable shadows it: substitute only in the collection operand.
+  if (nestedCollection !== undefined && nestedLambda !== undefined && rebinds(operand, variableName)) {
     return {
       operator: operand.operator,
-      operands: operand.operands.map((o) =>
-        substituteLambdaVariable(o, variableName, element),
-      ),
+      operands: [substituteLambdaVariable(nestedCollection, variableName, element), nestedLambda],
     };
   }
 
-  return operand;
+  return {
+    operator: operand.operator,
+    operands: operand.operands.map((o) =>
+      substituteLambdaVariable(o, variableName, element),
+    ),
+  };
+};
+
+/** The field of `element` that `reference`, a `variable.path.to.field`, drills into. */
+const elementField = (element: Value, reference: string, variableName: string): Value => {
+  let current: Value = element;
+
+  for (const segment of reference.slice(variableName.length + 1).split(".")) {
+    const next = isObject(current) && !Array.isArray(current) && segment in current ? current[segment] : undefined;
+
+    if (next === undefined) {
+      throw new UnsupportedQueryPlanError(
+        `Cannot resolve "${reference}": collection element has no field "${segment}"`,
+      );
+    }
+
+    current = next;
+  }
+
+  return current;
+};
+
+/** Whether `macro` is a collection macro whose lambda binds `variableName` itself. */
+const rebinds = (macro: PlanExpression, variableName: string): boolean => {
+  const lambda = macro.operands[1];
+
+  if (
+    !LAMBDA_BINDING_OPERATORS.has(macro.operator) ||
+    macro.operands.length !== 2 ||
+    lambda === undefined ||
+    !isExpression(lambda) ||
+    lambda.operator !== "lambda"
+  ) {
+    return false;
+  }
+
+  const variable = lambda.operands[1];
+
+  return variable !== undefined && isVariable(variable) && variable.name === variableName;
 };
 
 /**
@@ -121,18 +118,11 @@ export const substituteLambdaVariable = (
  * already known at plan time.
  */
 export const foldLiteralCollection = (
-  operator: string,
+  operator: "exists" | "all" | "exists_one",
   collection: PlanExpressionValue,
   lambda: PlanExpressionOperand,
   translate: (body: PlanExpressionOperand) => MongooseFilter,
 ): MongooseFilter => {
-  if (operator !== "exists" && operator !== "all" && operator !== "exists_one") {
-    throw new UnsupportedQueryPlanError(
-      `${operator} over a literal collection value is not supported. ` +
-        "Only exists(), exists_one() and all() can be folded into a flat filter.",
-    );
-  }
-
   const elements = collection.value;
 
   if (!Array.isArray(elements)) {

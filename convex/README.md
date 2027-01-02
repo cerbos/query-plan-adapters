@@ -224,17 +224,18 @@ Evaluated in JavaScript (`postFilter`, needs `allowPostFilter: true`):
 | Category | Operators | Behaviour |
 | --- | --- | --- |
 | String | `contains`, `startsWith`, `endsWith` | `includes` / `startsWith` / `endsWith` |
-| Collection | `hasIntersection`, `hasAny`, `hasAll`, `hasOnly`, `hasExactly`, `index`, `get-field`, `size` | CEL-compatible collection and nested-field evaluation; `index` on a map looks a key up, and an absent key is an error |
+| Collection | `hasIntersection` (and its deprecated `has_intersection` spelling), `hasAny`, `hasAll`, `hasOnly`, `hasExactly`, `index`, `get-field`, `size` | CEL-compatible collection and nested-field evaluation between any two lists, literal or not; `index` on a map looks a key up, and an absent key is an error |
 | Set operations | `except`, `intersect`, `isSubset` | Cerbos's list semantics: `except` and `intersect` keep duplicates, `intersect` takes its elements from the shorter list |
 | Literals | `list`, `struct` / `set-field`, list `+` | A list or map literal holding expressions; an element's error is the literal's, and `+` concatenates two lists in order |
 | Quantifiers | `exists`, `exists_one`, `all` | CEL lambda semantics, including empty collections, missing members and literal lists; the two-variable forms bind (index, element) over a list and (key, value) over a map |
 | Higher-order | `filter`, `map`, `lambda` | Inside larger expressions only — see below |
 | Arithmetic | `add`, `sub`, `mult`, `div`, `mod` | Numeric, with CEL error propagation |
 | Conversion | `string`, `double`, `int`, `timestamp`, `duration` | CEL source types and strict formats only; JS coercions like `Number(true)`, `Number("")`, `String(null)` fail closed. RFC 3339 timestamps; durations in Go's `time.ParseDuration` syntax |
-| String functions | `upperAscii` | Folds the ASCII letters only, as CEL does |
-| Time | `timeSince`, timestamp ± duration, duration ± duration, timestamp - timestamp | `timeSince` reads the clock when `postFilter` runs; an overflow or a timestamp outside 0001–9999 is an error |
+| String functions | `upperAscii`, `lowerAscii` | Fold the ASCII letters only, as CEL does |
+| Time | `timeSince`, `getFullYear`, timestamp ± duration, duration ± duration, timestamp - timestamp | `timeSince` reads the clock when `postFilter` runs; an overflow or a timestamp outside 0001–9999 is an error. `getFullYear` is the UTC year, and its time-zone overload throws |
 | Conditional | `if` | Evaluates only the selected branch |
-| Pattern | `matches` | A constant pattern, evaluated by [re2js](https://github.com/le0pard/re2js), a port of RE2, so it means what it means to the PDP: no lookaround or backreferences, a repeat count of at most 1000, `$` at the absolute end, `.` excluding only `\n`, `(?i)` by Unicode simple case folding, and linear time. A pattern RE2 rejects is CEL's evaluation error on every row, as it is in the PDP. A pattern that is not a constant throws |
+| Dynamic typing | `dyn` | Read as its operand: the evaluator makes CEL's type check per document anyway |
+| Pattern | `matches` | Evaluated by [re2js](https://github.com/le0pard/re2js), a port of RE2, so it means what it means to the PDP: no lookaround or backreferences, a repeat count of at most 1000, `$` at the absolute end, `.` excluding only `\n`, `(?i)` by Unicode simple case folding, and linear time. A pattern RE2 rejects, or one that is not a string, is CEL's evaluation error on every row, as it is in the PDP. A pattern read from the document is compiled per distinct value |
 | Hierarchy | `hierarchy`, `ancestorOf`, `descendentOf`, `overlaps` | Segment-wise, as Cerbos's hierarchy type compares: the delimiter only splits the input, and `hierarchy([...])` takes the segments from a list |
 
 ### What throws
@@ -265,9 +266,9 @@ It is raised, before any filter exists, when:
   `set-field` appears outside one;
 - a lambda is malformed, or `filter()`/`map()` declares two variables;
 - `filter()`/`map()` sits in a boolean position;
-- a `matches` pattern is not a constant string;
+- `getFullYear` names a time zone;
 - a constant zero divisor whose sign JSON discards, or a division used as another division's
-  denominator;
+  denominator unless it divides attributes and nonzero constants only;
 - `nullAttributeRepresentation: "omitted"` and the plan has a null comparison operand.
 
 Two failures are deliberately a plain `Error`, because they are about the call rather than the
@@ -284,8 +285,8 @@ total is every golden case in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 45 / 45 |
-| extended | 119 / 124 |
-| adversarial | 717 / 755 |
+| extended | 120 / 124 |
+| adversarial | 755 / 790 |
 
 The [harness](src/adversarial.test.ts) prints the number of skipped planner divergences and
 a breakdown of passing cases by execution path for each PDP. A planner divergence counts

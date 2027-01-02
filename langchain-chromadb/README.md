@@ -88,7 +88,7 @@ interface FieldNameMapperConfig {
 | `field` | The metadata key. |
 | `required: true` | Asserts the key is present on **every** record. Required to permit `$ne` and `$nin`: Chroma matches records missing the key, whereas Cerbos denies a missing attribute. Declaring it for a key that can be absent reintroduces that over-grant. |
 | `numericType: "float"` | The key holds doubles. Required for ordered comparisons against a fractional threshold. The client writes a whole-valued double (`2.0`, `-0.0`) as integer metadata, and Chroma compares a fractional literal with integer metadata truncated toward zero, so every fractional comparison is bounded by the integers either side of the literal, which compare exactly with both. |
-| `numericType: "integer"` | Every value stored under the key is an integer. An inequality then needs no `$ne` and no `required`: `x != 5` becomes `$or` of `$lt: 5` and `$gt: 5`, and `x != "5"` (a string or boolean literal, which no integer equals) becomes `$or` of `$lt: 0` and `$gte: 0`. A fractional literal (`x != 2.5`) still takes `$ne` and needs `required: true`, because Chroma compares a fractional threshold with integer metadata inexactly. |
+| `numericType: "integer"` | Every value stored under the key is an integer. An inequality then needs no `$ne` and no `required`: `x != 5` becomes `$or` of `$lt: 5` and `$gt: 5`, and `x != "5"` (a string or boolean literal, which no integer equals) becomes `$or` of `$lt: 0` and `$gte: 0`. A fractional literal (`x != 2.5`) still takes `$ne` and needs `required: true`, because Chroma compares a fractional threshold with integer metadata inexactly. Under `allowPostFilter`, the post-filter also divides by such a key and takes `string()` of it: an integer has no -0.0 for the client's JSON to lose. |
 | `valueType: "boolean"` | Every value stored under the key is a boolean. An inequality against a boolean then needs no `$ne` and no `required`: `x != true` and `!x` become `$eq: false`. Cannot be combined with `numericType`. |
 | `valueType: "json"` | The key holds the attribute as JSON text (`JSON.stringify(value)`): a list, a map, a null, or a scalar, exactly as the application sends it to the PDP. Chroma metadata cannot hold a list with a null element or an empty list, a map, or a null, and this is how such an attribute reaches the [post-filter](#post-filtering), which parses it. No `Where` clause reads it: a comparison against it is refused, or answered by the post-filter under `allowPostFilter`. A reference below the attribute (`R.attr.doc.tags`) resolves through the entry for `R.attr.doc`. Cannot be combined with `numericType`. |
 | `listElements` | With `valueType: "json"` only, for a list of strings or integers: a second key holding the list's non-null elements as native Chroma list metadata, so membership narrows the search. See [List membership](#list-membership). |
@@ -302,12 +302,14 @@ missing-attribute error; an error propagates through `!`, and through `&&` and `
 operand decides them; and a result that is not `true` denies. Equality is CEL's heterogeneous
 equality (`1 == 1.0`, `"1" != 1`), ordering across types is an error, and strings compare by code
 point. It evaluates arithmetic, string helpers (`contains`, `startsWith`, `endsWith`, `upperAscii`,
-`+`), casts (`int`, `double`, `string`, `timestamp`, `duration`), timestamp and duration
-arithmetic and `timeSince` (against the clock when the plan is translated), field-to-field
-comparisons, ternaries, `size`, hierarchies (built from a string or a list of segments), list
-literals and map literals built from expressions, an index into a list or a map, the collection
-macros (one- and two-variable) and Cerbos's `except`, `intersect` and `isSubset` over any list, and
-null comparisons. `matches` is evaluated by [re2js](https://github.com/le0pard/re2js), a port of
+`lowerAscii`, `+`), casts (`int`, `double`, `string`, `timestamp`, `duration`, and `dyn`, which
+changes no value), timestamp and duration arithmetic, `getFullYear()` in UTC and `timeSince`
+(against the clock when the plan is translated), field-to-field comparisons, ternaries, `size`,
+hierarchies (built from a string or a list of segments), list literals and map literals built from
+expressions, an index into a list or a map, the collection macros (one- and two-variable), Cerbos's
+`except`, `intersect`, `isSubset`, `hasIntersection` (and its deprecated `has_intersection`
+spelling), `hasAll`, `hasAny`, `hasOnly` and `hasExactly` over any two lists, and null
+comparisons. `matches` is evaluated by [re2js](https://github.com/le0pard/re2js), a port of
 RE2, so a pattern means what it means to the PDP: no lookaround, a repeat count of at most 1000,
 `$` at the absolute end, `(?i)` by Unicode simple case folding; a pattern RE2 rejects is an
 evaluation error, as it is in Cerbos.
@@ -320,16 +322,21 @@ null. Everything the post-filter cannot evaluate exactly is still refused with
 
 - a reference the mapper has no entry for: an undeclared attribute is one the record may not
   store (a list, a relation), and reading it as missing would deny records the PDP allows;
-- arithmetic between a stored number and an integral literal, or between two integral literals.
-  A plan carries `1` whether the policy wrote `1` or `1.0`, and CEL arithmetic has no int/double
-  overload: `R.attr.x + 1` is an error on every record, so `!(R.attr.x + 1 > 2)` denies every
-  record, while `R.attr.x + 1.0` is not. Write a fractional literal, or cast the attribute;
-- a divisor that reads metadata, and `string()` over a stored number (a key not declared
-  `valueType: "boolean"`): the chromadb client stores metadata through JSON, which writes -0.0 as
-  0, so the sign of a stored zero is lost, and it decides both the infinity a division by zero
-  gives and `string()`'s `"-0"`;
-- a map literal with a key that is not a string literal, and the operators it has no evaluation
-  for.
+- arithmetic between two integral literals, and `string()` of one. A plan carries `1` whether the
+  policy wrote `1` or `1.0`, and the two differ: `1 / 2` is 0 where `1.0 / 2.0` is 0.5, `0 / 0` is
+  an error where `0.0 / 0.0` is NaN, and `string()` renders a million as `"1000000"` or `"1e+06"`;
+- a divisor that reads metadata, and `string()` over a stored number, unless every key read is
+  declared `numericType: "integer"` or `valueType: "boolean"`: the chromadb client stores metadata
+  through JSON, which writes -0.0 as 0, so the sign of a stored zero is lost, and it decides both
+  the infinity a division by zero gives and `string()`'s `"-0"`;
+- `getFullYear()` with a time zone argument, a map literal with a key that is not a string
+  literal, and the operators it has no evaluation for.
+
+An integral literal beside a stored number is read as a double. Every attribute number reaches the
+PDP as a double and CEL arithmetic has no int/double overload, so `R.attr.x + 1.0` is the only
+spelling that evaluates; the planner emits the same plan for `R.attr.x + 1`, which the PDP's
+`check()` answers with an error on every record
+([#544](https://github.com/cerbos/query-plan-adapters/issues/544)). Write the fractional literal.
 
 A list-valued expression (`filter`, `map`, `except`, `intersect`) in a boolean position has no
 overload, so CEL errors on every record and the PDP denies it; the predicate denies it the same
@@ -384,8 +391,8 @@ caller must. Passed cases on the current PDP, 0.58.0, out of every golden case i
 | Tier | Passed / total |
 | --- | --- |
 | core | 45 / 45 |
-| extended | 107 / 124 |
-| adversarial | 676 / 755 |
+| extended | 119 / 124 |
+| adversarial | 745 / 790 |
 
 The [harness](src/adversarial.test.ts) reports passing cases by execution path for each PDP.
 If you use the default `allowPostFilter: false`, only `db` and `unconditional` apply to you.
@@ -497,6 +504,14 @@ flat metadata on the record being matched, and every shape that would reach a se
   rejects a mixed `$in`/`$nin` list. It used to be refused with `in requires a list whose values
   have one scalar type`. The split is exact: Chroma's comparisons are type-exact, so `"5"` never
   matches a stored 5.
+- **Widening, opt-in:** the post-filter reads an integral literal beside a stored number as a
+  double (`R.attr.x + 1.0 > 2.0`), divides by and takes `string()` of a key declared
+  `numericType: "integer"`, and evaluates `lowerAscii`, `getFullYear()` in UTC, `dyn`, the
+  deprecated `has_intersection` spelling, `hasAll`, `hasAny`, `hasOnly` and `hasExactly` between
+  two computed lists, and arithmetic over an element indexed out of a literal list. Each used to
+  throw `UnsupportedOperatorError`. See [Post-filtering](#post-filtering) for the int-literal
+  spelling the planner cannot tell apart
+  ([#544](https://github.com/cerbos/query-plan-adapters/issues/544)).
 - **Breaking (types, 0.2.0)** — `QueryPlanToChromaDBResult` is a discriminated union; code that
   constructs result objects must supply the payload for its kind. Runtime output is unchanged.
 - Refusals of a well-formed plan throw `UnsupportedOperatorError` (with `operator`) instead of a

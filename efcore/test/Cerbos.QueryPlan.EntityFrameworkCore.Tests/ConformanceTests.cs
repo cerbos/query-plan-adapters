@@ -1,4 +1,4 @@
-// Copyright 2021-2026 Zenauth Ltd.
+// Copyright 2021-2027 Zenauth Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Concurrent;
@@ -35,6 +35,9 @@ public sealed class ConformanceTests(Store store)
         .Field("request.resource.attr.createdAt", r => r.CreatedAt, NullConvention.Omitted)
         .Field("request.resource.attr.updatedAt", r => r.UpdatedAt, NullConvention.Omitted)
         .Field("request.resource.attr.anObjectId", r => r.AnObjectId, NullConvention.Omitted)
+        .Field("request.resource.attr.aStatus", r => r.AStatus, s => s.ToString().ToLowerInvariant(), NullConvention.Omitted)
+        .Field("request.resource.attr.aUuid", r => r.AUuid, NullConvention.Omitted)
+        .Field("request.resource.attr.aDate", r => r.ADate, NullConvention.Omitted)
         .Field("request.resource.attr.aFloat", r => r.AFloat, NullConvention.Omitted)
         .Field("request.resource.attr.aDecimal", r => r.ADecimal, NullConvention.Omitted)
         .Field("request.resource.attr.obj.inner", r => r.AString, NullConvention.Omitted)

@@ -1,3 +1,5 @@
+import type { PlanExpression } from "@cerbos/core";
+
 import type { Mapper, MapperConfig } from "./index";
 import { UnsupportedQueryPlanError } from "./errors";
 import { isFunction, isObject, isString } from "./narrowing";
@@ -32,6 +34,8 @@ export type ScopedMapper = {
   readonly nullableDefault: boolean;
   /** The macro variables whose elements this scope reads. */
   readonly bound: readonly string[];
+  /** The `$$variable` each filter() and map() already bound in this scope is read through. */
+  readonly shared?: ReadonlyMap<PlanExpression, string>;
 };
 
 /** `a.b` → the `b` entry in the `fields` of the relation `a` is mapped to, if any. */

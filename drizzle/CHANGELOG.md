@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Nested `exists` and `all` over relations no longer double their SQL at each level. A macro is now TRUE when some element is TRUE and FALSE when no element is anything but FALSE, and an enclosing macro reads those two witnesses of a nested one directly instead of embedding its whole CASE twice, so each level adds one subquery per witness: three levels emit 6 subqueries instead of 9, and alternating `exists` and `all` seven deep emit 14 instead of 254. On PostgreSQL the old shape crossed the JIT cost threshold, and `R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))` took 2.7 s on a 58-row table, nearly all of it JIT compilation; it now takes 7 ms. The rows returned are unchanged.
+- Fixed an over-grant: `in` and `hasIntersection` over a scalar read through a to-one relation (`"one" in R.attr.parent.aString`, `hasIntersection(R.attr.parent.aString, ["one"])`) matched the rows whose parent holds the value, also under a negation. CEL has no such overload, so the condition now denies every row, as it already did for a scalar on the resource itself.
+- `isSubset`, `hasOnly`, `hasExactly` and `L.except(K) == []` against a literal list now translate over a list held in one `indexable` column (`R.attr.aNumberList.hasOnly([2, 3])`). They threw `UnsupportedQueryPlanError`.
+- `in` with a computed needle against a literal list (`(R.attr.aBool ? R.attr.aNumber : R.attr.parent.aNumber) in [2.5, 5.0]`, `size(R.attr.aString) in [1, 2]`) and a logical connective compared with a boolean (`(R.attr.a && R.attr.b) == false`) now translate. They threw `UnsupportedQueryPlanError`.
+- `size()` of a string or a list column divided by, or taken modulo, a non-zero whole constant (`size(R.attr.aString) / 2 > 1`) now translates as CEL's truncating int arithmetic. It threw `UnsupportedQueryPlanError`.
+- `matches()` reads a repeated anchor (`^*a$`), a branch an anchor makes unmatchable (`a$b|^one$`) and anchors inside a pattern's only group (`(^o|e$)`). They threw `UnsupportedQueryPlanError`.
+- Arithmetic, string concatenation, `upperAscii()` and `lowerAscii()` over a field read through a to-one relation (`R.attr.parent.aNumber - 0.5 != 2.5`) now translate when compared. They threw `UnsupportedQueryPlanError`.
+- `double()` over a number column (`double(R.attr.parent.aNumber) >= 51.0`), `lowerAscii()` and the deprecated `has_intersection` spelling now translate. They threw `UnsupportedQueryPlanError`.
+
 ## v0.8.0
 
 - Fixed an over-grant: a non-boolean attribute as a ternary condition (`R.attr.aNumber ? A : B`) took branch `B`. It is CEL's type error, which now denies every row.

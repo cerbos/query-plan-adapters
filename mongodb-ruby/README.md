@@ -201,10 +201,10 @@ per-attribute way to declare the omitted convention, and is what lets one mappin
 | --- | --- | --- |
 | Logical | `and`, `or`, `not` | `$and`, `$or`, `$nor` — with every evaluation guard ANDed *outside* the `$nor` |
 | Comparisons | `eq`, `ne`, `lt`, `le`, `gt`, `ge` | query operators against a constant (value-first spellings are mirrored); `$expr` between two fields or around an expression |
-| Membership | `in`, `hasIntersection` | `$in`, or `$elemMatch` over a `type: :many` relation; `hasIntersection(map(...), [...])` over one |
+| Membership | `in`, `hasIntersection`, `hasAll`, `hasAny`, `hasOnly`, `hasExactly` | `$in`, or `$elemMatch` over a `type: :many` relation; `hasIntersection(map(...), [...])` over one; the set functions as `hasIntersection` and `isSubset`, between a list and a literal or between two lists |
 | Strings | `contains`, `startsWith`, `endsWith`, `matches` | an escaped, `\z`-anchored `$regex`; `matches` accepts the RE2/PCRE2 common subset (literals, `.`, `*`, `+`, `?`, leading `^`, trailing `$`) |
-| Collections | `exists`, `all`, `lambda` | `$elemMatch` scoped to the element; over a literal list above the planner's unroll limit, folded to `$or`/`$and` |
-| Expressions | `add`, `sub`, `mult`, `div`, `mod`, `if`, `size`, `index`, `get-field`, `string`, `timestamp` | aggregation operators inside `$expr`, each with the guard that keeps out documents on which CEL raises |
+| Collections | `exists`, `all`, `lambda` | `$elemMatch` scoped to the element; over a literal list above the planner's unroll limit, folded to `$or`/`$and`, or evaluated inside `$expr` where one such macro holds another, so the filter does not multiply per level |
+| Expressions | `add`, `sub`, `mult`, `div`, `mod`, `if`, `size`, `index`, `get-field`, `string`, `timestamp`, `upperAscii`, `lowerAscii`, `getFullYear` | aggregation operators inside `$expr`, each with the guard that keeps out documents on which CEL raises |
 | Hierarchies | `hierarchy`, `ancestorOf`, `descendentOf`, `overlaps` | a literal prefix `$regex` and an ancestor `$in` |
 | Presence | `has` | `$exists`, or `$ne: null` for a `nullable` field and a `type: :one` relation; a negation also requires the to-one parent the selection reads through. A presence test over a `type: :many` relation is refused |
 
@@ -233,8 +233,8 @@ case in that tier:
 | Tier | Passed / total |
 | --- | --- |
 | core | 45 / 45 |
-| extended | 118 / 124 |
-| adversarial | 701 / 755 |
+| extended | 119 / 124 |
+| adversarial | 739 / 790 |
 
 Cases marked as a planner divergence in their golden file are skipped, not compared: no adapter can
 pass them. On 0.58.0 that is three extended cases and four adversarial cases. `arithmetic/add/int-literal-plus-constant` and `arithmetic/add/int-literal-negated`: the planner
@@ -288,7 +288,10 @@ walks the shorter list as Cerbos does, keeping its repeats, and `isSubset()` tes
 with a list operand concatenates; a map literal indexed by an attribute reads the value under that
 key (a missing key is an error), and `x["key"]` takes the mapping of `x.key`; `exists()`, `all()`
 and `exists_one()` range over a list built from attributes, and over a mapped list by position with
-two variables; `upperAscii()` is `$toUpper` on a string; a duration is its milliseconds, `timeSince()`
+two variables; `upperAscii()` and `lowerAscii()` are `$toUpper` and `$toLower` on a string, and
+`getFullYear()` of a timestamp is `$year`, in UTC; `dyn()` around a list is read as the list, and a
+list where CEL needs a boolean is an error under either polarity, as `hasIntersection` against a
+map is; a duration is its milliseconds, `timeSince()`
 reads the server's `$$NOW`, and a timestamp ± a duration outside CEL's range is an error; a timestamp
 or a duration against a value of another type is false under `==` and an error under an ordering;
 and exists_one()

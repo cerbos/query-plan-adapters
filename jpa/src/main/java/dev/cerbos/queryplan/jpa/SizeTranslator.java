@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2026 Zenauth Ltd.
+ * Copyright 2021-2027 Zenauth Ltd.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -16,6 +16,7 @@ import jakarta.persistence.criteria.Predicate;
 import com.google.protobuf.Value;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * Translates {@code size(x) op N}: string length of a column, element count of a relation
@@ -198,9 +199,31 @@ final class SizeTranslator {
         return matchingElementCount(ref, arg.filter(), threshold, scope);
     }
 
-    /** {@code LENGTH(column) op N}. */
-    private Predicate stringLength(SizeArgument arg, Scope.ResolvedScalar scalar,
-                                   Threshold threshold, Scope scope) {
+    /**
+     * {@code size(...)} as an operand of int arithmetic: a bigint expression that is NULL where
+     * CEL errors (a NULL string, an absent to-one parent), or {@code null} when CEL errors on
+     * every row. Only a string column and a whole collection are counted this way.
+     */
+    Supplier<Expression<Long>> count(PlanResourcesFilter.Expression sizeExpr, Scope scope) {
+        SizeArgument arg = SizeArgument.parse(sizeExpr);
+        if (arg.filter() != null) {
+            throw Refusals.unsupported("size(filter(...)) inside an arithmetic comparison"
+                    + " operand is not supported");
+        }
+        Scope.Resolution resolved = scope.resolve(arg.variable());
+        if (resolved instanceof Scope.ResolvedRelation ref) {
+            return () -> subqueries.requireLeadingHops(scope, ref,
+                    subqueries.countSubquery(scope, ref).sub(), Long.class);
+        }
+        Path<?> path = measuredString(arg, (Scope.ResolvedScalar) resolved, scope);
+        return path == null ? null : () -> cb.toLong(length(path));
+    }
+
+    /**
+     * The String column {@code size()} measures, or {@code null} for a column of another type,
+     * over which {@code size()} is a CEL error.
+     */
+    private Path<?> measuredString(SizeArgument arg, Scope.ResolvedScalar scalar, Scope scope) {
         // A bare lambda element also resolves as a scalar, but its mapping is a Relation and
         // has no string length.
         if (!(scalar.mapping() instanceof AttributeMapping.Field)) {
@@ -216,7 +239,21 @@ final class SizeTranslator {
             throw Refusals.unsupported("size() of a timestamp column is not supported: CEL"
                     + " measures the string the PDP received, which the column does not keep");
         }
-        if (!String.class.equals(path.getJavaType())) {
+        return String.class.equals(path.getJavaType()) ? path : null;
+    }
+
+    private Expression<Integer> length(Path<?> path) {
+        return RegisteredFunctions.isRegistered(cb, H2CodePointLengthFunctionContributor.FUNCTION_NAME)
+                ? cb.function(H2CodePointLengthFunctionContributor.FUNCTION_NAME,
+                        Integer.class, path.as(String.class))
+                : cb.length(path.as(String.class));
+    }
+
+    /** {@code LENGTH(column) op N}. */
+    private Predicate stringLength(SizeArgument arg, Scope.ResolvedScalar scalar,
+                                   Threshold threshold, Scope scope) {
+        Path<?> path = measuredString(arg, scalar, scope);
+        if (path == null) {
             return tri.unknown();
         }
         // A decided arm must stay UNKNOWN for a NULL column (a missing attribute, which CEL
@@ -242,12 +279,7 @@ final class SizeTranslator {
                         "Unsupported size comparison operator: " + threshold.op());
             };
         }
-        Expression<Integer> length =
-                RegisteredFunctions.isRegistered(cb, H2CodePointLengthFunctionContributor.FUNCTION_NAME)
-                        ? cb.function(H2CodePointLengthFunctionContributor.FUNCTION_NAME,
-                                Integer.class, path.as(String.class))
-                        : cb.length(path.as(String.class));
-        return compareCount(length, threshold.op(), (int) threshold.value());
+        return LeafTranslator.compare(cb, threshold.op(), length(path), (int) threshold.value());
     }
 
     /**
@@ -256,7 +288,7 @@ final class SizeTranslator {
      * corpus's {@code size-huge-*-not} and {@code size-frac-*-not} actions pin both halves.
      */
     private Predicate presentStringFold(Path<?> path, boolean holds) {
-        return tri.baseUnlessUnknown(holds ? cb.conjunction() : cb.disjunction(),
+        return tri.baseUnlessUnknown(tri.constant(holds),
                 () -> cb.isNull(path));
     }
 
@@ -268,9 +300,9 @@ final class SizeTranslator {
             // Decided statically, but over a chain an absent to-one parent must stay UNKNOWN
             // under both polarities, so the answer is guarded by requireLeadingHops.
             if (!ref.isChained()) {
-                return threshold.decided() ? cb.conjunction() : cb.disjunction();
+                return tri.constant(threshold.decided());
             }
-            return cb.equal(
+            return tri.compare("eq",
                     subqueries.requireLeadingHops(scope, ref, cb.literal(1L), Long.class),
                     threshold.decided() ? 1L : 0L);
         }
@@ -292,10 +324,10 @@ final class SizeTranslator {
         }
         // A correlated COUNT, joined through every hop, so it counts the flattened tail
         // elements.
-        return compareCount(
+        return tri.compare(op,
                 subqueries.requireLeadingHops(scope, ref,
                         subqueries.countSubquery(scope, ref).sub(), Long.class),
-                op, n);
+                n);
     }
 
     private Predicate anyElement(Scope scope, Scope.ResolvedRelation ref) {
@@ -319,10 +351,11 @@ final class SizeTranslator {
                 Expression<Long> poison = subqueries.requireLeadingHops(scope, ref,
                         subqueries.undeterminedPoisonSubquery(scope, ref, bodyBuilder),
                         Long.class);
-                return threshold.decided() ? cb.equal(poison, 0L) : cb.notEqual(poison, 0L);
+                return tri.compare(threshold.decided() ? "eq" : "ne", poison, 0L);
             }
-            return compareCount(subqueries.strictMatchCountSubquery(scope, ref, bodyBuilder),
-                    threshold.op(), threshold.value());
+            return tri.compare(threshold.op(),
+                    subqueries.strictMatchCountSubquery(scope, ref, bodyBuilder),
+                    threshold.value());
         });
     }
 
@@ -335,26 +368,11 @@ final class SizeTranslator {
     private Predicate literalMatchCount(SizeArgument arg, Threshold threshold, Scope scope) {
         return walker.enterMacro("size(filter(...))", () -> {
             Expression<Long> count = CollectionTranslator.literalStrictCount(
-                    cb, walker, arg.literal(), arg.filter(), scope);
+                    cb, tri, walker, arg.literal(), arg.filter(), scope);
             if (threshold.decided() != null) {
-                Expression<Long> poison = cb.prod(count, 0L);
-                return threshold.decided() ? cb.equal(poison, 0L) : cb.notEqual(poison, 0L);
+                return tri.compare(threshold.decided() ? "eq" : "ne", cb.prod(count, 0L), 0L);
             }
-            return compareCount(count, threshold.op(), threshold.value());
+            return tri.compare(threshold.op(), count, threshold.value());
         });
-    }
-
-    private <N extends Number & Comparable<N>> Predicate compareCount(
-            Expression<N> count, String op, N n) {
-        return switch (op) {
-            case "eq" -> cb.equal(count, n);
-            case "ne" -> cb.notEqual(count, n);
-            case "lt" -> cb.lessThan(count, n);
-            case "gt" -> cb.greaterThan(count, n);
-            case "le" -> cb.lessThanOrEqualTo(count, n);
-            case "ge" -> cb.greaterThanOrEqualTo(count, n);
-            default -> throw Refusals.malformed(
-                    "Unsupported size comparison operator: " + op);
-        };
     }
 }
