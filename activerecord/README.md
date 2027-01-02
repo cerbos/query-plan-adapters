@@ -399,7 +399,10 @@ instead of collapsing it to a boolean. You will see this in the SQL:
   side (`a$b`) matches nothing. A pattern RE2 rejects is CEL's error, UNKNOWN.
   Any other pattern raises; use an operator override for it.
 - Each collection macro becomes a `CASE` with its own error guard: `exists` ignores errors if any
-  element is true, `all` if any element is false, `exists_one` never does.
+  element is true, `all` if any element is false, `exists_one` never does. An `exists` or `all`
+  inside another macro's body, or as a ternary's condition, is read there as the condition under
+  which it is true or false, not as its whole `CASE`, so each level of nesting adds two
+  subqueries where embedding the `CASE` would double them.
 - `string()` over a boolean — a boolean column, or any comparison, logical operator, `in` or
   string predicate — becomes `CASE WHEN b THEN 'true' WHEN NOT (b) THEN 'false' END`, again with
   no `ELSE`, so a NULL stays NULL (a plain `CAST` gives `"1"` on SQLite and MySQL). Any other

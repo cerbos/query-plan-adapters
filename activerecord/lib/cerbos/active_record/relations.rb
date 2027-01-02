@@ -137,14 +137,23 @@ module Cerbos
         def guarded(expression)
           return expression if guard_hops.empty?
 
-          ArelSupport.case_node([[
-            Arel::Nodes::Exists.new(select_manager(guard_hops, Arel.sql("1"), []).ast),
-            expression
-          ]])
+          ArelSupport.case_node([[hop_guard, expression]])
+        end
+
+        # {#guarded} for a predicate, which a macro around it reads without embedding it twice.
+        # See {Truth}.
+        def guarded_predicate(predicate)
+          guard_hops.empty? ? predicate : Truth.defined_where(hop_guard, predicate)
         end
 
         private
 
+        def hop_guard
+          Arel::Nodes::Exists.new(select_manager(guard_hops, Arel.sql("1"), []).ast)
+        end
+
+        # A WHERE reads NULL as FALSE, so each condition is taken only where it is TRUE. See
+        # {Truth}.
         def select_manager(hop_list, projection, conditions)
           manager = Arel::SelectManager.new
           manager.from(hop_list.first.table)
@@ -153,7 +162,7 @@ module Cerbos
           end
           manager.project(projection)
           (correlation + conditions.compact).each do |condition|
-            manager.where(ArelSupport.to_predicate(condition))
+            manager.where(Truth.true_where(ArelSupport.to_predicate(condition)))
           end
           manager
         end

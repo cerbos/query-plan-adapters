@@ -27,6 +27,7 @@
 - **Breaking:** an `int()` compared with a whole number of 2^53 or more raises `Cerbos::ActiveRecord::UnsupportedOperatorError`: the plan carries it as a double, which cannot hold the int literal exactly.
 
 - `matches()` checks its 256-literal expansion limit before allocating prefix and suffix pairs, reducing memory use when a pattern exceeds that limit.
+- Nested `exists` and `all` no longer double their SQL at each level. A macro around another now reads the condition under which the inner one is true and the one under which it is false, each holding the inner body once, where it embedded the inner macro's whole `CASE` in both of its own subqueries. `R.attr.categories.exists(c, c.subCategories.exists(s, s.labels.exists(l, l.name == "gold")))` emits 7 `SELECT`s instead of 15, 2 of them over the innermost table instead of 8, and each further level adds 2 where it doubled the count; a ternary whose condition is a macro holds 2 subqueries instead of 4. On PostgreSQL the old shape crossed the JIT cost threshold, so that filter took 3 s on a 58-row table, nearly all of it JIT compilation; it now takes 2 ms. The rows returned are unchanged.
 
 - **Breaking:** a PostgreSQL array column mapped as a field raises `Cerbos::ActiveRecord::UnmappedAttributeError`, as an enum or serialized column does: CEL reads a list there, where the filter would compare one value per row.
 
