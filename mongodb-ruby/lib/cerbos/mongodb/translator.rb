@@ -201,6 +201,17 @@ module Cerbos
         # A literal value list arrives as a macro's collection operand when the planner could not
         # unroll it over a known collection (more than 10 elements). None of the relation
         # requirements below can be satisfied by a literal, so it is folded first.
+        # Unrolled, a literal-list macro writes its body once per element, so one nested in
+        # another is written once per pair, and so on per level. The three-valued evaluation
+        # ranges over each list instead and writes every body once, so it is tried first where
+        # it can stand.
+        if QUANTIFIERS.include?(operator) && nests_literal_macros?(expression) && logic_can_stand?(expression, scope)
+          begin
+            return {"$expr" => {"$eq" => [Logic.truth(expression, mapper), true]}}
+          rescue UnsupportedError
+            # No three-valued form: unrolled below.
+          end
+        end
         if literal_quantifier?(expression)
           return fold_literal_collection(operator, operands[0], operands[1]) { |body| build(body, mapper, scope) }
         end
@@ -230,6 +241,25 @@ module Cerbos
 
       def literal_quantifier?(expression)
         QUANTIFIERS.include?(expression.operator) && expression.operands.length == 2 && value?(expression.operands[0])
+      end
+
+      def holds_literal_macro?(operand)
+        expression?(operand) && (literal_quantifier?(operand) || operand.operands.any? { |child| holds_literal_macro?(child) })
+      end
+
+      # Whether a macro over a literal list holds, in its body, another macro over a literal list.
+      def nests_literal_macros?(operand)
+        return false unless expression?(operand)
+        return holds_literal_macro?(operand.operands[1]) if literal_quantifier?(operand)
+
+        operand.operands.any? { |child| nests_literal_macros?(child) }
+      end
+
+      # Whether {$expr: Logic.truth(condition)} can stand where +condition+ does: MongoDB accepts
+      # $expr only at the top level, and Logic reads a null literal as the explicit convention
+      # does.
+      def logic_can_stand?(condition, scope)
+        !scope.collection? && !(@null_representation == :omitted && holds_null_literal?(condition))
       end
 
       # The documents CEL's three-valued logic (Logic) answers true on, which needs $expr.
@@ -374,8 +404,7 @@ module Cerbos
       def with_logic_fallback(condition, mapper, scope, polarity)
         yield
       rescue UnsupportedError => refusal
-        raise refusal if scope.collection? || refusal.is_a?(FinalUnsupportedError)
-        raise refusal if @null_representation == :omitted && holds_null_literal?(condition)
+        raise refusal if refusal.is_a?(FinalUnsupportedError) || !logic_can_stand?(condition, scope)
 
         begin
           {"$expr" => {"$eq" => [Logic.truth(condition, mapper), polarity]}}

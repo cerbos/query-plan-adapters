@@ -96,7 +96,49 @@ module Cerbos
         end
         Aggregation.assert_no_bare_date(node.operands, mapper) if Aggregation::COMPARISONS.key?(node.operator)
 
-        guarded(evaluates(node, mapper, bound), Aggregation.build(node, mapper))
+        guarded_value(node, mapper, bound)
+      end
+
+      # Every filter() and map() under +node+ that its scope evaluates: none inside another
+      # macro's lambda.
+      def list_macros_in(node)
+        return [] unless expression?(node)
+        return [node] if %w[filter map].include?(node.operator)
+        return [] if Aggregation::LAMBDA_OPERATORS.include?(node.operator)
+
+        node.operands.flat_map { |child| list_macros_in(child) }
+      end
+
+      # A scope that binds each filter() and map() under +node+ to a variable, which the guard of
+      # +node+ and its value then both read, and the variables to bind around what is rendered in
+      # it (see bind). Rendered by each reader instead, a macro nested in another is written out
+      # again at every level, and the expression doubles per level. A filter() or map() is null
+      # where it raises and never aborts the query, so evaluating it ahead of a branch that would
+      # have skipped it returns the same value.
+      # @return [Array(Mapper, Hash)]
+      def sharing(node, mapper, bound)
+        macros = list_macros_in(node).reject { |macro| mapper.shared.key?(macro) }
+        return [mapper, {}] if macros.empty?
+
+        shared = mapper.shared.dup
+        vars = {}
+        macros.each do |macro|
+          # Numbered past the enclosing scope's, so a nested binding never shadows one still read.
+          name = "cerbos_shared#{shared.size}"
+          vars[name] = (macro.operator == "filter") ? filter_value(macro, mapper, bound) : map_value(macro, mapper, bound)
+          shared[macro] = "$$#{name}"
+        end
+        [mapper.sharing(shared), vars]
+      end
+
+      def bind(vars, rendered) = vars.empty? ? rendered : {"$let" => {"vars" => vars, "in" => rendered}}
+
+      # +node+ where every operand evaluates and null where one raises, each filter() and map()
+      # under it read once. The block, if any, wraps the value.
+      def guarded_value(node, mapper, bound)
+        scope, vars = sharing(node, mapper, bound)
+        value = Aggregation.build(node, scope)
+        bind(vars, guarded(evaluates(node, scope, bound), block_given? ? yield(value) : value))
       end
 
       # Whether +node+ evaluates without a CEL error: each operand does, and the node's own guard
@@ -117,12 +159,10 @@ module Cerbos
           ])
         end
         if node.operator == "and" || node.operator == "or"
-          decisive = node.operator == "or"
-          operands = node.operands.map { |child| [evaluates(child, mapper, bound), Aggregation.build(child, mapper)] }
-          return {
-            "$or" => operands.map { |e, value| ok([e, {"$eq" => [value, decisive]}]) } +
-                [ok(operands.map { |e, value| ok([e, {"$eq" => [{"$type" => value}, "bool"]}]) })]
-          }
+          # Each operand's value where it evaluates and null where it raises, read once: an
+          # operand written out per test would double a nested `&&` or `||` at every level.
+          operands = node.operands.map { |child| guarded(evaluates(child, mapper, bound), Aggregation.build(child, mapper)) }
+          return decided_or_boolean(operands, node.operator == "or")
         end
         return {"$ne" => [filter_value(node, mapper, bound), nil]} if node.operator == "filter"
         return {"$ne" => [map_value(node, mapper, bound), nil]} if node.operator == "map"
@@ -166,6 +206,16 @@ module Cerbos
             ],
             "default" => nil
           }}
+        }}
+      end
+
+      # Whether one of +operands+ is +decisive+ or every one is a boolean: what lets `&&` and
+      # `||` evaluate. Each operand is null where it raises.
+      def decided_or_boolean(operands, decisive)
+        booleans = {"$map" => {"input" => "$$cerbos_operands", "in" => {"$eq" => [{"$type" => "$$this"}, "bool"]}}}
+        {"$let" => {
+          "vars" => {"cerbos_operands" => operands},
+          "in" => {"$or" => [{"$in" => [decisive, "$$cerbos_operands"]}, {"$allElementsTrue" => [booleans]}]}
         }}
       end
 
@@ -217,13 +267,13 @@ module Cerbos
         return two_variable_macro(node, mapper, bound) if lambda.operands.length == 3
 
         variable = lambda.operands[1].name
-        input, list_ok, scoped = element_scope(collection, variable, mapper, bound)
+        input, list_ok, scoped, vars = element_scope(collection, variable, mapper, bound)
         values = {"$map" => {
           "input" => input,
           "as" => "#{BINDING_PREFIX}#{variable}",
           "in" => truth(lambda.operands[0], scoped, bound + [variable])
         }}
-        guarded(list_ok, fold_macro(node.operator, values))
+        bind_all(vars, guarded(list_ok, fold_macro(node.operator, values)))
       end
 
       # exists(i, e, ...), all(i, e, ...) and exists_one(i, e, ...) over a list: CEL binds the
@@ -244,7 +294,7 @@ module Cerbos
 
         index = index_variable.name
         element = element_variable.name
-        input, list_ok, scoped = element_scope(collection, element, mapper, bound)
+        input, list_ok, scoped, vars = element_scope(collection, element, mapper, bound)
         scoped = element_mapper(scoped, index, "$#{BINDING_PREFIX}#{index}", nil)
         values = {"$map" => {
           "input" => {"$range" => [0, {"$size" => [input]}]},
@@ -254,7 +304,7 @@ module Cerbos
             "in" => truth(body, scoped, bound + [element, index])
           }}
         }}
-        guarded(list_ok, fold_macro(node.operator, values))
+        bind_all(vars, guarded(list_ok, fold_macro(node.operator, values)))
       end
 
       # The elements' truths, folded as CEL folds them for +operator+.
@@ -273,6 +323,8 @@ module Cerbos
       # not an array or any element's condition raises. A relation's projection yields the
       # projected field of each kept element.
       def filter_value(node, mapper, bound = mapper.bound)
+        return mapper.shared[node] if mapper.shared.key?(node)
+
         collection, lambda = node.operands
         unless collection && expression_with?(lambda, "lambda") && variable?(lambda.operands[1])
           raise UnsupportedError, "filter requires a collection and a single-variable lambda"
@@ -280,21 +332,33 @@ module Cerbos
 
         variable = lambda.operands[1].name
         binding = "#{BINDING_PREFIX}#{variable}"
-        input, list_ok, scoped = element_scope(collection, variable, mapper, bound)
-        condition = truth(lambda.operands[0], scoped, bound + [variable])
-        kept = {"$filter" => {"input" => input, "as" => binding, "cond" => {"$eq" => [condition, true]}}}
+        input, list_ok, scoped, vars = element_scope(collection, variable, mapper, bound)
+        truths = {"$map" => {"input" => input, "as" => binding, "in" => truth(lambda.operands[0], scoped, bound + [variable])}}
+        # Each element beside its truth, so the condition is written once for both the error
+        # test and the selection.
+        kept = {"$map" => {
+          "input" => {"$filter" => {
+            "input" => {"$zip" => {"inputs" => [input, "$$cerbos_truths"]}},
+            "as" => "cerbos_pair",
+            "cond" => {"$arrayElemAt" => ["$$cerbos_pair", 1]}
+          }},
+          "as" => "cerbos_pair",
+          "in" => {"$arrayElemAt" => ["$$cerbos_pair", 0]}
+        }}
         relation = variable?(collection) ? mapper.lookup(collection.name)&.relation : nil
         if relation&.field
           field = relation.fields[relation.field]&.field || relation.field
           kept = {"$map" => {"input" => kept, "as" => binding, "in" => "$$#{binding}.#{field}"}}
         end
-        values = {"$map" => {"input" => input, "as" => binding, "in" => condition}}
-        guarded(list_ok, {"$cond" => [{"$in" => [nil, values]}, nil, kept]})
+        selected = {"$cond" => [{"$in" => [nil, "$$cerbos_truths"]}, nil, kept]}
+        bind_all(vars, guarded(list_ok, {"$let" => {"vars" => {"cerbos_truths" => truths}, "in" => selected}}))
       end
 
       # map(): each element's projection, or null (a CEL error) where the list is not an array or
       # any projection raises.
       def map_value(node, mapper, bound = mapper.bound)
+        return mapper.shared[node] if mapper.shared.key?(node)
+
         collection, lambda = node.operands
         unless collection && expression_with?(lambda, "lambda") && variable?(lambda.operands[1]) && lambda.operands.length == 2
           raise UnsupportedError, "map requires a collection and a single-variable lambda"
@@ -302,29 +366,50 @@ module Cerbos
 
         variable = lambda.operands[1].name
         binding = "#{BINDING_PREFIX}#{variable}"
-        input, list_ok, scoped = element_scope(collection, variable, mapper, bound)
-        projection = lambda.operands[0]
-        inner = bound + [variable]
-        projected = {"$map" => {"input" => input, "as" => binding, "in" => Aggregation.build(projection, scoped)}}
-        evaluated = {"$allElementsTrue" => [{"$map" => {"input" => input, "as" => binding, "in" => evaluates(projection, scoped, inner)}}]}
-        guarded(list_ok, {"$cond" => [evaluated, projected, nil]})
+        input, list_ok, scoped, vars = element_scope(collection, variable, mapper, bound)
+        # Each projection in a one-element list where it evaluates, and null where it raises:
+        # one pass that writes the projection's guard and its value once each.
+        projections = {"$map" => {
+          "input" => input,
+          "as" => binding,
+          "in" => guarded_value(lambda.operands[0], scoped, bound + [variable]) { |value| [value] }
+        }}
+        projected = {"$map" => {"input" => "$$cerbos_projections", "in" => {"$arrayElemAt" => ["$$this", 0]}}}
+        selected = {"$cond" => [{"$in" => [nil, "$$cerbos_projections"]}, nil, projected]}
+        bind_all(vars, guarded(list_ok, {"$let" => {"vars" => {"cerbos_projections" => projections}, "in" => selected}}))
       end
 
-      # The array a macro ranges over, what must hold for it to be one, and the mapper its body
-      # reads the element with.
+      # A macro reads its list several times over: to test it is one, to range over it, and to
+      # pick from it. Anything but a path is bound to +$$cerbos_list+ and read through that, or a
+      # macro over the result of another would write the inner one out at each read.
+      # @return [Array(Object, Hash)] what to read the list through, and the variables to bind
+      def list_once(list)
+        list.is_a?(String) ? [list, {}] : ["$$cerbos_list", {"cerbos_list" => list}]
+      end
+
+      # +macro+ inside one $let per group of +groups+, outermost first.
+      def bind_all(groups, macro)
+        groups.reverse.reduce(macro) { |rendered, vars| bind(vars, rendered) }
+      end
+
+      # The array a macro ranges over, what must hold for it to be one, the mapper its body
+      # reads the element with, and the groups of variables to bind around the whole macro
+      # (bind_all).
       def element_scope(collection, variable, mapper, bound)
         binding = "$#{BINDING_PREFIX}#{variable}"
         if value?(collection)
           raise UnsupportedError, "A macro over a constant that is not a list" unless collection.value.is_a?(Array)
 
-          input = Aggregation.constant(collection.value)
-          return [input, true, element_mapper(mapper, variable, binding, nil)]
+          input, list = list_once(Aggregation.constant(collection.value))
+          return [input, true, element_mapper(mapper, variable, binding, nil), [list]]
         end
         # A list the plan builds from attributes (`[R.attr.a, R.attr.b].exists(...)`, a
         # concatenation): it errors where any part of it does.
         if expression?(collection) && Aggregation.list_typed?(collection)
-          input = Aggregation.build(collection, mapper)
-          return [input, ok([evaluates(collection, mapper, bound), {"$isArray" => [input]}]), element_mapper(mapper, variable, binding, nil)]
+          scope, shared = sharing(collection, mapper, bound)
+          input, list = list_once(Aggregation.build(collection, scope))
+          list_ok = ok([evaluates(collection, scope, bound), {"$isArray" => [input]}])
+          return [input, list_ok, element_mapper(scope, variable, binding, nil), [shared, list]]
         end
         raise UnsupportedError, "A macro's collection must be a field or a list" unless variable?(collection)
 
@@ -333,15 +418,16 @@ module Cerbos
           raise UnsupportedError, "A macro over a to-one relation ranges over its keys, which have no three-valued form"
         end
 
-        input = if relation&.requires_parent
+        elements = if relation&.requires_parent
           Aggregation.relation_elements(relation, nil)
         elsif relation
           "$#{relation.name}"
         else
           Aggregation.build(collection, mapper)
         end
+        input, list = list_once(elements)
         list_ok = ok(variable_oks([collection.name], mapper, bound) + [{"$isArray" => [input]}])
-        [input, list_ok, element_mapper(mapper, variable, binding, relation)]
+        [input, list_ok, element_mapper(mapper, variable, binding, relation), [list]]
       end
 
       # The mapper a macro's body reads with: the element as `$$cel_<variable>` (its projected
@@ -361,7 +447,7 @@ module Cerbos
             "#{prefix}.#{config.relation.name}", config.relation.type, config.relation.field, config.relation.requires_parent, config.relation.fields
           )
           Mapper::Config.new(path, config&.nullable, config&.value_parser, config&.value_type, nested)
-        }, nullable_default: outer.nullable_default, bound: outer.bound + [variable])
+        }, nullable_default: outer.nullable_default, bound: outer.bound + [variable], shared: outer.shared)
       end
     end
   end

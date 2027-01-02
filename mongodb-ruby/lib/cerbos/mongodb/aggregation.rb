@@ -249,9 +249,12 @@ module Cerbos
         operands = expression.operands.map { |child| [evaluation_guards(child, mapper) + read_guards(child, mapper), build(child, mapper)] }
         return nil unless operands.all? { |guards, _| guards.all? { |guard| guard.is_a?(Hash) && guard.keys == ["$expr"] } }
 
-        holds = ->(guards, check) { {"$and" => guards.map { |guard| guard["$expr"] } + [check]} }
-        {"$expr" => {"$or" => operands.map { |guards, value| holds.call(guards, {"$eq" => [value, decisive]}) } +
-          [{"$and" => operands.map { |guards, value| holds.call(guards, {"$eq" => [{"$type" => value}, "bool"]}) }}]}}
+        # Each operand's value where its guards hold and null where it raises, read once: an
+        # operand written out per test would double a nested `&&` or `||` at every level.
+        values = operands.map { |guards, value|
+          guards.empty? ? value : {"$cond" => [{"$and" => guards.map { |guard| guard["$expr"] }}, value, nil]}
+        }
+        {"$expr" => Logic.decided_or_boolean(values, decisive)}
       end
 
       # Each attribute +operand+ reads can be read: a nullable one is not null, and a to-one parent

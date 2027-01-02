@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Performance: the filter no longer multiplies in size with each level of nesting. A `filter()` or
+  `map()` over the result of another (`R.attr.xs.filter(x, x > 0).filter(y, y < 9)`) or inside
+  another's body, a `&&` or `||` nested in one that is compared as a value
+  (`(R.attr.a || (R.attr.b && R.attr.c)) == R.attr.flag`), and a macro over a literal list of more
+  than 10 elements nested in another were each written out two to eleven times per level: four
+  chained `filter()` calls gave a 513 KB filter, now 19 KB. The documents returned are unchanged.
+
 - Translates `hasAll`, `hasAny`, `hasOnly` and `hasExactly` between two lists neither of which is
   a literal (`R.attr.tags.hasAll(R.attr.required)`, `[R.attr.owner, "x"].hasOnly(R.attr.names)`),
   which were refused.
