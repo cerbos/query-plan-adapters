@@ -289,7 +289,10 @@ const FILTER_OPERATORS = {
       throw new UnsupportedQueryPlanError("isSubset requires exactly two operands");
     }
 
-    return buildFilter(everyElementIn("all", subset, superset, false), ctx);
+    return (
+      wholeListSubset({ operator: "isSubset", operands }, ctx, true) ??
+      buildFilter(everyElementIn("all", subset, superset, false), ctx)
+    );
   },
   exists_one: () => {
     throw new UnsupportedQueryPlanError(
@@ -724,7 +727,8 @@ const NEGATED_REWRITES = {
 
     return isMap(map) ? translateMapIntersection(map, values, ctx, true) : undefined;
   },
-  isSubset: (left, right, _operand, ctx) => buildFilter(everyElementIn("exists", left, right, true), ctx),
+  isSubset: (left, right, operand, ctx) =>
+    wholeListSubset(operand, ctx, false) ?? buildFilter(everyElementIn("exists", left, right, true), ctx),
   matches: (_left, _right, operand, ctx) =>
     matchesInvalidPattern(operand) || matchesNonString(operand, ctx.mapper)
       ? buildFilter(operand, ctx)
@@ -765,6 +769,32 @@ const everyElementIn = (
       },
     ],
   };
+};
+
+/**
+ * `a.isSubset(b)` where `b` is read per document and `a` can be empty, kept where it is `polarity`;
+ * undefined for any other isSubset. CEL evaluates `b` whatever `a` holds, so a `b` it cannot
+ * evaluate (a missing attribute in a constructed list, an absent parent or list) is an error on a
+ * document whose `a` is empty too, where an element-wise macro never reads `b` and answers true.
+ * The two lists are compared whole instead, in three-valued logic.
+ */
+const wholeListSubset = (
+  expression: PlanExpression,
+  ctx: TranslateContext,
+  polarity: boolean,
+): MongooseFilter | undefined => {
+  const [subset, superset] = pair(expression.operands);
+
+  // A constructed list is never empty: each element reads the other list.
+  if (isValue(superset) || (isExpression(subset) && subset.operator === "list")) return undefined;
+
+  if (ctx.scope.kind === "collection") {
+    throw new UnsupportedQueryPlanError(
+      "isSubset of two lists read per document needs $expr, which MongoDB accepts only at the top level",
+    );
+  }
+
+  return { $expr: { $eq: [truth(expression, ctx.mapper), polarity] } };
 };
 
 /**

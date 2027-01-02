@@ -53,6 +53,11 @@
       "status": "unsupported",
       "reason": "A two-variable exists() over `obj`, a map: CEL binds each KEY and its value, and the keys are the attribute names the application sends, which no stored document carries (the mapping places `obj.inner` on the aString field, and a mapper entry may rename any key). A two-variable macro is iterated, by position, only over a reference the mapper declares a list or relation."
     },
+    "collection/has-any/negated-projection-against-list-holding-missing-relation": {
+      "status": "unsupported",
+      "reason": "A negated hasAny between a map() projection and a list read per document: the negation is emitted only against a constant list, since a $nor over the positive filter would match the documents whose projection or list CEL cannot evaluate.",
+      "pdp": ["0.58.0"]
+    },
     "collection/map/negated-membership-projecting-absent-to-one-parent": {
       "status": "unsupported",
       "reason": "A map() projection that does not read the element is not supported."

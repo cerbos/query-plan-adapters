@@ -6,6 +6,8 @@
 
 - Fixed an over-grant: `hasIntersection` between a scalar field of an embedded to-one subdocument and a list (`hasIntersection(R.attr.parent.aString, ["one"])`) returned the documents whose field is in the list, where CEL has no such overload and the PDP denies them. It now matches nothing under either polarity.
 
+- Fixed an over-grant: `isSubset` against a list read per document (`isSubset(R.attr.tagNames, [R.attr.nickname, "other"])`, `R.attr.tagNames.isSubset(R.attr.parent.names)`) returned the documents whose first list is empty where the second cannot be evaluated: a missing attribute in the constructed list, an absent parent or list. CEL evaluates both lists and the PDP denies those documents. The two lists are now compared whole in one `$expr`, and the shape is refused inside a collection predicate.
+
 - Fixed an under-grant: a negated `in` of a list reached through a relation against a constant list of scalars (`!(R.attr.mainCategory.subNames in ["x", "y"])`) matched nothing, where CEL finds no list in a list of scalars and the PDP allows every document whose relation is present.
 
 - **Breaking:** under `nullAttributeRepresentation: "omitted"` (the default), a computed value compared with `null` (`R.attr.a + R.attr.b == null`, `(R.attr.flag ? R.attr.owner : "x") == null`) is refused like every other null operand; it returned a filter before.
